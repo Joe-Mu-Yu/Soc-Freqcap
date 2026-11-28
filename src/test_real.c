@@ -101,6 +101,25 @@ static int sf_make_bigcd_zip(const char *path) {
   return ok;
 }
 
+/* ZIP64 定位器里放一个不可能的 64 位偏移：旧代码 `zoff - base + 56`
+   会整数回绕，随后按巨大偏移读缓冲区。只要求两个解析器都安全返回。 */
+static int sf_make_badzip64(const char *path) {
+  enum { SZ = 200000 };
+  uint8_t *b = calloc(1, SZ);
+  if (!b) return 0;
+  size_t e = SZ - 42;
+  b[e - 20] = 0x50; b[e - 19] = 0x4b; b[e - 18] = 0x06; b[e - 17] = 0x07;
+  for (int i = 8; i < 16; i++) b[e - 20 + i] = 0xff;
+  b[e] = 0x50; b[e + 1] = 0x4b; b[e + 2] = 0x05; b[e + 3] = 0x06;
+  for (int i = 12; i < 20; i++) b[e + i] = 0xff;
+  b[e + 20] = 20;              /* 尾部注释长度，让窗口容得下 56 字节记录 */
+  FILE *f = fopen(path, "wb");
+  int ok = f && fwrite(b, 1, SZ, f) == SZ;
+  if (f) fclose(f);
+  free(b);
+  return ok;
+}
+
 /* 样本文件是"一行一组空格分隔的数"，这里按列取数，不看它从哪来 */
 static long sf_col_sum(const char *path, int col) {
   FILE *f = fopen(path, "r");
@@ -2263,6 +2282,59 @@ int sf_test_main(void) {
     } else {
       sf_check(0, "能造出大中央目录测试包", "fopen 失败");
     }
+  }
+
+  /* ZIP64 偏移回绕：名字与图标解析都必须安全拒绝。 */
+  {
+    char zp[128];
+    snprintf(zp, sizeof zp, "/data/local/tmp/sf_badzip64_%d.apk", (int)getpid());
+    if (sf_make_badzip64(zp)) {
+      char lab[128] = "x";
+      int r = appinfo_label(zp, lab, sizeof lab);
+      sf_check(r == 0 && lab[0] == 0,
+               "ZIP64 偏移回绕：名字解析安全拒绝", NULL);
+      int se = dup(2), dn = open("/dev/null", O_WRONLY);
+      if (dn >= 0) dup2(dn, 2);
+      int ir = icon_from_apk(zp, NULL);
+      if (dn >= 0) { dup2(se, 2); close(dn); }
+      close(se);
+      sf_check(ir == 0, "ZIP64 偏移回绕：图标解析安全拒绝", NULL);
+      unlink(zp);
+    } else {
+      sf_check(0, "能造出恶意 ZIP64 测试包", "写入失败");
+    }
+  }
+
+  /* 截断的 UTF-8 字符串池：第二个变长长度也占两字节时，旧代码会多读一字节。
+     这里直接用生产 pool_str()，畸形输入必须安全返回，不能碰池尾之后的内存。 */
+  {
+    uint8_t pool[35] = {0};
+    char out[128] = "x";
+    pool[0] = 1; pool[2] = 28; pool[4] = 35; pool[8] = 1;
+    pool[17] = 1;                 /* flags = UTF8 (0x100) */
+    pool[20] = 32;                /* stringsStart */
+    pool[32] = 0x80; pool[34] = 0x80;
+    int r = sf_test_pool_str(pool, sizeof pool, 0, out, sizeof out);
+    sf_check(r == 0 && out[0] == 0,
+             "截断 UTF-8 长度前缀安全拒绝，不越界读取", NULL);
+  }
+
+  /* 恢复账本：节点拒写时必须保留账本并返回失败，不能把唯一恢复依据删掉。 */
+  {
+    char dir[128], node[160], journal[160];
+    snprintf(dir, sizeof dir, "/data/local/tmp/sf_journal_%d", (int)getpid());
+    snprintf(node, sizeof node, "%s/node", dir);
+    snprintf(journal, sizeof journal, "%s/journal", dir);
+    mkdir(dir, 0755);
+    mkdir(node, 0755);            /* 目录节点必定拒写，root 下也可复现 */
+    FILE *f = fopen(journal, "w");
+    if (f) { fprintf(f, "%s 1000000 755\n", node); fclose(f); }
+    int r = journal_restore(journal);
+    sf_check(r != 0 && access(journal, F_OK) == 0,
+             "节点拒写时恢复失败并保留原始账本", NULL);
+    unlink(journal);
+    rmdir(node);
+    rmdir(dir);
   }
 
 #ifdef SF_ALGO_ONLY

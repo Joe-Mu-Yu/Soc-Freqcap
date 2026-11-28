@@ -15,7 +15,8 @@ DATA=/data/adb/soc_freqcap
 # 最后兜一层"CPU 上限 = 硬件最高"。
 _had_journal=0
 for _b in "$DATA" "$MODDIR"; do
-  { [ -f "$_b/run/nodes.saved" ] || [ -f "$_b/run/cpuset.saved" ] ||
+  { [ -f "$_b/run/nodes.saved" ] || [ -f "$_b/run/perms.saved" ] ||
+    [ -f "$_b/run/govs.saved" ] || [ -f "$_b/run/cpuset.saved" ] ||
     [ -f "$_b/run/uclamp.saved" ] || [ -f "$_b/run/bgcgroup.saved" ] ||
     [ -f "$_b/run/bigoffline.saved" ] ||
     [ -f "$_b/run/ppm.saved" ] || [ -f "$_b/run/msm.saved" ]; } && _had_journal=1

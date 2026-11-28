@@ -73,6 +73,34 @@ ICON_ALGO=2
 # 输出工具
 die() { echo "E/$1" >&2; exit "${2:-1}"; }
 
+# 跨进程写锁：锁独立目录，不能锁会被 rename 替换的配置文件本身。
+# mkdir 是原子操作；kill -9 留下的锁由下一次调用按 pid 自动清理。
+WRITE_LOCK="$DATA/.api-write.lock"
+_API_LOCK_HELD=0
+api_write_lock() {
+  _lk=$WRITE_LOCK
+  _i=0
+  while ! mkdir "$_lk" 2>/dev/null; do
+    _lp=""
+    [ -r "$_lk/pid" ] && read -r _lp < "$_lk/pid" 2>/dev/null
+    case "$_lp" in
+      ''|*[!0-9]*) ;;
+      *) [ -d "/proc/$_lp" ] || { rm -rf "$_lk" 2>/dev/null; continue; } ;;
+    esac
+    [ "$_i" -ge 100 ] && die "BUSY" 8
+    sleep 0.05 2>/dev/null || sleep 1
+    _i=$((_i + 1))
+  done
+  printf '%s\n' "$$" > "$_lk/pid" 2>/dev/null
+  _API_LOCK_HELD=1
+}
+api_write_unlock() {
+  [ "$_API_LOCK_HELD" = "1" ] || return 0
+  rm -f "$WRITE_LOCK/pid" 2>/dev/null
+  rmdir "$WRITE_LOCK" 2>/dev/null
+  _API_LOCK_HELD=0
+}
+
 # 从 conf 里取一个键的值。只认整行 "KEY=" 开头的，
 # 最后剥掉**成对的**首尾引号：默认配置里的 "" 是给人看的"空"，守护视其为空，
 conf_read() {
@@ -1755,11 +1783,10 @@ cmd_ds_white_del() {
   fi
   tr -d '\r' < "$DS_CONF" | grep -v -F -x -- "white=$_p" \
     | write_atomic "$DS_CONF" || die "WRITE" 5
-  # 不在深睡时，系统里的白名单条目不会有人替我们撤，这里补一刀。
-  if [ "$(_ds_state_val dsactive)" != "1" ]; then
-    dumpsys deviceidle whitelist "-$_p" >/dev/null 2>&1
-    timeout 2 cmd deviceidle whitelist "-$_p" >/dev/null 2>&1
-  fi
+  # 配置删除必须同步到系统：active 时脚本只补新增、不撤永久项；
+  # ds_state 在进程崩溃后也可能残留，所以这里无条件撤掉模块登记的这项。
+  dumpsys deviceidle whitelist "-$_p" >/dev/null 2>&1
+  timeout 2 cmd deviceidle whitelist "-$_p" >/dev/null 2>&1
   printf 'OK %s\n' "$_p"
 }
 
@@ -1782,7 +1809,7 @@ cmd_resume()  {
 cmd_ping()    { printf 'PONG\n'; }
 
 cmd_reset_all() {
-  # 出厂配置：新装/升级时装机脚本会留一份到 $DATA/defaults；
+  # 当前版本推荐配置：装机/升级脚本会在 $DATA/defaults 更新基线；
   _def_conf="$DATA/defaults/socfreq.conf"
   [ -f "$_def_conf" ] || _def_conf="$ROOT/socfreq.conf"
   [ -f "$_def_conf" ] || die "NO_DEFAULT" 6
@@ -1809,7 +1836,7 @@ cmd_reset_all() {
     : > "$CAT" 2>/dev/null
   fi
 
-  # 深睡回到默认模板（enable=0），再按本机已安装的包补回内置豁免。
+  # 深睡回到当前默认模板（新装默认 enable=1），再按本机已安装的包补回内置豁免。
   if [ -f "$DS_SH" ]; then
     ( SOCFREQ_DATA_DIR="$DATA"; export SOCFREQ_DATA_DIR
       . "$DS_SH" >/dev/null 2>&1
@@ -1841,6 +1868,13 @@ cmd_reset_all() {
 }
 
 # 分发
+# 所有会改配置/名单/系统状态的入口共用一把锁，覆盖整个读改写过程。
+case "${1:-}" in
+  conf_set|conf_set_many|conf_import_many|preset_apply|games_add|games_del|\
+  modes_set|modes_del|cat_set|cat_move|reset_all|pkg|ovr_clear|ds_set|\
+  ds_white_add|ds_white_del|start|stop|restart|pause|resume|safemode_off)
+    api_write_lock ;;
+esac
 
 case "${1:-}" in
   ping)       cmd_ping ;;
@@ -1894,3 +1928,6 @@ case "${1:-}" in
   resume)     cmd_resume ;;
   *)          echo "E/UNKNOWN" >&2; exit 9 ;;
 esac
+_api_rc=$?
+if [ "$_API_LOCK_HELD" = "1" ]; then api_write_unlock; fi
+exit "$_api_rc"

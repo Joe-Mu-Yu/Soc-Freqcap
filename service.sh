@@ -115,19 +115,26 @@ stale() {
   _mt=$(stat -c %Y "$_hb" 2>/dev/null | head -n 1)
   case "$_now" in ''|*[!0-9]*) return 0 ;; esac
   case "$_mt" in ''|*[!0-9]*) return 0 ;; esac
-  # 守护睡觉期间不写心跳，而合法睡眠可以到 SOFF/IDLE_INTERVAL 秒（上限 300），
-  # 游戏态还有 INTERVAL*2。阈值写死 90 会把健康守护每 90~180s kill -9 一次，
-  # 变成周期性唤醒风暴。按配置现算：最大睡眠 + 60 秒余量。
+  # 合法睡眠包括 SOFF/IDLE_INTERVAL、游戏态 INTERVAL*2，以及夜间静默
+  # QUIET_NIGHT_S（缺键时守护默认 300，最高 1800）。阈值必须覆盖最大值，
+  # 否则看门狗会把正常长睡的健康守护反复 kill -9。
   _lim=90
   if [ -f "$DATA/socfreq.conf" ]; then
     _v=$(awk -F= '
+      BEGIN { m = 0; q = 300; en = 1 }
       $1 == "SOFF_INTERVAL" || $1 == "IDLE_INTERVAL" {
         v = $2; gsub(/[^0-9]/, "", v); if (v + 0 > m) m = v + 0
       }
       $1 == "INTERVAL" {
         v = $2; gsub(/[^0-9]/, "", v); v = v * 2; if (v + 0 > m) m = v + 0
       }
-      END { print m + 0 }' "$DATA/socfreq.conf" 2>/dev/null)
+      $1 == "QUIET_NIGHT" {
+        v = $2; gsub(/[^0-9]/, "", v); en = v + 0
+      }
+      $1 == "QUIET_NIGHT_S" {
+        v = $2; gsub(/[^0-9]/, "", v); q = v + 0
+      }
+      END { if (en != 0 && q > m) m = q; print m + 0 }' "$DATA/socfreq.conf" 2>/dev/null)
     case "$_v" in
       ''|*[!0-9]*) ;;
       *) _v=$((_v + 60)); [ "$_v" -gt "$_lim" ] && _lim="$_v" ;;
