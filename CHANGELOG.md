@@ -1,9 +1,8 @@
 # 更新日志
 
-**下载地址（复制到浏览器打开）：https://pan.quark.cn/s/0f699bcca039**
+**本 fork 已配置自动更新：管理器点「更新」会直接从仓库拉取安装包。**
 
-> 点模块卡片上的「更新」会显示失败，这是正常的：GitHub 只放版本号，
-> 安装包放在夸克网盘。复制上面的地址下载 zip，再回管理器里手动安装。
+> 安装包随仓库同步自动重新打包，无需网盘。
 >
 > 版本号比对用 `module.prop` 里的 `versionCode`。管理器（Magisk / KernelSU / APatch）
 > 读 `module.prop` 的 `updateJson`，发现 `update.json` 里的 `versionCode` 更大，

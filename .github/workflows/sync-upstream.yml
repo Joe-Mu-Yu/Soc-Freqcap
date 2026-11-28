@@ -1,4 +1,4 @@
-name: Sync upstream Soc-Freqcap
+name: Sync upstream and repack
 
 on:
   schedule:
@@ -38,27 +38,58 @@ jobs:
           fi
           git add -A
 
-      - name: Rewrite update.json to point at this fork
+      - name: Repack module zip with fork references
         run: |
           OWNER="${{ github.repository_owner }}"
           REPO="${{ github.event.repository.name }}"
-          VERSION=$(python3 -c 'import json;print(json.load(open("update.json"))["version"])')
-          CODE=$(python3 -c 'import json;print(json.load(open("update.json"))["versionCode"])')
+
+          # 让包内 module.prop 的 updateJson 指向本 fork
+          sed -i "s#updateJson=.*#updateJson=https://gh-proxy.com/https://raw.githubusercontent.com/$OWNER/$REPO/main/update.json#" module.prop
+
+          # 取版本号，zipUrl 指向本 fork 的 raw 直链（gh-proxy 加速，管理器可直接下载安装）
+          VER=$(grep -m1 '^version=' module.prop | cut -d= -f2)
+          CODE=$(grep -m1 '^versionCode=' module.prop | cut -d= -f2)
+          ZIPNAME="Soc智能限频_${VER}.zip"
+          ZIPURL="https://gh-proxy.com/https://raw.githubusercontent.com/$OWNER/$REPO/main/releases/$(python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))' "$ZIPNAME")"
+
+          # update.json（仓库内 + 包内同一份）
           cat > update.json <<EOF
           {
-            "version": "$VERSION",
+            "version": "$VER",
             "versionCode": $CODE,
-            "zipUrl": "https://pan.quark.cn/s/0f699bcca039",
+            "zipUrl": "$ZIPURL",
             "changelog": "https://gh-proxy.com/https://raw.githubusercontent.com/$OWNER/$REPO/main/CHANGELOG.md",
             "homepage": "https://github.com/$OWNER/$REPO"
           }
           EOF
-          git add update.json
+
+          # CHANGELOG 头部去掉网盘说辞，改为本 fork 自动拉取
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('CHANGELOG.md')
+          s = p.read_text()
+          lines = s.split('\n')
+          out = []
+          for ln in lines:
+            if ln.startswith('**下载地址'):
+              out.append('**本 fork 已配置自动更新：管理器点「更新」会直接从仓库拉取安装包。**')
+            elif ln.startswith('> 点模块卡片上的「更新」会显示失败') or ln.startswith('> 安装包放在夸克网盘'):
+              continue
+            else:
+              out.append(ln)
+          p.write_text('\n'.join(out))
+          PY
+
+          # 重新打包（tools/pack.sh 会把上面的 module.prop / update.json / sm7475.conf 一起打进去）
+          chmod +x tools/pack.sh
+          sh tools/pack.sh
+
+          git add -A
 
       - name: Commit and push
         run: |
           if ! git diff --staged --quiet; then
-            git commit -m "chore: sync upstream $(date +%Y-%m-%d)"
+            git commit -m "chore: sync upstream and repack $(date +%Y-%m-%d)"
             git push origin main
           else
             echo "No changes to sync"
