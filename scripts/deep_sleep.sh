@@ -876,38 +876,75 @@ ds_doze_interval() {
 ds_doze_force() {
     if timeout 2 cmd deviceidle force-idle deep >/dev/null 2>&1; then
         log_ds "系统已接受一次深度休眠请求"
+        return 0
     elif timeout 2 dumpsys deviceidle force-idle deep >/dev/null 2>&1; then
         log_ds "系统已接受一次兼容休眠请求"
-    else
-        log_ds "深度休眠命令未被接受，等下一次复查再试"
+        return 0
     fi
+    log_ds "深度休眠命令未被接受，稍后重试"
+    return 1
 }
 
 ds_doze_once() {
+    local t
     [ "$DS_DOZE_ENABLED" = "1" ] || return 0
     [ "$ds_doze_sent" = "1" ] && return 0
-    ds_doze_sent=1
-    ds_doze_force
-    # 快照要在这里重写一次：进入时写的是 dozed=0，真正发过 force-idle 之后
-    # 不更新的话，被 kill -9 / 断电后启动会以为"没 force 过"，跳过 unforce，
-    # 亮屏期间系统仍在 forced Doze（后台被压、通知延迟）。
-    ds_snap_write
-    ds_doze_step=0
-    ds_doze_next=$(( $(now) + $(ds_doze_interval 0) ))
+    t=$(now)
+    if ds_doze_force; then
+        ds_doze_sent=1
+        # 快照要在这里重写一次：进入时写的是 dozed=0，真正发过 force-idle 之后
+        # 不更新的话，被 kill -9 / 断电后启动会以为"没 force 过"，跳过 unforce，
+        # 亮屏期间系统仍在 forced Doze（后台被压、通知延迟）。
+        ds_snap_write
+        ds_doze_step=0
+        ds_doze_next=$(( t + $(ds_doze_interval 0) ))
+    else
+        # 命令失败不能冒充已收口，否则退出时会 unforce 别人设置的 Doze。
+        ds_doze_sent=0
+        ds_doze_checked=$t
+        ds_doze_step=0
+        ds_doze_next=0
+        ds_snap_write
+    fi
 }
 
 # 复查：还在 IDLE 就只排下一次；掉出来就重新收口。
-# 「拦截所有退出」恒开（没有开关）：息屏期间只要掉出 IDLE 就再压回去。
+# 首次与重收口都必须让路临近闹钟；已经处于 IDLE 时先撤掉我们自己的 force。
 ds_doze_check() {
-    local st
+    local st t
     st="$(timeout 2 dumpsys deviceidle get deep 2>/dev/null | tr -d '\r\n')"
+    t=$(now)
+    if ds_alarm_soon; then
+        [ "$st" = "IDLE" ] && [ "$ds_doze_sent" = "1" ] \
+            && timeout 2 dumpsys deviceidle unforce >/dev/null 2>&1
+        ds_doze_sent=0
+        ds_doze_checked=$t
+        ds_doze_step=0
+        ds_doze_next=0
+        ds_snap_write
+        if [ $((t - ds_alarm_logged)) -ge 600 ]; then
+            ds_alarm_logged=$t
+            log_ds "闹钟在 ${ALARM_GUARD_SEC} 秒内，暂停系统 Doze 收口"
+        fi
+        return 0
+    fi
     case "$st" in
         IDLE) log_ds "Doze 复查：仍在深度空闲" ;;
         *)    log_ds "Doze 复查：已退出（$st），重新收口"
-              ds_doze_force ;;
+              if ds_doze_force; then
+                  ds_doze_sent=1
+                  ds_snap_write
+              else
+                  ds_doze_sent=0
+                  ds_doze_checked=$t
+                  ds_doze_step=0
+                  ds_doze_next=0
+                  ds_snap_write
+                  return 0
+              fi ;;
     esac
     ds_doze_step=$((ds_doze_step + 1))
-    ds_doze_next=$(( $(now) + $(ds_doze_interval "$ds_doze_step") ))
+    ds_doze_next=$(( t + $(ds_doze_interval "$ds_doze_step") ))
 }
 
 # ============================ 唤醒锁（appops） ===============================

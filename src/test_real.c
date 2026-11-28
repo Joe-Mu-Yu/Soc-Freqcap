@@ -101,6 +101,25 @@ static int sf_make_bigcd_zip(const char *path) {
   return ok;
 }
 
+/* ZIP64 定位器里放一个不可能的 64 位偏移：旧代码 `zoff - base + 56`
+   会整数回绕，随后按巨大偏移读缓冲区。只要求两个解析器都安全返回。 */
+static int sf_make_badzip64(const char *path) {
+  enum { SZ = 200000 };
+  uint8_t *b = calloc(1, SZ);
+  if (!b) return 0;
+  size_t e = SZ - 42;
+  b[e - 20] = 0x50; b[e - 19] = 0x4b; b[e - 18] = 0x06; b[e - 17] = 0x07;
+  for (int i = 8; i < 16; i++) b[e - 20 + i] = 0xff;
+  b[e] = 0x50; b[e + 1] = 0x4b; b[e + 2] = 0x05; b[e + 3] = 0x06;
+  for (int i = 12; i < 20; i++) b[e + i] = 0xff;
+  b[e + 20] = 20;              /* 尾部注释长度，让窗口容得下 56 字节记录 */
+  FILE *f = fopen(path, "wb");
+  int ok = f && fwrite(b, 1, SZ, f) == SZ;
+  if (f) fclose(f);
+  free(b);
+  return ok;
+}
+
 /* 样本文件是"一行一组空格分隔的数"，这里按列取数，不看它从哪来 */
 static long sf_col_sum(const char *path, int col) {
   FILE *f = fopen(path, "r");
@@ -307,13 +326,13 @@ static void sf_test_smart_audit(void) {
     g_smart_warmup = 0;
     snprintf(g_state, sizeof g_state, "normal");
     smart_on_leave_screen_off();
-    sf_check(g_cpu_prev_ok == 0 && g_smart_warmup == 1,
-             "AC-2：亮屏重立基线并请求预热（同应用也走这条，不靠 fg_changed）", NULL);
+    sf_check(g_cpu_prev_ok == 0 && g_sm.fsm == SMART_MODERATE,
+             "AC-2：亮屏沿直接进 MODERATE（Kin AutoFsm 亮屏分支）", NULL);
     g_test_busy = -1;
     g_test_half = 0;
-    int ch = smart_tick(0, 0);
-    sf_check(ch == 1 && g_sm.state == 2 && g_smart_warmup == 0,
-             "AC-2：预热只升不降到默认中载 2", NULL);
+    smart_tick(0, 0);
+    sf_check(g_sm.state == SMART_MODERATE,
+             "AC-2：亮屏后维持中载，等负载再变档（不再有切前台预热）", NULL);
 
     g_sm.fsm = 3; g_sm.state = 3; g_smart_warmup = 1;
     g_test_busy = -1;
@@ -350,11 +369,11 @@ static void sf_test_smart_audit(void) {
     cfg.strategy = 1;
     g_sm.state = 3; g_cpu_prev_ok = 1; g_smart_warmup = 0;
     smart_on_strategy_edge(0, 1);
-    sf_check(g_sm.state == 0 && g_cpu_prev_ok == 0 && g_smart_warmup == 1,
-             "AC-4：cap→smart 重置后请求预热", NULL);
+    sf_check(g_sm.state == SMART_LIGHT_IDLE && g_cpu_prev_ok == 0,
+             "AC-4：cap→smart 重置到 LIGHT_IDLE（Kin reset 语义）", NULL);
     g_test_busy = -1; g_test_half = 0;
     smart_tick(0, 0);
-    sf_check(g_sm.state == 2, "AC-4：cap→smart 预热到中载", NULL);
+    sf_check(g_sm.state == SMART_LIGHT_IDLE, "AC-4：重置后不再强行跳档", NULL);
 
     cfg.strategy = save_st;
     cfg.app_switch_tier = save_tier;
@@ -1171,6 +1190,23 @@ int sf_test_main(void) {
     sf_check(fg_blacklisted("com.miui.home") == 1, "MIUI 桌面", NULL);
     sf_check(fg_blacklisted("com.google.android.inputmethod.latin") == 1, "Gboard", NULL);
     sf_check(fg_blacklisted("com.tencent.tmgp.sgame") == 0, "游戏不是黑名单", NULL);
+  }
+
+  printf("\n== 热源决策 / 相机保持 / 游戏 cpuset ==\n");
+  {
+    sf_check(thermal_decision(90, 45) == 58, "皮肤锚定：45℃ 皮肤 = 58℃ 决策温", NULL);
+    sf_check(thermal_decision(95, 3) == 95, "皮肤无效（≤5℃）→ 直接用结温", NULL);
+    sf_check(thermal_decision(100, 40) == 60, "结温 ≥100℃ 硬顶 → 强制 60", NULL);
+    sf_check(thermal_disputed(100, 40) == 1, "结温到硬顶但皮肤侧说凉 → 有争议", NULL);
+    sf_check(thermal_disputed(90, 40) == 0, "结温未到硬顶 → 无争议", NULL);
+    sf_check(thermal_disputed(100, 1) == 0, "单一热源不算争议", NULL);
+
+    sf_check(camera_is("com.oplus.camera") == 1, "内置相机包命中", NULL);
+    cfg.camera_pkgs[0] = 0;
+    sf_check(camera_is("com.example.cam") == 0, "未配置的相机包不命中", NULL);
+    snprintf(cfg.camera_pkgs, sizeof cfg.camera_pkgs, "%s", "com.example.cam");
+    sf_check(camera_is("com.example.cam") == 1, "自定义相机包命中", NULL);
+    cfg.camera_pkgs[0] = 0;
   }
 
   printf("\n== 老 MTK GPU OPP 解析 ==\n");
@@ -2246,6 +2282,59 @@ int sf_test_main(void) {
     } else {
       sf_check(0, "能造出大中央目录测试包", "fopen 失败");
     }
+  }
+
+  /* ZIP64 偏移回绕：名字与图标解析都必须安全拒绝。 */
+  {
+    char zp[128];
+    snprintf(zp, sizeof zp, "/data/local/tmp/sf_badzip64_%d.apk", (int)getpid());
+    if (sf_make_badzip64(zp)) {
+      char lab[128] = "x";
+      int r = appinfo_label(zp, lab, sizeof lab);
+      sf_check(r == 0 && lab[0] == 0,
+               "ZIP64 偏移回绕：名字解析安全拒绝", NULL);
+      int se = dup(2), dn = open("/dev/null", O_WRONLY);
+      if (dn >= 0) dup2(dn, 2);
+      int ir = icon_from_apk(zp, NULL);
+      if (dn >= 0) { dup2(se, 2); close(dn); }
+      close(se);
+      sf_check(ir == 0, "ZIP64 偏移回绕：图标解析安全拒绝", NULL);
+      unlink(zp);
+    } else {
+      sf_check(0, "能造出恶意 ZIP64 测试包", "写入失败");
+    }
+  }
+
+  /* 截断的 UTF-8 字符串池：第二个变长长度也占两字节时，旧代码会多读一字节。
+     这里直接用生产 pool_str()，畸形输入必须安全返回，不能碰池尾之后的内存。 */
+  {
+    uint8_t pool[35] = {0};
+    char out[128] = "x";
+    pool[0] = 1; pool[2] = 28; pool[4] = 35; pool[8] = 1;
+    pool[17] = 1;                 /* flags = UTF8 (0x100) */
+    pool[20] = 32;                /* stringsStart */
+    pool[32] = 0x80; pool[34] = 0x80;
+    int r = sf_test_pool_str(pool, sizeof pool, 0, out, sizeof out);
+    sf_check(r == 0 && out[0] == 0,
+             "截断 UTF-8 长度前缀安全拒绝，不越界读取", NULL);
+  }
+
+  /* 恢复账本：节点拒写时必须保留账本并返回失败，不能把唯一恢复依据删掉。 */
+  {
+    char dir[128], node[160], journal[160];
+    snprintf(dir, sizeof dir, "/data/local/tmp/sf_journal_%d", (int)getpid());
+    snprintf(node, sizeof node, "%s/node", dir);
+    snprintf(journal, sizeof journal, "%s/journal", dir);
+    mkdir(dir, 0755);
+    mkdir(node, 0755);            /* 目录节点必定拒写，root 下也可复现 */
+    FILE *f = fopen(journal, "w");
+    if (f) { fprintf(f, "%s 1000000 755\n", node); fclose(f); }
+    int r = journal_restore(journal);
+    sf_check(r != 0 && access(journal, F_OK) == 0,
+             "节点拒写时恢复失败并保留原始账本", NULL);
+    unlink(journal);
+    rmdir(node);
+    rmdir(dir);
   }
 
 #ifdef SF_ALGO_ONLY

@@ -289,9 +289,10 @@ console.log('\n== 名单升级通道（games.base.txt 三方合并）==');
 {
   const cz = fs.readFileSync(MOD0 + '/customize.sh', 'utf8');
   ok(/G_BASE="\$DATA\/games\.base\.txt"/.test(cz), '装机时留下升级基准');
-  ok(/grep -Fxv -f "\$DATA\/\.gb" "\$DATA\/\.gn"/.test(cz),
-     '新增 = 包里比基准多的（整行精确比对，不是子串）');
-  ok(/grep -Fxv -f "\$DATA\/\.gn" "\$DATA\/\.gb"/.test(cz),
+  ok(/_file_diff\(\)[\s\S]{0,180}cat "\$1"/.test(cz) &&
+     /_file_diff "\$DATA\/\.gn" "\$DATA\/\.gb"/.test(cz),
+     '新增 = 包里比基准多的（整行精确比对；空基准也不丢项）');
+  ok(/_file_diff "\$DATA\/\.gb" "\$DATA\/\.gn"/.test(cz),
      '移除 = 基准比包里多的（上游下架的条目）');
   ok(/: > "\$_del"/.test(cz),
      '没有基准时不做删除（分不清"用户加的"和"上游删的"，宁可多留）');
@@ -610,8 +611,8 @@ console.log('\n== 出厂默认（熄屏轻巡检常开 / 充电不封顶 / 电�
      /static long window_floor\(const struct policy \*p, long cap\)/.test(csrc) &&
      /static long freq_gap_down\(const struct policy \*p, long from, int gap\)/.test(csrc),
      '窗口守护默认 3 档：配置键、默认值、窗口计算都在');
-  ok(/long wf = window_floor\(p, p->cap\);\n  if \(wf > 0 && want > wf\) want = wf;/.test(csrc) &&
-     /long wf = window_floor\(&g_pol\[i\], g_pol\[i\]\.cap\);/.test(csrc),
+  ok(/long wf = window_floor\(p, cap\);\n  if \(wf > 0 && want > wf\) want = wf;/.test(csrc) &&
+     /long wf = window_floor\(&g_pol\[i\], cap\);/.test(csrc),
      '进阶最低频与六态状态下限都套用窗口守护');
   ok(/long wf = window_floor\(&g_pol\[i\], want\);[\s\S]{0,700}?下限让到 %ld（留 %d 档下降空间）/.test(csrc) &&
      /if \(floor > 0 && want < floor\) \{[\s\S]{0,700}?want = floor;/.test(csrc),
@@ -2518,7 +2519,7 @@ console.log('\n== 分应用档位 ==');
   // 改完全局配置要把生效中的档位盖回去（施加点已从 reload_if_changed 挪到主循环，
   // 因为生效值还要叠加实时偏移，必须等本轮传感器算完）
   {
-    const body = (csrc.match(/if \(cfg_changed \|\| adapt_changed(?: \|\| smart_changed)?\) \{[\s\S]*?\n    \}/) || [''])[0];
+    const body = (csrc.match(/if \(cfg_changed \|\| adapt_changed(?: \|\| smart_changed)?(?: \|\| cam_changed)?\) \{[\s\S]*?\n    \}/) || [''])[0];
     ok(/if \(g_app_pct > 0 \|\| g_app_big > 0 \|\| g_app_little > 0\)[\s\S]{0,120}?set_caps_tiers\(g_app_pct, g_app_big, g_app_little,/.test(body),
        '重算块里 assign_pct 之后重新套上生效中的应用档位（含分核）', body ? '' : '重算块没抠到');
     ok(body.indexOf('assign_pct') < body.indexOf('set_caps_tiers(g_app_pct'),
@@ -2574,7 +2575,7 @@ console.log('\n== 分应用档位 ==');
     const cz = fs.readFileSync(MOD0 + '/customize.sh', 'utf8');
     ok(/builtin_modes\.txt/.test(cz) && /builtin_modes\.base\.txt/.test(cz) &&
        /#builtin/.test(cz) && /grep -Fxq -- "\$_p" "\$DATA\/\.binst"/.test(cz) &&
-       /grep -Fxv -f "\$DATA\/\.bold" "\$DATA\/\.bnew"/.test(cz),
+       /_file_diff "\$DATA\/\.bnew" "\$DATA\/\.bold"/.test(cz),
        '装机只给已安装的包追加（#builtin），并按基准只补新增项');
     ok(/相机默认满血/.test(html),
        '页面上说明相机类默认满血、可改可删');
@@ -2605,8 +2606,8 @@ console.log('\n== 分应用档位 ==');
     const cz = fs.readFileSync(MOD0 + '/customize.sh', 'utf8');
     ok(/builtin_white\.txt/.test(cz) && /builtin_white\.base\.txt/.test(cz) &&
        /grep -Fxq -- "\$_p" "\$DATA\/\.winst"/.test(cz) &&
-       /ds_conf_write/.test(cz) && /grep -Fxv -f "\$DATA\/\.wold"/.test(cz) &&
-       /grep -Fxv -f "\$DATA\/\.wnew"/.test(cz),
+       /ds_conf_write/.test(cz) && /_file_diff "\$DATA\/\.wnew" "\$DATA\/\.wold"/.test(cz) &&
+       /_file_diff "\$DATA\/\.wold" "\$DATA\/\.wnew"/.test(cz),
        '装机只给已安装的包写 white=；只补新增、撤下上游移除的项');
     const ds2 = fs.readFileSync(MOD0 + '/scripts/deep_sleep.sh', 'utf8');
     ok(/ALARM_GUARD_SEC=1800/.test(ds2) && /ds_alarm_soon\(\)/.test(ds2) &&
@@ -3328,9 +3329,10 @@ console.log('\n== 芯片预设 / 档位行渲染 ==');
     // UTF-8 池按"字节数"切，不是字符数
     {
       const ps = (info.match(/static int pool_str\([\s\S]*?\n\}/) || [''])[0];
-      ok(ps.includes('(p[o + l1] & 0x80)') && ps.includes('memcpy(out, p + o, bl)'),
-         'UTF-8 串的切片长度取的是第二个变长整数（字节数）',
-         (ps.match(/const size_t bl[\s\S]{0,80}/) || [''])[0].replace(/\s+/g, ' '));
+      ok(ps.includes('(p[q] & 0x80)') && ps.includes('bl > n - o') &&
+         ps.includes('memcpy(out, p + o, bl)'),
+         'UTF-8 串的切片长度取的是第二个变长整数，并按剩余池长校验',
+         (ps.match(/size_t bl;[\s\S]{0,120}/) || [''])[0].replace(/\s+/g, ' '));
     }
   }
 
@@ -3702,7 +3704,7 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   ok(/static int reload_if_changed\(uint64_t seen\)/.test(csrc) &&
      !/static int reload_if_changed[\s\S]{0,400}apply_normal(caps_changed || adapt_changed(?: || cat_changed)?)/.test(csrc),
      'reload_if_changed 只吸收配置，不再自己施加封顶');
-  ok(/int cfg_changed = reload_if_changed\(seen\);[\s\S]{0,7000}if \(cfg_changed \|\| adapt_changed(?: \|\| smart_changed)?\) \{\s*\n\s*assign_pct/.test(csrc),
+  ok(/int cfg_changed = reload_if_changed\(seen\);[\s\S]{0,7000}if \(cfg_changed \|\| adapt_changed(?: \|\| smart_changed)?(?: \|\| cam_changed)?\) \{\s*\n\s*assign_pct/.test(csrc),
      '主循环里：偏移算完之后才统一重算并施加（顺序错了就会写一遍旧地板）');
   ok(/#from adapt\//.test(fs.readFileSync(MOD0 + '/customize.sh', 'utf8')),
      '装机脚本写的来源标记和守护读的文件是同一份（撤表判据认它）');
@@ -3745,6 +3747,42 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   ok(/int therm_w = \(g_ls.skin_max > 0 && g_ls.skin_max < 40\) \? 50 : 100;/.test(csrc),
      '热否决推力：皮肤 <40℃ 时减半（ASB V64）');
 
+  ok(/APP_SWITCH_TIER: 2 -> 0/.test(fs.readFileSync(MOD0 + '/customize.sh', 'utf8')),
+     '安装器把旧默认 APP_SWITCH_TIER=2 一次性迁到 0');
+
+  /* 下限仲裁层：唯一写入口 + 五级优先级 */
+  ok(/enum \{ FLOOR_HW = 0, FLOOR_SUP, FLOOR_FOLLOW, FLOOR_FSM, FLOOR_USER, FLOOR_SRC_N \}/.test(csrc) &&
+     /static long floor_pick\(const struct policy \*p, int i\)/.test(csrc) &&
+     /for \(int s = FLOOR_SUP; s < FLOOR_SRC_N; s\+\+\)/.test(csrc),
+     '下限仲裁：五级优先级（用户>包络>跟随>压制>硬件最低）');
+  ok(/static void floor_commit\(int i, long target, int soft, long now\)/.test(csrc) &&
+     /floor_commit\(i, target, soft, now\);/.test(csrc) &&
+     /floor_commit\(i, pick, 0, mono_sec\(\)\);/.test(csrc),
+     '唯一下限写入口 floor_commit（巡检与压制都走它）');
+  {
+    const sup = (csrc.match(/static void sup_min_clamp\(int on\)[\s\S]*?\n\}/) || [''])[0];
+    ok(/floor_req_set\(i, FLOOR_SUP, target\)/.test(sup) && !/write_journaled/.test(sup),
+       '压制下限只提交请求，不再自己写节点');
+  }
+
+  /* Kin 旁路子系统：热源决策 / 相机 / zTT / cpuset 矫正 */
+  ok(/static int thermal_decision\(int junction, int skin\)/.test(csrc) &&
+     /static int thermal_disputed\(int junction, int skin\)/.test(csrc) &&
+     /if \(g_fsm_disputed && want != SMART_SUSTAINED\) window \+= 1;/.test(csrc),
+     '皮肤锚定决策温 + 双热源争议多要一拍（Kin ThermalDecision）');
+  ok(/static int camera_is\(const char \*pkg\)/.test(csrc) &&
+     /cfg\.camera_hold_pct >= 40 && cfg\.camera_hold_pct < 100/.test(csrc) &&
+     /相机保持/.test(csrc),
+     '相机保持：前台相机时封顶钳到 hwmax×pct%');
+  ok(/cfg\.fsm_joint && \(tierkey & 3\) == 0/.test(csrc) &&
+     /g_sm\.fsm == SMART_GAMING && g_fsm_gpu >= 90/.test(csrc) &&
+     /p\[i\]\.cap \* 92 \/ 100/.test(csrc),
+     'zTT：热受限 GAMING + GPU≥90 时大核削 8%');
+  ok(/static void game_cpuset_fix\(void\)/.test(csrc) &&
+     /\/dev\/cpuset\/top-app\/cpus/.test(csrc) &&
+     /now - g_csfix_ms < 1000/.test(csrc),
+     '游戏 cpuset 被收窄时写回全核（1s 节流）');
+
   /* 前台检测 1:1 Kin getTopAppFast */
   ok(/static int fg_scan_top_app\(char \*best, size_t bn, int \*want_found, const char \*want,\s*\n?\s*int \*saw_black\)/.test(csrc) &&
      /\"\/dev\/cpuset\/top-app\/cgroup.procs\",/.test(csrc) &&
@@ -3768,6 +3806,9 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   ok(/dnd_engage\(\);/.test(csrc) &&
      /static void hand_back_full[\s\S]{0,120}?dnd_release\(\);/.test(csrc),
      'DND 挂在游戏交还/离开两条边上');
+  ok(/int prev_dnd = cfg\.game_dnd/.test(csrc) &&
+     /prev_dnd != cfg\.game_dnd[\s\S]{0,220}?dnd_release\(\)[\s\S]{0,80}?dnd_engage\(\)/.test(csrc),
+     '配置热重载时，游戏态立即应用/撤销 DND');
   ok(/WIFI_PS_NODE "\/sys\/module\/wlan\/parameters\/wlan_pm"/.test(csrc) &&
      /str_write_journaled\(WIFI_PS_JOURNAL, WIFI_PS_NODE, v\)/.test(csrc) &&
      /str_restore_all\(WIFI_PS_JOURNAL, "WiFi 省电"\)/.test(csrc),
@@ -3884,12 +3925,12 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /kSmartDownWindow \* kSmartTickSec/.test(csrc) &&
      /kSmartPairWindow \* kSmartTickSec/.test(csrc) && /SMART_STATE_COUNT/.test(csrc),
      '六态 FSM：升档 2 拍、降档 5 拍，相邻档位多一拍确认');
-  ok(/^APP_SWITCH_TIER=2$/m.test(conf) &&
+  ok(/^APP_SWITCH_TIER=0$/m.test(conf) &&
      /cfg_get\("APP_SWITCH_TIER"/.test(csrc) &&
      /smart_fsm_enter\(target,/.test(csrc) &&
      /clusters_below_half/.test(csrc) &&
      /静置且各簇低于半帽/.test(csrc),
-     '切前台首拍预热（可配 0-3）＋静置跨档快降');
+     '切前台预热默认关（遗留项，ASB/Kin 无此逻辑）；静置跨档快降仍在');
   ok(/p\[l\] != '\/' && p\[l\] != ':'/.test(csrc),
      '前台包名解析剥离 :process 后缀（分身/多开），多用户 u10/u0a123 已覆盖');
   ok(/grab_pkg_relaxed/.test(csrc) && /is_game_overlay/.test(csrc) &&

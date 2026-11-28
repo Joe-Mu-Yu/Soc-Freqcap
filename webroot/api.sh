@@ -73,6 +73,34 @@ ICON_ALGO=2
 # 输出工具
 die() { echo "E/$1" >&2; exit "${2:-1}"; }
 
+# 跨进程写锁：锁独立目录，不能锁会被 rename 替换的配置文件本身。
+# mkdir 是原子操作；kill -9 留下的锁由下一次调用按 pid 自动清理。
+WRITE_LOCK="$DATA/.api-write.lock"
+_API_LOCK_HELD=0
+api_write_lock() {
+  _lk=$WRITE_LOCK
+  _i=0
+  while ! mkdir "$_lk" 2>/dev/null; do
+    _lp=""
+    [ -r "$_lk/pid" ] && read -r _lp < "$_lk/pid" 2>/dev/null
+    case "$_lp" in
+      ''|*[!0-9]*) ;;
+      *) [ -d "/proc/$_lp" ] || { rm -rf "$_lk" 2>/dev/null; continue; } ;;
+    esac
+    [ "$_i" -ge 100 ] && die "BUSY" 8
+    sleep 0.05 2>/dev/null || sleep 1
+    _i=$((_i + 1))
+  done
+  printf '%s\n' "$$" > "$_lk/pid" 2>/dev/null
+  _API_LOCK_HELD=1
+}
+api_write_unlock() {
+  [ "$_API_LOCK_HELD" = "1" ] || return 0
+  rm -f "$WRITE_LOCK/pid" 2>/dev/null
+  rmdir "$WRITE_LOCK" 2>/dev/null
+  _API_LOCK_HELD=0
+}
+
 # 从 conf 里取一个键的值。只认整行 "KEY=" 开头的，
 # 最后剥掉**成对的**首尾引号：默认配置里的 "" 是给人看的"空"，守护视其为空，
 conf_read() {
@@ -83,7 +111,7 @@ conf_read() {
 }
 
 # 可写的键。区间在 cfg_set 里按键名分支，键增删时这里必须同步。
-KEYS='STRATEGY APP_SWITCH_TIER INTERVAL GAME_GRACE_SEC SUP_STYLE SUPPRESS GOV_UP_BIG GOV_DOWN_BIG GOV_UP_MID GOV_DOWN_MID GOV_UP_LITTLE GOV_DOWN_LITTLE CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE CPU_MIN_PCT_BIG CPU_MIN_PCT_MID2 CPU_MIN_PCT_MID CPU_MIN_PCT_LITTLE GPU_PCT GPU_MIN_LOCK GPU_BOOST_OFF BG_LIGHT BIG_MIN BIG_OFFLINE CPU_MIN_LOCK CPU_FLOOR_M MIN_WINDOW_STEPS CAP_BACKEND SCREEN_UNCAP SCREEN_POLICY SOFF_INTERVAL SCREEN_STATE_PATH IDLE_CURRENT_MA IDLE_HOLD_CYCLE IDLE_INTERVAL WAKE_DELTA_MA BATT_CURRENT_PATH BATT_CURRENT_UNIT BOOT_FULL_S PSI_ADAPT PSI_GAIN PSI_STEP PSI_HOLD PSI_BACK TH_CAP TH_HIGH TH_LOW TH_STEP TH_MAX TH_BACK CHG_UNCAP CHG_PCT ADAPT_UP_MAX ADAPT_DOWN_MAX BATT_STEP BATT_LOW BATT_LOW_CUT BATT_CRIT BATT_CRIT_CUT FSM_CPU_DEEP_BIG FSM_CPU_DEEP_OTHER FSM_MIN_DEEP_BIG FSM_MIN_DEEP_OTHER FSM_GPU_DEEP FSM_CPU_LIGHT_BIG FSM_CPU_LIGHT_OTHER FSM_MIN_LIGHT_BIG FSM_MIN_LIGHT_OTHER FSM_GPU_LIGHT FSM_CPU_MOD_BIG FSM_CPU_MOD_OTHER FSM_MIN_MOD_BIG FSM_MIN_MOD_OTHER FSM_GPU_MOD FSM_CPU_HEAVY_BIG FSM_CPU_HEAVY_OTHER FSM_MIN_HEAVY_BIG FSM_MIN_HEAVY_OTHER FSM_GPU_HEAVY FSM_CPU_SUSTAIN_BIG FSM_CPU_SUSTAIN_OTHER FSM_MIN_SUSTAIN_BIG FSM_MIN_SUSTAIN_OTHER FSM_GPU_SUSTAIN FSM_CPU_GAME_BIG FSM_CPU_GAME_OTHER FSM_MIN_GAME_BIG FSM_MIN_GAME_OTHER FSM_GPU_GAME FSM_CPU_HI_IN FSM_CPU_HI_OUT FSM_CPU_MOD_IN FSM_CPU_MOD_OUT FSM_GPU_GAME_IN FSM_GPU_GAME_OUT FSM_GPU_HI_IN FSM_GPU_HI_OUT FSM_UP_S FSM_DOWN_S FSM_PAIR_S FSM_WARMUP_S FSM_DWELL_HEAVY_S FSM_DWELL_GAME_S FSM_DWELL_SUSTAIN_S FSM_THERMAL_HOLD_S FSM_TEMP_IN FSM_TEMP_OUT FSM_PSI_MOD FSM_PSI_HI FSM_SKIN_HI FSM_SKIN_LO FSM_ADPF_HI FSM_HR_SOFT FSM_HR_HARD FSM_GAME_HINT LOG_VERBOSE FSM_BOUNDS FSM_ALPHA FSM_CUR_HEAVY FSM_CUR_MOD CAP_MIN_FOLLOW CAP_MIN_LO CAP_MIN_HI CAP_MIN_PCT_LO CAP_MIN_PCT_HI FSM_LEARN FSM_LEARN_RATE PROBE_CADENCE QUIET_NIGHT QUIET_NIGHT_S IDLE_UCLAMP APP_PROFILE GAME_DND WIFI_PS'
+KEYS='STRATEGY APP_SWITCH_TIER INTERVAL GAME_GRACE_SEC SUP_STYLE SUPPRESS GOV_UP_BIG GOV_DOWN_BIG GOV_UP_MID GOV_DOWN_MID GOV_UP_LITTLE GOV_DOWN_LITTLE CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE CPU_MIN_PCT_BIG CPU_MIN_PCT_MID2 CPU_MIN_PCT_MID CPU_MIN_PCT_LITTLE GPU_PCT GPU_MIN_LOCK GPU_BOOST_OFF BG_LIGHT BIG_MIN BIG_OFFLINE CPU_MIN_LOCK CPU_FLOOR_M MIN_WINDOW_STEPS CAP_BACKEND SCREEN_UNCAP SCREEN_POLICY SOFF_INTERVAL SCREEN_STATE_PATH IDLE_CURRENT_MA IDLE_HOLD_CYCLE IDLE_INTERVAL WAKE_DELTA_MA BATT_CURRENT_PATH BATT_CURRENT_UNIT BOOT_FULL_S PSI_ADAPT PSI_GAIN PSI_STEP PSI_HOLD PSI_BACK TH_CAP TH_HIGH TH_LOW TH_STEP TH_MAX TH_BACK CHG_UNCAP CHG_PCT ADAPT_UP_MAX ADAPT_DOWN_MAX BATT_STEP BATT_LOW BATT_LOW_CUT BATT_CRIT BATT_CRIT_CUT FSM_CPU_DEEP_BIG FSM_CPU_DEEP_OTHER FSM_MIN_DEEP_BIG FSM_MIN_DEEP_OTHER FSM_GPU_DEEP FSM_CPU_LIGHT_BIG FSM_CPU_LIGHT_OTHER FSM_MIN_LIGHT_BIG FSM_MIN_LIGHT_OTHER FSM_GPU_LIGHT FSM_CPU_MOD_BIG FSM_CPU_MOD_OTHER FSM_MIN_MOD_BIG FSM_MIN_MOD_OTHER FSM_GPU_MOD FSM_CPU_HEAVY_BIG FSM_CPU_HEAVY_OTHER FSM_MIN_HEAVY_BIG FSM_MIN_HEAVY_OTHER FSM_GPU_HEAVY FSM_CPU_SUSTAIN_BIG FSM_CPU_SUSTAIN_OTHER FSM_MIN_SUSTAIN_BIG FSM_MIN_SUSTAIN_OTHER FSM_GPU_SUSTAIN FSM_CPU_GAME_BIG FSM_CPU_GAME_OTHER FSM_MIN_GAME_BIG FSM_MIN_GAME_OTHER FSM_GPU_GAME FSM_CPU_HI_IN FSM_CPU_HI_OUT FSM_CPU_MOD_IN FSM_CPU_MOD_OUT FSM_GPU_GAME_IN FSM_GPU_GAME_OUT FSM_GPU_HI_IN FSM_GPU_HI_OUT FSM_UP_S FSM_DOWN_S FSM_PAIR_S FSM_WARMUP_S FSM_DWELL_HEAVY_S FSM_DWELL_GAME_S FSM_DWELL_SUSTAIN_S FSM_THERMAL_HOLD_S FSM_TEMP_IN FSM_TEMP_OUT FSM_PSI_MOD FSM_PSI_HI FSM_SKIN_HI FSM_SKIN_LO FSM_ADPF_HI FSM_HR_SOFT FSM_HR_HARD FSM_GAME_HINT LOG_VERBOSE FSM_BOUNDS FSM_ALPHA FSM_CUR_HEAVY FSM_CUR_MOD CAP_MIN_FOLLOW CAP_MIN_LO CAP_MIN_HI CAP_MIN_PCT_LO CAP_MIN_PCT_HI FSM_LEARN FSM_LEARN_RATE PROBE_CADENCE QUIET_NIGHT QUIET_NIGHT_S IDLE_UCLAMP APP_PROFILE GAME_DND WIFI_PS CAMERA_HOLD CAMERA_HOLD_PCT CAMERA_HOLD_PKGS FSM_JOINT GAME_CPUSET_FIX'
 
 is_key() {
   for k in $KEYS; do [ "$1" = "$k" ] && return 0; done
@@ -180,7 +208,7 @@ st_status() {
   _st=""
   for _f in "$STATUS" "$ROOT/run/status"; do
     [ -f "$_f" ] || continue
-    _st=$(grep -E '^(state|screen|soff|soff_keep|game_pkg|reason|fg|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|supup|supfall|supminn|supbusy|supfloor|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming)=' "$_f" 2>/dev/null)
+    _st=$(grep -E '^(state|screen|soff|soff_keep|game_pkg|reason|fg|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|lrn|supup|supfall|supminn|supbusy|supfloor|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming)=' "$_f" 2>/dev/null)
     [ -n "$_st" ] && break
   done
   if [ -n "$_st" ]; then
@@ -333,6 +361,8 @@ cfg_set() {
     case "$_v" in bal|sav) ;; *) die "BAD_SUPSTYLE" ;; esac
   elif [ "$_k" = CAP_BACKEND ]; then
     case "$_v" in auto|sysfs|ppm|msm) ;; *) die "BAD_BACKEND" ;; esac
+  elif [ "$_k" = WIFI_PS ]; then
+    case "$_v" in auto|on|off) ;; *) die "BAD_WIFIPS" ;; esac
   else
     is_key "$_k" || die "BAD_KEY"
     is_uint "$_v" || die "NOT_NUM"
@@ -402,6 +432,8 @@ cfg_set() {
       FSM_LEARN)      is_switch "$_v" || die "RANGE" ;;
       PROBE_CADENCE|QUIET_NIGHT|APP_PROFILE|GAME_DND) is_switch "$_v" || die "RANGE" ;;
       WIFI_PS)        case "$_v" in auto|on|off) ;; *) die "BAD_WIFIPS" ;; esac ;;
+      CAMERA_HOLD|FSM_JOINT|GAME_CPUSET_FIX) is_switch "$_v" || die "RANGE" ;;
+      CAMERA_HOLD_PCT) [ "$_v" -ge 40 ] && [ "$_v" -le 100 ] || die "RANGE" ;;
       QUIET_NIGHT_S)  [ "$_v" -ge 60 ] && [ "$_v" -le 1800 ] || die "RANGE" ;;
       IDLE_UCLAMP)    [ "$_v" -ge 0 ] && [ "$_v" -le 100 ] || die "RANGE" ;;
       FSM_LEARN_RATE) [ "$_v" -ge 0 ] && [ "$_v" -le 1000 ] || die "RANGE" ;;
@@ -1751,11 +1783,10 @@ cmd_ds_white_del() {
   fi
   tr -d '\r' < "$DS_CONF" | grep -v -F -x -- "white=$_p" \
     | write_atomic "$DS_CONF" || die "WRITE" 5
-  # 不在深睡时，系统里的白名单条目不会有人替我们撤，这里补一刀。
-  if [ "$(_ds_state_val dsactive)" != "1" ]; then
-    dumpsys deviceidle whitelist "-$_p" >/dev/null 2>&1
-    timeout 2 cmd deviceidle whitelist "-$_p" >/dev/null 2>&1
-  fi
+  # 配置删除必须同步到系统：active 时脚本只补新增、不撤永久项；
+  # ds_state 在进程崩溃后也可能残留，所以这里无条件撤掉模块登记的这项。
+  dumpsys deviceidle whitelist "-$_p" >/dev/null 2>&1
+  timeout 2 cmd deviceidle whitelist "-$_p" >/dev/null 2>&1
   printf 'OK %s\n' "$_p"
 }
 
@@ -1778,7 +1809,7 @@ cmd_resume()  {
 cmd_ping()    { printf 'PONG\n'; }
 
 cmd_reset_all() {
-  # 出厂配置：新装/升级时装机脚本会留一份到 $DATA/defaults；
+  # 当前版本推荐配置：装机/升级脚本会在 $DATA/defaults 更新基线；
   _def_conf="$DATA/defaults/socfreq.conf"
   [ -f "$_def_conf" ] || _def_conf="$ROOT/socfreq.conf"
   [ -f "$_def_conf" ] || die "NO_DEFAULT" 6
@@ -1805,7 +1836,7 @@ cmd_reset_all() {
     : > "$CAT" 2>/dev/null
   fi
 
-  # 深睡回到默认模板（enable=0），再按本机已安装的包补回内置豁免。
+  # 深睡回到当前默认模板（新装默认 enable=1），再按本机已安装的包补回内置豁免。
   if [ -f "$DS_SH" ]; then
     ( SOCFREQ_DATA_DIR="$DATA"; export SOCFREQ_DATA_DIR
       . "$DS_SH" >/dev/null 2>&1
@@ -1837,6 +1868,13 @@ cmd_reset_all() {
 }
 
 # 分发
+# 所有会改配置/名单/系统状态的入口共用一把锁，覆盖整个读改写过程。
+case "${1:-}" in
+  conf_set|conf_set_many|conf_import_many|preset_apply|games_add|games_del|\
+  modes_set|modes_del|cat_set|cat_move|reset_all|pkg|ovr_clear|ds_set|\
+  ds_white_add|ds_white_del|start|stop|restart|pause|resume|safemode_off)
+    api_write_lock ;;
+esac
 
 case "${1:-}" in
   ping)       cmd_ping ;;
@@ -1890,3 +1928,6 @@ case "${1:-}" in
   resume)     cmd_resume ;;
   *)          echo "E/UNKNOWN" >&2; exit 9 ;;
 esac
+_api_rc=$?
+if [ "$_API_LOCK_HELD" = "1" ]; then api_write_unlock; fi
+exit "$_api_rc"

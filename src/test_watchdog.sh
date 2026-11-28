@@ -9,20 +9,15 @@ pass=0; fail=0
 ok(){ if [ "$2" = "$3" ]; then echo "  ok   $1"; pass=$((pass+1));
      else echo "  FAIL $1: got=[$2] want=[$3]"; fail=$((fail+1)); fi; }
 
+SRC=$(cd "$(dirname "$0")" && pwd) || exit 1
+MOD=$(dirname "$SRC")
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
 cd "$TMP" || exit 1
 
-# 从 service.sh 里抽出 alive() 的逻辑，保持与线上完全一致
-cat > alive.sh <<'EOF'
-alive() {
-  [ -f "$LOCK" ] || return 1
-  PID=$(cat "$LOCK" 2>/dev/null)
-  case "$PID" in ''|*[!0-9]*) return 1 ;; esac
-  [ -d "/proc/$PID" ] || return 1
-  [ -r "/proc/$PID/comm" ] && grep -q socfreqd "/proc/$PID/comm" 2>/dev/null
-}
-EOF
+# 从 service.sh 抽真实函数，避免测试手抄一份实现后假绿。
+awk '/^alive\(\)/ { f = 1 } f { print } f && /^}/ { exit }' \
+  "$MOD/service.sh" > alive.sh
 # shellcheck disable=SC1091
 . ./alive.sh
 
@@ -82,21 +77,12 @@ if alive; then ok "无锁文件判为已死" 1 0; else ok "无锁文件判为已
 echo "1" > "$LOCK"
 if alive; then ok "pid=1 不算守护" 1 0; else ok "pid=1 不算守护" 0 0; fi
 
-# 8) 心跳过期：进程还在但主循环卡死时，alive 会一直说"活着"，
-#    所以看门狗还要看 run/heartbeat 的 mtime。
-cat > stale.sh <<'EOF'
-stale() {
-  [ -f "$HB" ] || return 0
-  _now=$(date +%s 2>/dev/null)
-  _mt=$(stat -c %Y "$HB" 2>/dev/null | head -n 1)
-  case "$_now" in ''|*[!0-9]*) return 0 ;; esac
-  case "$_mt" in ''|*[!0-9]*) return 0 ;; esac
-  [ "$((_now - _mt))" -gt 90 ]
-}
-EOF
+# 8) 心跳过期：直接从线上 service.sh 抽 stale()，避免测试手抄一份假绿。
+awk '/^stale\(\)/ { f = 1 } f { print } f && /^}/ { exit }' \
+  "$MOD/service.sh" > stale.sh
 # shellcheck disable=SC1091
 . ./stale.sh
-mkdir -p run
+mkdir -p run data
 HB=run/heartbeat
 rm -f "$HB"
 if stale; then ok "没有心跳 → 过期" 1 1; else ok "没有心跳 → 过期" 0 1; fi
@@ -104,6 +90,24 @@ if stale; then ok "没有心跳 → 过期" 1 1; else ok "没有心跳 → 过�
 if stale; then ok "刚写的心跳 → 未过期" 1 0; else ok "刚写的心跳 → 未过期" 0 0; fi
 touch -t 200001010000 "$HB"
 if stale; then ok "20 年前的心跳 → 过期" 1 1; else ok "20 年前的心跳 → 过期" 0 1; fi
+
+# 9) 夜间静默合法长睡不能被看门狗误杀。QUIET_NIGHT_S 最高 1800 秒，
+#    心跳 400 秒前属于正常睡眠；关闭夜间静默后阈值必须恢复。
+DATA=$TMP/data
+cat > "$DATA/socfreq.conf" <<'EOF'
+INTERVAL=5
+SOFF_INTERVAL=30
+IDLE_INTERVAL=60
+QUIET_NIGHT=1
+QUIET_NIGHT_S=1800
+EOF
+: > "$HB"
+touch -d "@$(( $(date +%s) - 400 ))" "$HB"
+if stale; then ok "QUIET_NIGHT_S=1800 时 400 秒心跳不判过期" 1 0
+else ok "QUIET_NIGHT_S=1800 时 400 秒心跳不判过期" 0 0; fi
+sed -i 's/^QUIET_NIGHT=1$/QUIET_NIGHT=0/' "$DATA/socfreq.conf"
+if stale; then ok "关闭夜间静默后 400 秒心跳恢复过期" 1 1
+else ok "关闭夜间静默后 400 秒心跳恢复过期" 0 1; fi
 
 echo
 if [ "$fail" -eq 0 ]; then echo "全部通过 ($pass)"; else echo "$fail 项失败 / $pass 项通过"; fi

@@ -111,6 +111,21 @@ reject conf_set_many
 reject conf_set_many CPU_PCT_BIG
 reject conf_set_many CPU_PCT_BIG=999
 
+# 跨进程写锁：两个 root 调用同时改不同键，后完成的 rename 不能吞掉前者。
+for _i in 1 2 3 4 5; do
+  ( A conf_set CPU_PCT_BIG "$((61 + _i))" >/dev/null 2>&1 ) &
+  _p1=$!
+  ( A conf_set GPU_PCT "$((62 + _i))" >/dev/null 2>&1 ) &
+  _p2=$!
+  wait "$_p1" "$_p2" 2>/dev/null
+  _rg=$(sed -n 's/^CPU_PCT_BIG=//p' socfreq.conf)
+  _ry=$(sed -n 's/^GPU_PCT=//p' socfreq.conf)
+  [ "$_rg" = "$((61 + _i))" ] && [ "$_ry" = "$((62 + _i))" ] || \
+    break
+done
+ok "$_rg" "$((61 + _i))" "并发写入：CPU 封顶值没有被另一进程覆盖"
+ok "$_ry" "$((62 + _i))" "并发写入：GPU 封顶值没有被另一进程覆盖"
+
 echo "== 参数导入（原子）=="
 ok "$(A conf_keys | grep -c '^CAP_BACKEND$')" "1" "conf_keys 暴露封顶后端键"
 ok "$(A conf_keys | grep -c '^CPU_FLOOR_M$')" "1" "conf_keys 暴露 M 簇封顶下限键"
@@ -687,8 +702,8 @@ ok "$(A games_list | tr -d '\r')" "com.example.game" \
 OUT=$(A games_add com.example.game)
 ok "$(printf '%s' "$OUT" | cut -d' ' -f1)" "DUP" \
    "CRLF 名单里判重有效（同一个包不会反复追加）"
-ok "$(grep -c -x 'com.example.game' games.txt)" "1" \
-   "重复添加后名单里只有一条"
+ok "$(tr -d '\r' < games.txt | grep -c -x 'com.example.game')" "1" \
+   "重复添加后名单里只有一条（CRLF 原文件不要求被重写）"
 
 # 删除必须真的删掉：CRLF 下 -x 不匹配，grep -v 反而把那行留下，
 # 页面提示"已移除"、刷新一下又回来。
