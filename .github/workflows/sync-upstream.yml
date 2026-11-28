@@ -1,0 +1,65 @@
+name: Sync upstream Soc-Freqcap
+
+on:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: |
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream https://github.com/Mess1on/Soc-Freqcap.git
+          git fetch upstream main
+
+      - name: Merge upstream, keep local SM7475 adaptation
+        run: |
+          cp adapt/sm7475.conf /tmp/sm7475.conf.bak 2>/dev/null || true
+          git merge -X ours upstream/main --no-edit -m "chore: sync upstream $(date +%Y-%m-%d)" || true
+          if [ ! -f adapt/sm7475.conf ] && [ -f /tmp/sm7475.conf.bak ]; then
+            cp /tmp/sm7475.conf.bak adapt/sm7475.conf
+          fi
+          git add -A
+
+      - name: Rewrite update.json to point at this fork
+        run: |
+          OWNER="${{ github.repository_owner }}"
+          REPO="${{ github.event.repository.name }}"
+          VERSION=$(python3 -c 'import json;print(json.load(open("update.json"))["version"])')
+          CODE=$(python3 -c 'import json;print(json.load(open("update.json"))["versionCode"])')
+          cat > update.json <<EOF
+          {
+            "version": "$VERSION",
+            "versionCode": $CODE,
+            "zipUrl": "https://pan.quark.cn/s/0f699bcca039",
+            "changelog": "https://gh-proxy.com/https://raw.githubusercontent.com/$OWNER/$REPO/main/CHANGELOG.md",
+            "homepage": "https://github.com/$OWNER/$REPO"
+          }
+          EOF
+          git add update.json
+
+      - name: Commit and push
+        run: |
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: sync upstream $(date +%Y-%m-%d)"
+            git push origin main
+          else
+            echo "No changes to sync"
+          fi
