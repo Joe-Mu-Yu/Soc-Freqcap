@@ -500,9 +500,10 @@ int icon_from_apk(const char *apk, const char *declared) {
           /* zoff 是**整个文件里的绝对偏移**，got 是**当前窗口的长度**，
              两者不能直接比：先把绝对偏移减掉窗口起点 base，
              再跟缓冲区长度比。 */
-          if (zoff >= base && zoff - base + 56 <= (size_t)got) {
+          if (zoff <= (uint64_t)sz && zoff >= base) {
             size_t zp = (size_t)(zoff - base);
-            if (rd32(buf + zp) == 0x06064b50u) {
+            if (zp <= (size_t)got && (size_t)got - zp >= 56 &&
+                rd32(buf + zp) == 0x06064b50u) {
               /* ZIP64 EOCD 固定部分：+24 条目数、+40 cd 大小、+48 cd 偏移 */
               cdsz = (uint32_t)rd32(buf + zp + 40);
               cdoff = (uint32_t)rd32(buf + zp + 48);

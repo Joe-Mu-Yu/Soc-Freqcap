@@ -112,10 +112,13 @@ static int zip_walk(const char *apk, struct zip_pick *pk) {
     if (zl >= 0 && ai_r32(buf, (size_t)got, (size_t)zl) == 0x07064b50u) {
       uint64_t zoff = (uint64_t)ai_r32(buf, (size_t)got, (size_t)zl + 8)
                     | ((uint64_t)ai_r32(buf, (size_t)got, (size_t)zl + 12) << 32);
-      if (zoff >= base && zoff - base + 56 <= (size_t)got &&
-          ai_r32(buf, (size_t)got, (size_t)(zoff - base)) == 0x06064b50u) {
-        cdsz  = ai_r32(buf, (size_t)got, (size_t)(zoff - base) + 40);
-        cdoff = ai_r32(buf, (size_t)got, (size_t)(zoff - base) + 48);
+      if (zoff <= (uint64_t)sz && zoff >= base) {
+        size_t zp = (size_t)(zoff - base);
+        if (zp <= (size_t)got && (size_t)got - zp >= 56 &&
+            ai_r32(buf, (size_t)got, zp) == 0x06064b50u) {
+          cdsz  = ai_r32(buf, (size_t)got, zp + 40);
+          cdoff = ai_r32(buf, (size_t)got, zp + 48);
+        }
       }
     }
   }
@@ -295,34 +298,50 @@ static void u16_to_u8(const uint8_t *s, size_t chars, char *out, size_t osz) {
 }
 
 static int pool_str(const uint8_t *p, size_t n, uint32_t idx, char *out, size_t osz) {
+  if (!out || !osz) return 0;
   out[0] = 0;
   size_t count = 0, tbl = 0;
   uint32_t flags = 0;
   const uint8_t *data = pool_data(p, n, &count, &flags, &tbl);
   if (!data || !count) return 0;
   size_t pool_total = ai_r32(p, n, 4);
-  if (tbl + idx * 4 + 4 > pool_total) return 0;
+  if (idx >= count || tbl > pool_total ||
+      (size_t)idx * 4 + 4 > pool_total - tbl) return 0;
   uint32_t off = ai_r32(p, n, tbl + idx * 4);
   size_t o = (size_t)(data - p) + off;
-  if (o + 2 > n) return 0;
-  if (flags & 0x100u) {                       /* UTF-8 */
+  if (o >= n) return 0;
+  if (flags & 0x100u) {                       /* UTF-8：两个变长长度 */
     size_t l1 = (p[o] & 0x80) ? 2 : 1;
-    if (o + l1 + 1 > n) return 0;
-    size_t bl = (p[o + l1] & 0x80)
-      ? (((size_t)(p[o + l1] & 0x7f) << 8) | p[o + l1 + 1])
-      : (size_t)p[o + l1];
-    o += l1 + ((p[o + l1] & 0x80) ? 2 : 1);
+    if (l1 > n - o) return 0;
+    size_t q = o + l1;                        /* 第二个变长长度 */
+    if (q >= n) return 0;
+    size_t bl;
+    if (p[q] & 0x80) {
+      if (n - q < 2) return 0;
+      bl = (((size_t)(p[q] & 0x7f) << 8) | p[q + 1]);
+      o = q + 2;
+    } else {
+      bl = p[q];
+      o = q + 1;
+    }
     if (bl >= osz) bl = osz - 1;
-    if (o + bl > n) return 0;                 /* 声称的长度超出池 = 读飞了 */
+    if (bl > n - o) return 0;                 /* 声称的长度超出池 = 读飞了 */
     memcpy(out, p + o, bl);
     out[bl] = 0;
   } else {                                    /* UTF-16LE */
+    if (n - o < 2) return 0;
     uint32_t c1 = ai_r16(p, n, o);
     o += 2;
-    size_t chars = (c1 & 0x8000u) ? (((size_t)(c1 & 0x7fff) << 16) | ai_r16(p, n, o)) : c1;
-    if (c1 & 0x8000u) o += 2;
+    size_t chars;
+    if (c1 & 0x8000u) {
+      if (n - o < 2) return 0;
+      chars = (((size_t)(c1 & 0x7fff) << 16) | ai_r16(p, n, o));
+      o += 2;
+    } else {
+      chars = c1;
+    }
     if (chars > 4096) chars = 4096;           /* 名字不至于这么长，先夹住再验边界 */
-    if (o + chars * 2 > n) return 0;
+    if (chars > (n - o) / 2) return 0;
     u16_to_u8(p + o, chars, out, osz);
   }
   return out[0] != 0;
@@ -753,3 +772,11 @@ int appinfo_labels_stdin(void) {
   }
   return 0;
 }
+
+#ifdef SF_TEST
+/* 与 icon.c 的 sf_test_* 一样，仅测试构建暴露静态解析器。 */
+int sf_test_pool_str(const uint8_t *p, size_t n, uint32_t idx,
+                     char *out, size_t osz) {
+  return pool_str(p, n, idx, out, osz);
+}
+#endif

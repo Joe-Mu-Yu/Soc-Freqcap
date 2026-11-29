@@ -289,9 +289,10 @@ console.log('\n== 名单升级通道（games.base.txt 三方合并）==');
 {
   const cz = fs.readFileSync(MOD0 + '/customize.sh', 'utf8');
   ok(/G_BASE="\$DATA\/games\.base\.txt"/.test(cz), '装机时留下升级基准');
-  ok(/grep -Fxv -f "\$DATA\/\.gb" "\$DATA\/\.gn"/.test(cz),
-     '新增 = 包里比基准多的（整行精确比对，不是子串）');
-  ok(/grep -Fxv -f "\$DATA\/\.gn" "\$DATA\/\.gb"/.test(cz),
+  ok(/_file_diff\(\)[\s\S]{0,180}cat "\$1"/.test(cz) &&
+     /_file_diff "\$DATA\/\.gn" "\$DATA\/\.gb"/.test(cz),
+     '新增 = 包里比基准多的（整行精确比对；空基准也不丢项）');
+  ok(/_file_diff "\$DATA\/\.gb" "\$DATA\/\.gn"/.test(cz),
      '移除 = 基准比包里多的（上游下架的条目）');
   ok(/: > "\$_del"/.test(cz),
      '没有基准时不做删除（分不清"用户加的"和"上游删的"，宁可多留）');
@@ -2574,7 +2575,7 @@ console.log('\n== 分应用档位 ==');
     const cz = fs.readFileSync(MOD0 + '/customize.sh', 'utf8');
     ok(/builtin_modes\.txt/.test(cz) && /builtin_modes\.base\.txt/.test(cz) &&
        /#builtin/.test(cz) && /grep -Fxq -- "\$_p" "\$DATA\/\.binst"/.test(cz) &&
-       /grep -Fxv -f "\$DATA\/\.bold" "\$DATA\/\.bnew"/.test(cz),
+       /_file_diff "\$DATA\/\.bnew" "\$DATA\/\.bold"/.test(cz),
        '装机只给已安装的包追加（#builtin），并按基准只补新增项');
     ok(/相机默认满血/.test(html),
        '页面上说明相机类默认满血、可改可删');
@@ -2605,8 +2606,8 @@ console.log('\n== 分应用档位 ==');
     const cz = fs.readFileSync(MOD0 + '/customize.sh', 'utf8');
     ok(/builtin_white\.txt/.test(cz) && /builtin_white\.base\.txt/.test(cz) &&
        /grep -Fxq -- "\$_p" "\$DATA\/\.winst"/.test(cz) &&
-       /ds_conf_write/.test(cz) && /grep -Fxv -f "\$DATA\/\.wold"/.test(cz) &&
-       /grep -Fxv -f "\$DATA\/\.wnew"/.test(cz),
+       /ds_conf_write/.test(cz) && /_file_diff "\$DATA\/\.wnew" "\$DATA\/\.wold"/.test(cz) &&
+       /_file_diff "\$DATA\/\.wold" "\$DATA\/\.wnew"/.test(cz),
        '装机只给已安装的包写 white=；只补新增、撤下上游移除的项');
     const ds2 = fs.readFileSync(MOD0 + '/scripts/deep_sleep.sh', 'utf8');
     ok(/ALARM_GUARD_SEC=1800/.test(ds2) && /ds_alarm_soon\(\)/.test(ds2) &&
@@ -3328,9 +3329,10 @@ console.log('\n== 芯片预设 / 档位行渲染 ==');
     // UTF-8 池按"字节数"切，不是字符数
     {
       const ps = (info.match(/static int pool_str\([\s\S]*?\n\}/) || [''])[0];
-      ok(ps.includes('(p[o + l1] & 0x80)') && ps.includes('memcpy(out, p + o, bl)'),
-         'UTF-8 串的切片长度取的是第二个变长整数（字节数）',
-         (ps.match(/const size_t bl[\s\S]{0,80}/) || [''])[0].replace(/\s+/g, ' '));
+      ok(ps.includes('(p[q] & 0x80)') && ps.includes('bl > n - o') &&
+         ps.includes('memcpy(out, p + o, bl)'),
+         'UTF-8 串的切片长度取的是第二个变长整数，并按剩余池长校验',
+         (ps.match(/size_t bl;[\s\S]{0,120}/) || [''])[0].replace(/\s+/g, ' '));
     }
   }
 
@@ -3804,6 +3806,9 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   ok(/dnd_engage\(\);/.test(csrc) &&
      /static void hand_back_full[\s\S]{0,120}?dnd_release\(\);/.test(csrc),
      'DND 挂在游戏交还/离开两条边上');
+  ok(/int prev_dnd = cfg\.game_dnd/.test(csrc) &&
+     /prev_dnd != cfg\.game_dnd[\s\S]{0,220}?dnd_release\(\)[\s\S]{0,80}?dnd_engage\(\)/.test(csrc),
+     '配置热重载时，游戏态立即应用/撤销 DND');
   ok(/WIFI_PS_NODE "\/sys\/module\/wlan\/parameters\/wlan_pm"/.test(csrc) &&
      /str_write_journaled\(WIFI_PS_JOURNAL, WIFI_PS_NODE, v\)/.test(csrc) &&
      /str_restore_all\(WIFI_PS_JOURNAL, "WiFi 省电"\)/.test(csrc),

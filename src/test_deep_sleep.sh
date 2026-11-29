@@ -360,6 +360,8 @@ ok "$(ds_doze_interval 9)" "3600" "之后每 60 分钟一次"
 echo "== 收口让路闹钟 =="
 echo 0 > "$STATE/forced"
 printf 'ACTIVE\n' > "$STATE/deep"
+# 前面的用例已验证过 10 分钟闹钟日志节流；这里复位节流时间，专测 active 分支文案。
+ds_alarm_logged=0
 ds_screen_off_ts=$(( $(date +%s) - 61 )); ds_doze_sent=0; ds_doze_checked=0; ds_doze_next=0
 printf 'RTC_WAKEUP #1: Alarm{abc origWhen %s} component ComponentInfo{com.coloros.alarmclock/.Alarm}\n' \
   "$(( ($(date +%s) + 600) ))000" > "$STATE/alarm"
@@ -409,6 +411,30 @@ printf 'dozed=0\nadded=com.a\n' > "$DS_SNAP"
 ds_snap_restore_if_any >/dev/null 2>&1
 ok "$(grep -c 'deviceidle unforce' "$STATE/calls")" "0" "快照 dozed=0 时崩溃还原也不 unforce"
 rm -f "$DS_SNAP"
+
+echo "== force 失败不能冒充已收口 =="
+: > "$STATE/calls"
+ds_active=1; ds_added=""; ds_doze_sent=0; ds_doze_checked=0; ds_doze_next=0
+DS_DOZE_ENABLED=1
+timeout() { return 1; }
+ds_doze_once
+unset -f timeout
+ok "$ds_doze_sent" "0" "两条 force 命令都失败时不标记所有权"
+ok "$(awk -F= '$1=="dozed"{print $2}' "$DS_SNAP" 2>/dev/null)" "0" "失败快照保持 dozed=0"
+: > "$STATE/calls"
+ds_exit "台架-force失败" >/dev/null 2>&1
+ok "$(grep -c 'deviceidle unforce' "$STATE/calls")" "0" "force 失败退出时不 unforce 别人的 Doze"
+
+echo "== active 复查也执行闹钟守卫 =="
+printf 'IDLE\n' > "$STATE/deep"
+printf 'RTC_WAKEUP #1: Alarm{abc origWhen %s} component ComponentInfo{com.coloros.alarmclock/.Alarm}\n' \
+  "$(( ($(date +%s) + 600) ))000" > "$STATE/alarm"
+ds_active=1; ds_added=""; ds_doze_sent=1; ds_doze_step=0; ds_doze_next=0
+: > "$STATE/calls"
+ds_doze_check
+ok "$ds_doze_sent" "0" "临近闹钟时撤掉自己的 force 所有权"
+ok "$(grep -c 'deviceidle unforce' "$STATE/calls")" "1" "已在 IDLE 时先撤销自己的 force"
+ds_active=0; ds_added=""; ds_doze_sent=0
 
 echo "== 废弃的键：freeze= 写什么都不再冻 =="
 # freeze= 这个键已经废弃。写 1 也只能是 0 —— 这是"关不掉还会冻"那类反馈的根治：

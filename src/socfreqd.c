@@ -26,6 +26,10 @@ int icon_score_stdin(void);
 int appinfo_label(const char *apk, char *out, size_t osz);
 int appinfo_iconpath(const char *apk, char *out, size_t osz);
 int appinfo_labels_stdin(void);
+#ifdef SF_TEST
+int sf_test_pool_str(const uint8_t *p, size_t n, uint32_t idx,
+                     char *out, size_t osz);
+#endif
 /* adapt.c：三个实时传感器（PSI / 温度 / 充电态）合成一个"封顶偏移"。 */
 #include "adapt.h"
 
@@ -738,16 +742,20 @@ static int journal_restore(const char *file) {
       if ((pass == 1) != !!is_min) continue;
       chmod(node, 0644);
       if (write_num(node, val)) {
-        /* 拒写（只读 / 多值 proc 节点 / 值越界）：跳过并记账，不再无限重试——
-           原来一个节点写不进去就让整本账永远删不掉，每次启动刷 WARN。 */
+        /* 没确认恢复就不能删账本：拒写/瞬时 IO 失败/节点暂不存在，
+           都可能是以后还能恢复的情况。 */
+        failed = 1;
         skipped++;
       } else if (read_num(node) != val) {
-        /* 写成功但回读不同：平台帽/平台下限接管。重试一次就认了，
-           不能因为它永远删不掉账本、每次启动都刷 WARN。 */
+        /* 平台帽/下限接管时再试一次；仍未达到原值就保留账本，
+           等平台放开或节点恢复后下一次启动再试。 */
         write_num(node, val);
-        if (read_num(node) != val) clamped++;
+        if (read_num(node) != val) {
+          failed = 1;
+          clamped++;
+        }
       }
-      chmod(node, mode);
+      if (chmod(node, mode)) failed = 1;
       count++;
     }
   }
@@ -7269,11 +7277,12 @@ static void caps_patrol(int force) {
         }
       }
     } else {
-      /* 内核直接拒写：按平台帽退避，避免退避到期后每拍硬写一次 */
-      int f = ++g_pol[i].vcap_fails;
-      long w = vcap_backoff_sec(f);
-      g_pol[i].vcap = cur > 0 ? cur : want;
-      g_pol[i].vcap_at = now + w;
+      /* 内核直接拒写（只读/值越界/IO 失败）：用 unreach 状态退避。
+         vcap 只表示“目标写得上去、但被平台夹在更低值”，不能拿当前
+         高帽来充当平台帽，否则下一拍仍会每拍重试。 */
+      g_pol[i].unreach_cap = want;
+      g_pol[i].unreach_got = cur;
+      g_pol[i].unreach_at = now;
     }
     apply_governor(&g_pol[i]);
   }
@@ -7379,8 +7388,14 @@ static int reload_if_changed(uint64_t seen) {
   log("检测到配置变更，重新计算封顶值");
   int prev_strategy = cfg.strategy;
   int prev_big_off = cfg.big_offline;
+  int prev_dnd = cfg.game_dnd;
   load_cfg();
   wifi_ps_apply();
+  if (prev_dnd != cfg.game_dnd) {
+    int in_game = !strcmp(g_state, "game") && !strcmp(g_reason, "game") && g_game[0];
+    if (!cfg.game_dnd || !in_game) dnd_release();
+    else dnd_engage();
+  }
   if (cfg.strategy != prev_strategy)
     smart_on_strategy_edge(prev_strategy, cfg.strategy);
   if (cfg.big_offline != prev_big_off) {

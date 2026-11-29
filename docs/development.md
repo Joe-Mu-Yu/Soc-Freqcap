@@ -45,7 +45,7 @@ run/*.saved            还原账本，必须留在 /data（崩溃/重启后靠�
 pause                  存在 = 看门狗不再拉起守护
 labels.tsv             应用名缓存（pkg<TAB>apk路径<TAB>名字）：按 APK 路径判新装/升级
                        （路径里那个随机后缀每次更新都会变），所以不需要时间型过期
-dsleep.conf            深度睡眠配置：enable=0/1 + 每行 white=包名（默认关）
+dsleep.conf            深度睡眠配置：enable=0/1 + 每行 white=包名（新装默认开）
 ds_state               深睡状态与两张唤醒榜（dsactive / dsw / dswc / wcsince）
 ds_wakes.conf          唤醒榜持久化（boot= / since= / A=当次 / S=累计）
 ds_snap.conf           深睡中才存在；里面是本次临时加白的名单（旧版还有 Doze 常量原值）。
@@ -266,7 +266,7 @@ UTF-8 with BOM，`pack.ps1` 会在打包前断言这一点。）
 ```sh
 aarch64-linux-android21-clang -O2 -static -s -Wall -Wextra \
      -Wl,-z,max-page-size=16384 -o socfreqd \
-     src/socfreqd.c src/icon.c src/appinfo.c -lz
+     src/socfreqd.c src/icon.c src/appinfo.c src/adapt.c -lz
 node tools/fix_tls_align.js socfreqd
 llvm-readelf -lW socfreqd | awk '$1=="TLS"{print "TLS = "$NF}'
 llvm-readelf -lW socfreqd | awk '$1=="LOAD"{print "LOAD = "$NF}'

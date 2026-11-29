@@ -81,7 +81,7 @@ ui_print ""
 ui_print "  配置：/data/adb/soc_freqcap/socfreq.conf"
 ui_print "  名单：/data/adb/soc_freqcap/games.txt"
 ui_print "  日志：/data/adb/soc_freqcap/socfreqd.log"
-ui_print "  深度睡眠默认关闭，在 WebUI 的「睡眠」页打开"
+ui_print "  深度睡眠新装默认开启，可在 WebUI 的「睡眠」页关闭"
 ui_print "  （都在模块目录之外，升级模块不会覆盖你的改动）"
 ui_print ""
 ui_print "  安装完成后按最后一行提示操作（重启 / 直接打开 WebUI）"
@@ -141,6 +141,16 @@ if [ ! -d "$DATA/run" ]; then
   abort
 fi
 ui_print "  配置目录：$DATA"
+
+# A - B。BusyBox/toybox 的 `grep -f 空文件` 返回 1 且不输出任何行，
+# 首次装机（升级基准为空）会把所有内置项静默丢掉；这里显式处理空集合。
+_file_diff() {
+  if [ -s "$2" ]; then
+    grep -Fxv -f "$2" "$1" > "$3" 2>/dev/null || : > "$3"
+  else
+    cat "$1" > "$3" 2>/dev/null || : > "$3"
+  fi
+}
 
 # 按芯片套预设档位（单一来源：adapt/*.conf 的 default_*）
 # 芯片默认值和节点适配表放在同一份 adapt/<soc>.conf 里，装机脚本不再写死第二套。
@@ -389,8 +399,8 @@ _cat_soc_defaults() {
   rm -f "$_cat_block" "$_cat_old_block" "$_cat_block.keep" "$_cat_block.keep.n" 2>/dev/null
 }
 
-# 出厂默认留一份：模块目录里的 socfreq.conf 随后会被搬到数据目录/删掉，
-# 页面上的「恢复全部默认」需要一份不会被用户改到的原件。
+# 当前版本推荐默认留一份：模块目录里的 socfreq.conf 随后会被搬到数据目录/删掉，
+# 页面上的「恢复全部默认」使用这份版本化基线。
 mkdir -p "$DATA/defaults" 2>/dev/null
 for _f in socfreq.conf app_modes.conf app_categories.conf; do
   [ -f "$MODPATH/$_f" ] && cp -f "$MODPATH/$_f" "$DATA/defaults/$_f" 2>/dev/null
@@ -559,12 +569,12 @@ if [ -f "$G_NEW" ]; then
     if [ -f "$G_BASE" ]; then
       _pk "$G_BASE" > "$DATA/.gb"
       _pk "$G_NEW"  > "$DATA/.gn"
-      grep -Fxv -f "$DATA/.gb" "$DATA/.gn" > "$_add" 2>/dev/null
-      grep -Fxv -f "$DATA/.gn" "$DATA/.gb" > "$_del" 2>/dev/null
+      _file_diff "$DATA/.gn" "$DATA/.gb" "$_add"
+      _file_diff "$DATA/.gb" "$DATA/.gn" "$_del"
     else
       _pk "$G_USER" > "$DATA/.gu"
       _pk "$G_NEW"  > "$DATA/.gn"
-      grep -Fxv -f "$DATA/.gu" "$DATA/.gn" > "$_add" 2>/dev/null
+      _file_diff "$DATA/.gn" "$DATA/.gu" "$_add"
       : > "$_del"
       ui_print "  名单没有升级基准，本次只补新增、不删条目"
     fi
@@ -605,7 +615,7 @@ if [ -f "$B_NEW" ] && [ -f "$DATA/app_modes.conf" ]; then
     else
       : > "$DATA/.bold"
     fi
-    grep -Fxv -f "$DATA/.bold" "$DATA/.bnew" > "$DATA/.badd" 2>/dev/null || : > "$DATA/.badd"
+    _file_diff "$DATA/.bnew" "$DATA/.bold" "$DATA/.badd"
     _nb=0
     ensure_final_newline "$DATA/app_modes.conf"
     while read -r _p; do
@@ -647,9 +657,9 @@ if [ -f "$W_NEW" ]; then
       else
         : > "$DATA/.wold"
       fi
-      grep -Fxv -f "$DATA/.wold" "$DATA/.wnew" > "$DATA/.wadd" 2>/dev/null || : > "$DATA/.wadd"
+      _file_diff "$DATA/.wnew" "$DATA/.wold" "$DATA/.wadd"
       # 上游清单删掉的包：只撤 white= 整行（用户自己填的其它值不碰）。
-      grep -Fxv -f "$DATA/.wnew" "$DATA/.wold" > "$DATA/.wdel" 2>/dev/null || : > "$DATA/.wdel"
+      _file_diff "$DATA/.wold" "$DATA/.wnew" "$DATA/.wdel"
       _nr=0
       while read -r _p; do
         case "$_p" in ''|*[!A-Za-z0-9._]*) continue ;; esac
