@@ -37,7 +37,7 @@ int appinfo_labels_stdin(void);
 #define SF_DATADIR "/data/adb/soc_freqcap"
 #endif
 #ifndef SF_VERSION
-#define SF_VERSION "2.5 Beta1"
+#define SF_VERSION "2.5 Beta2"
 #endif
 
 /* policy 的容器目录。里面只有 policyN/ 子目录，没有 cpuN/。 */
@@ -9035,7 +9035,9 @@ int main(int argc, char **argv) {
     if (cfg.screen_policy != SCREEN_KEEP) {
       if (g_screen_off) {
         int woke = screen_wake_seen();
-        if (!woke && !g_soff_keep) {
+        /* keep 态也要允许进入深度空闲：否则 SCREEN_POLICY=cap（默认）会
+           永远按 soff_interval=30s 轮询，idle_interval=60s 根本用不上。 */
+        if (!woke) {
           long raw = 0;
           int valid = read_signed(cfg.batt_current_path, &raw);
           long ma = valid ? batt_current_ma(raw, cfg.batt_current_ma_unit) : 0;

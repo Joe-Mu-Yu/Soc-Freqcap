@@ -4265,7 +4265,7 @@ console.log('\n== restart 不吊住调用者 ==');
 
   /* 产品语义：熄屏 20 秒进入，60 秒收口，之后 1/5/30/60 分钟复查。 */
   ok(/SCREEN_OFF_DELAY=20/.test(ds), '熄屏满 20 秒才进入（不是熄屏立刻）');
-  ok(/POLL_INTERVAL=2/.test(ds), '心跳 2 秒（熄屏后不加密轮询）');
+  ok(/POLL_INTERVAL=10/.test(ds), '等待态 10 秒轮询（降低待机唤醒）');
   ok(/DS_DOZE_AT=60/.test(ds) && /DS_DOZE_CHECK_MIN="1 5 30 60"/.test(ds),
      '息屏 60 秒收口，之后按 1/5/30/60 分钟复查');
   ok(/ds_doze_interval\(\)/.test(ds) && /ds_doze_check\(\)/.test(ds),

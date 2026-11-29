@@ -21,7 +21,9 @@ LOG=$CONF_DIR/dsleep.log
 PIDFILE=$CONF_DIR/run/dsleep.pid
 
 SCREEN_OFF_DELAY=20
-POLL_INTERVAL=2
+# 未进入深睡时的巡检间隔。以前 2 秒一轮，闹钟守卫/充电等待时会长期每 2 秒
+# 唤醒一次 CPU；改为 10 秒，深睡激活后仍走 screen_toggled 事件立即响应。
+POLL_INTERVAL=10
 # 深睡激活后不再 2 秒轮询：阻塞等 screen_toggled 事件（亮屏立即醒），
 # 最多 DS_ACTIVE_TICK 秒醒一次做维护（充电/复查/名单）；事件源不可用时退 30 秒轮询。
 # 亮屏是事件驱动（logcat 一有 screen_toggled 立刻回），所以这个值只影响

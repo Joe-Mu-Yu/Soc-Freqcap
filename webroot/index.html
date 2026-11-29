@@ -1329,7 +1329,7 @@ html.lg-pause .beat{animation-play-state:paused}
     </div>
     <div class="htxt">
       <h1>Soc智能限频</h1>
-      <div class="sub">梦笙Mess1on &amp; Ktwo · <span id="ver">V2.5 Beta1</span></div>
+      <div class="sub">梦笙Mess1on &amp; Ktwo · <span id="ver">V2.5 Beta2</span></div>
     </div>
   </div>
   <!-- 主题开关：太阳=浅色，月亮=深色。点一下就换，选中哪个存到本地。 -->
@@ -1372,7 +1372,7 @@ html.lg-pause .beat{animation-play-state:paused}
       <div class="hero-foot">
         <span>桥接 <b id="m-bridge">—</b></span>
         <span class="sep">·</span>
-        <span>守护 <b id="ver2">V2.5 Beta1</b></span>
+        <span>守护 <b id="ver2">V2.5 Beta2</b></span>
       </div>
     </div>
   </div>
@@ -2143,7 +2143,12 @@ try{
 
 /* 调用 root shell。 */
 const MODID = 'soc_freqcap';
-const ROOTS = ['/data/adb/modules', '/data/adb/ap/modules']; // Magisk 系 / APatch 系
+/* APK 版会注入 window.SOC_APP.modRoots()，把模块根指到 App 解包出来的 payload；
+   模块版（管理器里的 WebUI）没有这个对象，仍然走下面两个默认路径。 */
+const ROOTS = (typeof SOC_APP !== 'undefined' && SOC_APP && typeof SOC_APP.modRoots === 'function'
+               && SOC_APP.modRoots())
+  ? [SOC_APP.modRoots()]
+  : ['/data/adb/modules', '/data/adb/ap/modules']; // Magisk 系 / APatch 系
 const AUTHOR_URL = 'https://www.coolapk.com/u/20276654';   // 作者主页
 let MOD = ROOTS[0] + '/' + MODID;                          // 探测后修正
 let API = MOD + '/webroot/api.sh';
