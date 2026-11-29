@@ -128,6 +128,9 @@ struct cfg {
   int sup_floor_pct;   /* 静置档频率 = 本簇硬件上限 × 该百分比（默认 22，5~60） */
   int gov_up_us[3];    /* 升频限速 µs：0=BIG 1=MID 2=LITTLE（100~50000） */
   int gov_down_us[3];  /* 降频限速 µs，同上（0=不限速） */
+  /* WALT 频率节点跟随封顶：1 = rtg_boost_freq/hispeed_cond_freq 按
+     min(原值, 当前封顶) 收；0 = 不碰（默认）。见 walt_follow_apply()。 */
+  int gov_walt_follow;
   /* 智能模式切前台首拍预热档：0=关，1=轻载(65%)，2=中载(85%)，3=重载(100%)。 */
   int app_switch_tier;
   /* FSM 六态参数；0 = 用内置默认。group 0=BIG 1=其他核。 */
@@ -7146,6 +7149,57 @@ static long vcap_backoff_sec(int fails) {
   return step[fails >= 4 ? 3 : fails - 1];
 }
 
+/* WALT 的频率类节点跟随封顶（默认关，页面「高级选项」里开）。
+
+   walt 除了 hispeed_freq/hispeed_load，还有两个按满频调出来的频率节点：
+
+     rtg_boost_freq    RTG（实时组：音频/渲染等）任务的最低频
+                       本机原值 787200（policy0）/ 864000（policy6）
+     hispeed_cond_freq 条件跳点，原值 787200 / 0（0 = 禁用该机制）
+
+   厂商是按满频调的。封顶压到比它们更低时，这两个值已经高于封顶，
+   等于没有任何约束（写进去也会被 scaling_max_freq 夹回去）。
+   开启后按 min(原值, 当前封顶) 收，封顶抬回来时自动跟着回去。
+
+   原值为 0 的节点保持 0（0 是禁用语义，不能改成正数）。
+   关闭开关时还原首次读到的原值，不是无脑写 0。 */
+static long g_waltf_orig[MAX_POLICY][2];
+static const char *const WALT_FREQ_NODES[] = { "rtg_boost_freq", "hispeed_cond_freq" };
+#define WALT_FREQ_N ((int)(sizeof WALT_FREQ_NODES / sizeof *WALT_FREQ_NODES))
+
+static void walt_follow_apply(void) {
+  for (int i = 0; i < g_npol; i++) {
+    char gov[32] = {0}, gp[256];
+    snprintf(gp, sizeof gp, "%s/scaling_governor", g_pol[i].dir);
+    if (read_file(gp, gov, sizeof gov)) continue;
+    trim(gov);
+    if (!gov[0] || is_vendor_gov(gov)) continue;
+    long cap = cap_with_cat(&g_pol[i], g_pol[i].cap);
+    for (int k = 0; k < WALT_FREQ_N; k++) {
+      char path[320];
+      snprintf(path, sizeof path, "%s/%s/%s", g_pol[i].dir, gov,
+               WALT_FREQ_NODES[k]);
+      if (access(path, F_OK)) continue;          /* 该内核没这个节点 */
+      long cur = read_num(path);
+      if (cur < 0) continue;
+      if (!cfg.gov_walt_follow) {
+        /* 关掉时把原值还回去；留下 0 表示“这台机器没有需要还原的节点” */
+        if (g_waltf_orig[i][k] > 0 && cur != g_waltf_orig[i][k]) {
+          write_journaled(NODES_JOURNAL, path, g_waltf_orig[i][k]);
+          g_waltf_orig[i][k] = 0;
+        }
+        continue;
+      }
+      if (g_waltf_orig[i][k] <= 0) g_waltf_orig[i][k] = cur;  /* 首次记原值 */
+      if (g_waltf_orig[i][k] <= 0) continue;  /* 原值 0 = 机制禁用，别动 */
+      if (cap <= 0) continue;
+      long want = g_waltf_orig[i][k] < cap ? g_waltf_orig[i][k] : cap;
+      if (cur == want) continue;
+      write_journaled(NODES_JOURNAL, path, want);
+    }
+  }
+}
+
 static void caps_patrol(int force) {
   for (int i = 0; i < g_npol; i++) {
     char path[224];
@@ -7305,6 +7359,7 @@ static void caps_patrol(int force) {
     }
     apply_governor(&g_pol[i]);
   }
+  walt_follow_apply();
 }
 
 static void apply_normal(int force) {
@@ -7941,6 +7996,7 @@ static void load_cfg(void) {
   cfg.gov_up_us[0] = 500; cfg.gov_down_us[0] = 0;
   cfg.gov_up_us[1] = 500; cfg.gov_down_us[1] = 0;
   cfg.gov_up_us[2] = 500; cfg.gov_down_us[2] = 0;
+  cfg.gov_walt_follow = 0;   /* 默认不碰 walt 的 rtg_boost/cond 节点 */
   cfg.idle_interval = 30;
   cfg.wake_delta_ma = 150;
   snprintf(cfg.batt_current_path, sizeof cfg.batt_current_path,
@@ -8094,6 +8150,8 @@ static void load_cfg(void) {
       if (!have_dn[i] && old_dn >= 0) cfg.gov_down_us[i] = old_dn;
     }
   }
+  if (cfg_get("GOV_WALT_FOLLOW", v) == 0)
+    cfg.gov_walt_follow = clampi(atoi(v), 0, 1, 0);
   if (cfg_get("GPU_PCT", v) == 0)
     cfg.gpu_pct = clampi(atoi(v), 1, 100, 45);
   /* GPU 下限锁定和 Boost 源中和已合并成一个开关。旧配置里可能只有 */
