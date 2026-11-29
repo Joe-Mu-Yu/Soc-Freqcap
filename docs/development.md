@@ -293,6 +293,47 @@ linker 拒绝，用户看到的只是「无法连接守护」，没有 logcat、
 `-s` 是去掉调试信息，包体积从 3.3 MB 降到 745 KB。
 剩下的体积主要是静态链接的 libc，换来的是不依赖任何系统 .so。
 
+### 没有 NDK 时的 musl 构建（Linux / Alpine on ARM64）
+
+只有原生 `gcc`、没有 NDK 的环境也能编出能跑的产物，用 musl 静态链接
+替代 bionic。宿主机本身就是 aarch64 时不需要交叉工具链：
+
+```sh
+gcc -O1 -static -s -Wall -Wextra -Wl,-z,max-page-size=16384 \
+    -I tools/musl_shim -o socfreqd \
+    src/socfreqd.c src/icon.c src/appinfo.c src/adapt.c \
+    tools/musl_shim/prop_shim.c -lz
+```
+
+三个关键点：
+
+1. **`tools/musl_shim/sys/system_properties.h`** —— musl 没有 bionic 的
+   `sys/system_properties.h`，这个头补上 `__system_property_get` 的声明。
+2. **`tools/musl_shim/prop_shim.c`** —— 实现 `__system_property_get`：
+   直接 mmap 解析 `/dev/__properties__/` 下的 `prop_area`（bionic 的
+   btree + `prop_info` 二进制布局），解析不到才回退 `/system/bin/getprop`。
+   `sys.boot_completed` 一旦为 1 就永久缓存（它在巡检里被反复调用）。
+   实测 12 项属性与 `getprop` 逐字一致，含空值边界。
+3. **优化级别只能 `-O0` / `-O1`，不能用 `-O2` / `-Os`** —— GCC 在
+   `-O2`/`-Os` 下会把 `appinfo.c` 里的一处未定义行为优化成错误路径，
+   表现是 `label` / `iconpath` 对真实 APK 全部返回空，而 `test_real`
+   的合成夹具测不出来（自检仍然 480/480 全过）。同一份源码用
+   `-O0`/`-O1` 编译立刻正常。`-O1` 与 `-O2` 产物体积只差 16 字节。
+
+musl 静态产物**没有 `PT_TLS` 段**（TLS 由 musl 的 `__init_tls` 运行时分配），
+所以不需要 `fix_tls_align.js` —— Bionic 的 TLS 对齐检查只针对存在
+`PT_TLS` 的 ELF。但 `PT_LOAD` 的 16KB 对齐仍然必须。
+
+判据（`llvm-readelf` / `readelf`）：
+
+| 项 | musl 静态版要求 |
+|---|---|
+| `PT_TLS` | 不存在（存在就得 ≥ 0x40） |
+| `PT_LOAD` align | ≥ 0x4000 |
+| 依赖 | 无 `PT_INTERP`、无 `DT_NEEDED` |
+
+体积对参考：musl 331 KB vs bionic 928 KB。
+
 ### 两条只有真机才会暴露的加载期地雷
 
 这两条都在 `exec` 之前被 Bionic 的 linker 拒绝，
