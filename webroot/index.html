@@ -1703,6 +1703,10 @@ html.lg-pause .beat{animation-play-state:paused}
       <label class="sw"><input type="checkbox" id="game_cpuset_fix" onchange="pv('game_cpuset_fix')"><i></i></label>
     </div>
     <div class="row">
+      <div class="lbl"><b>WALT 节点跟随</b><span>封顶低于 <code>rtg_boost_freq</code>/<code>hispeed_cond_freq</code> 原值时按封顶收紧（只对 walt 调速器生效）。压实时组最低频，极端省电档可能有音频卡顿。</span></div>
+      <label class="sw"><input type="checkbox" id="gov_walt_follow" onchange="pv('gov_walt_follow')"><i></i></label>
+    </div>
+    <div class="row">
       <div class="lbl"><b>游戏免打扰</b><span>进游戏把 zen_mode 切到「仅优先」，离开还原。默认关，会改系统行为。</span></div>
       <label class="sw"><input type="checkbox" id="game_dnd" onchange="pv('game_dnd')"><i></i></label>
     </div>
@@ -3573,7 +3577,8 @@ async function loadConf(){
     bo.checked = c.BIG_OFFLINE === '1'; pv('big_offline');
     const _adv = [['camera_hold','CAMERA_HOLD'],['fsm_joint','FSM_JOINT'],['game_cpuset_fix','GAME_CPUSET_FIX'],
                   ['game_dnd','GAME_DND'],['quiet_night','QUIET_NIGHT'],['probe_cadence','PROBE_CADENCE'],
-                  ['cap_min_follow','CAP_MIN_FOLLOW'],['fsm_learn','FSM_LEARN'],['log_verbose','LOG_VERBOSE']];
+                  ['cap_min_follow','CAP_MIN_FOLLOW'],['fsm_learn','FSM_LEARN'],['log_verbose','LOG_VERBOSE'],
+                  ['gov_walt_follow','GOV_WALT_FOLLOW']];
     for (const [id, k] of _adv) { const el = document.getElementById(id); if (el) { el.checked = c[k] === '1'; pv(id); } }
     for (const [id, k, d] of [['fsm_alpha','FSM_ALPHA',0],['fsm_learn_rate','FSM_LEARN_RATE',100],
                               ['cap_min_pct_lo','CAP_MIN_PCT_LO',45],['cap_min_pct_hi','CAP_MIN_PCT_HI',75],
@@ -3840,7 +3845,8 @@ async function saveAll(){
     pairs.push(['CPU_MIN_LOCK', document.getElementById('cpu_min_lock').checked ? '1' : '0']);
     for (const [id, k] of [['camera_hold','CAMERA_HOLD'],['fsm_joint','FSM_JOINT'],['game_cpuset_fix','GAME_CPUSET_FIX'],
                            ['game_dnd','GAME_DND'],['quiet_night','QUIET_NIGHT'],['probe_cadence','PROBE_CADENCE'],
-                           ['cap_min_follow','CAP_MIN_FOLLOW'],['fsm_learn','FSM_LEARN'],['log_verbose','LOG_VERBOSE']]) {
+                           ['cap_min_follow','CAP_MIN_FOLLOW'],['fsm_learn','FSM_LEARN'],['log_verbose','LOG_VERBOSE'],
+                           ['gov_walt_follow','GOV_WALT_FOLLOW']]) {
       const el = document.getElementById(id);
       if (el) pairs.push([k, el.checked ? '1' : '0']);
     }
