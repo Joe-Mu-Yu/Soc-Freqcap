@@ -715,14 +715,16 @@ console.log('\n== 出厂默认（熄屏轻巡检常开 / 充电不封顶 / 电�
   ok(/static long sup_cap_for\(const struct policy \*p\)/.test(csrc) &&
      /long want = p->cap \* sup_pct\(\) \/ 100;/.test(csrc) &&
      /if \(p->hw_min > 0 && want < p->hw_min\) want = p->hw_min;/.test(csrc) &&
-     /g_sup_level == SUP_FLOOR_LV && \(p->tier & 3\) == 0/.test(csrc) &&
+     !/g_sup_level == SUP_FLOOR_LV && \(p->tier & 3\) == 0/.test(csrc) &&
+     /sup_power\(\) && g_sup_level == SUP_FLOOR_LV\)[\s\S]{0,40}?return sup_static_floor_for\(p\)/.test(csrc) &&
      /snap_up_freq\(p, want\)/.test(csrc) &&
      !/sup_prime_min_enabled/.test(csrc) &&
      /cfg\.big_min && t == 0/.test(csrc) &&
      /big_min_hit = \(cfg\.big_min && tierkey == 0\)/.test(csrc),
-     '动态地板不压 BIG，非 BIG 地板向上吸附；BIG_MIN 仍可手动开');
+     '静置档所有簇（含超大核）一起压；非静置档向上吸附；BIG_MIN 仍可手动开');
   ok(/elif \[ "\$_k" = SUP_STYLE \]; then/.test(apiSrc) &&
-     /case "\$_v" in bal\|sav\) ;; \*\) die "BAD_SUPSTYLE"/.test(apiSrc),
+     /case "\$_v" in bal\|sav\|lite\) ;; \*\) die "BAD_SUPSTYLE"/.test(apiSrc) &&
+     /SUP_FLOOR_PCT/.test(apiSrc) && /BAD_FLOORPCT/.test(apiSrc),
      'SUP_STYLE 是字符串键：走 cfg_set 的 elif 分支，不能掉进数字校验');
   ok(/id="pk-split-big"/.test(html) && /id="pk-split-little"/.test(html) &&
      /m === 'split'/.test(html) && /b \+ '\/' \+ l/.test(html),
@@ -4030,9 +4032,9 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /static void sup_cancel\(void\)/.test(csrc) &&
      /static int sup_floor\(void\)/.test(csrc) &&
      /static int sup_mid\(void\)/.test(csrc) &&
-     /cfg\.sup_style \? 70 : 80/.test(csrc) &&
-     /cfg\.sup_style \? 85 : 90/.test(csrc) &&
-     /cfg\.sup_style \? 2 : 3/.test(csrc) &&
+     /sup_power\(\) \? 70 : 80/.test(csrc) &&
+     /sup_power\(\) \? 85 : 90/.test(csrc) &&
+     /sup_power\(\) \? 2 : 3/.test(csrc) &&
      /SUP_RELEASE_FLOOR/.test(csrc) &&
      /SUP_RELEASE_MID/.test(csrc) &&
      /SUP_LEVEL_HOLD_S/.test(csrc) &&
@@ -4051,6 +4053,25 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /bal_dn\[3\] = \{0, 0, 0\}/.test(csrc) &&
      /gov_rate_for\(ri, &up, &down\)/.test(csrc),
      '升/降频限速随压制风格换表：均衡 500-0，省电 3000-500（所有簇相同）');
+  ok(/static long sup_floor_hz\(const struct policy \*p\)/.test(csrc) &&
+     /t = p->hw_max \* cfg\.sup_floor_pct \/ 100/.test(csrc) &&
+     /if \(t > SUP_STATIC_HZ\) t = SUP_STATIC_HZ;/.test(csrc) &&
+     /long f = snap_freq\(p, t\)/.test(csrc) &&
+     /cfg\.sup_floor_pct = clampi\(atoi\(v\), 5, 60, 22\)/.test(csrc),
+     '静置档按本簇硬件上限的比例取（默认 22%），960MHz 只当绝对上限');
+  ok(/static int sup_light\(void\) \{ return cfg\.sup_style == 2; \}/.test(csrc) &&
+     /static int sup_power\(void\) \{ return cfg\.sup_style != 0; \}/.test(csrc) &&
+     /!strcasecmp\(v, "lite"\) \? 2 : 0/.test(csrc) &&
+     /if \(sup_light\(\)\) return;[\s\S]{0,160}?suppress_uclamp_max_apply\(\)/.test(csrc),
+     '轻量风格：封顶与静置档同省电，但不碰调速器/uclamp/cpuset');
+  ok(/static int is_hispeed_param\(const char \*param\)/.test(csrc) &&
+     /!strcmp\(param, "hispeed_freq"\) \|\| !strcmp\(param, "hispeed_ratio"\)/.test(csrc) &&
+     /static int gov_write_hispeed_load\(long load\)/.test(csrc) &&
+     /const long want_load = \(cfg\.sup_style == 1\) \? 95 : 90;/.test(csrc) &&
+     /gov_write_hispeed_load\(want_load\)/.test(csrc),
+     'hispeed_freq 一律不写；hispeed_load 按风格 90/95，不依赖适配表');
+  ok(/\[\['bal',\s*'均衡'\],\s*\['sav',\s*'省电'\],\s*\['lite',\s*'轻量'\]\]/.test(html),
+     '压制风格三档：均衡 / 省电 / 轻量');
   ok(/static int write_str_perm\(/.test(csrc) && /static int write_num_perm\(/.test(csrc) &&
      /return write_str_perm\(path, val\)/.test(csrc) &&
      /return write_num_perm\(node, val\)/.test(csrc) &&
@@ -4068,13 +4089,10 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   /* 工作点参数层：adapt 逐芯片 gov_ 数据 + 通用应用/还原。 */
   {
     const sm8750 = fs.readFileSync(MOD0 + '/adapt/sm8750.conf', 'utf8');
-    ok(/gov_lv1_cl1_hispeed_ratio=803/.test(sm8750) &&
-       /gov_lv1_cl0_hispeed_ratio=744/.test(sm8750) &&
-       /gov_lv2_cl1_hispeed_ratio=716/.test(sm8750) &&
-       /gov_lv2_cl0_hispeed_ratio=763/.test(sm8750) &&
-       !/gov_lv0_/.test(sm8750) &&
-       !/gov_big_hispeed_freq=1689600/.test(sm8750),
-       'sm8750 hispeed 用千分比：均衡 744/803‰、省电 763/716‰，0 档不改');
+    const sm8750NoCmt = sm8750.replace(/^\s*#.*$/gm, '');
+    ok(!/hispeed_(ratio|load|freq)\s*=/.test(sm8750NoCmt) &&
+       /hispeed_load 由 DAEMON 按压制风格统一写/.test(sm8750),
+       'sm8750 不再带 hispeed 数据：频点不调、load 由守护按风格写');
     ok(/cpuset_fg_lv0=0-5/.test(sm8750) && /cpuset_fg_lv1=0-5/.test(sm8750) &&
        /cpuset_fg_lv2=0-5/.test(sm8750) &&
        /cpuset_bg_lv0=0-2/.test(sm8750) && /cpuset_bg_lv1=0-2/.test(sm8750) &&
@@ -4088,18 +4106,12 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
     const sm8550 = fs.readFileSync(MOD0 + '/adapt/sm8550.conf', 'utf8');
     const sm8650 = fs.readFileSync(MOD0 + '/adapt/sm8650.conf', 'utf8');
     const mt6989 = fs.readFileSync(MOD0 + '/adapt/mt6989.conf', 'utf8');
-    ok(/gov_lv1_cl2_hispeed_ratio=542/.test(sm8550) &&
-       /gov_lv2_cl1_hispeed_ratio=550/.test(sm8550) &&
-       /cpuset_sysbg_lv0=0-3/.test(sm8550),
-       'sm8550：三簇 hispeed 与 cpuset 补齐');
-    ok(/gov_lv1_cl3_hispeed_ratio=524/.test(sm8650) &&
-       /gov_lv2_cl2_hispeed_ratio=427/.test(sm8650) &&
-       /cpuset_sysbg_lv1=0-3/.test(sm8650),
-       'sm8650：两个同频簇用 clN 写法不丢数据');
-    ok(/gov_lv1_cl2_hispeed_ratio=583/.test(mt6989) &&
-       /gov_lv2_cl0_hispeed_ratio=0/.test(mt6989) &&
-       /cpuset_bg_lv0=0-2/.test(mt6989),
-       'mt6989：三簇 hispeed 与 cpuset 补齐');
+    ok(/cpuset_sysbg_lv0=0-3/.test(sm8550) && !/hispeed_ratio\s*=/.test(sm8550),
+       'sm8550：cpuset 保留，hispeed 数据已移除');
+    ok(/cpuset_sysbg_lv1=0-3/.test(sm8650) && !/hispeed_ratio\s*=/.test(sm8650),
+       'sm8650：cpuset 保留，hispeed 数据已移除');
+    ok(/cpuset_bg_lv0=0-2/.test(mt6989) && !/hispeed_ratio\s*=/.test(mt6989),
+       'mt6989：cpuset 保留，hispeed 数据已移除');
     const adapts = fs.readdirSync(MOD0 + '/adapt').filter(f=>f.endsWith('.conf'));
     const allAdapts = adapts.every(f=>{
       const t = fs.readFileSync(MOD0 + '/adapt/' + f, 'utf8');
@@ -4129,9 +4141,9 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
        /static struct policy g_polraw\[MAX_POLICY\]/.test(csrc) &&
        /g_nraw = detect_policies_raw\(g_polraw\)/.test(csrc) &&
        /for \(int i = 0; i < g_nraw; i\+\+\)/.test(csrc) &&
-       /static long hispeed_from_ratio\(long cap, long ratio\)/.test(csrc) &&
-       /hispeed_ratio/.test(csrc),
-       'cluster 写法：原始 policy 列表 + 每簇下单，同频簇不去重；hispeed 按千分比换算');
+       /if \(is_hispeed_param\(param\)\) continue;/.test(csrc) &&
+       !/hispeed_from_ratio/.test(csrc),
+       'cluster 写法：原始 policy 列表 + 每簇下单；hispeed 参数一律跳过');
     ok(/strlen\(soc\) > 1 && soc\[strlen\(soc\) - 1\] == 'p'/.test(csrc),
        'P 后缀（SM8750P / SM8850P / SM8550P / SM8650P）回落基础型号数据');
   }

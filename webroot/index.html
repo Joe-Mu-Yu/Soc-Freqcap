@@ -1640,11 +1640,11 @@ html.lg-pause .beat{animation-play-state:paused}
     </div>
     <div class="hint" id="sup-smart-hint" style="display:none">智能模式接管时不生效，开关仍保留你的选择；切回限频后按这个开关恢复。</div>
     <div class="row">
-      <div class="lbl"><b>压制风格</b><span>均衡：90/80%；省电：85%/960MHz；持续高载才回升。</span></div>
+      <div class="lbl"><b>压制风格</b><span>均衡：90/80%；省电：85%/本簇22%；轻量：同省电压制但不碰调速器。</span></div>
       <div class="pset" id="p-sup"></div>
     </div>
     <details class="more"><summary>升频 / 降频限速微调</summary>
-      <div class="hint">单位 µs。默认随风格：均衡 升 500 / 降 0，省电 升 3000 / 降 500（所有簇相同）；手改后按你的值。</div>
+      <div class="hint">单位 µs。默认随风格：均衡 升 500 / 降 0，省电 升 3000 / 降 500（所有簇相同）；轻量不写这两项，保留厂商原值；手改后按你的值。</div>
       <div class="row" id="govrow_big">
         <div class="lbl"><b>超大核</b><span id="govcpu_big">检测中…</span></div>
         <div class="gov-in">
@@ -3338,10 +3338,10 @@ async function applyPresetMode(mode){
   setChk('suppress', true, '动态封顶');
   const spEl = document.getElementById('p-sup');
   if(spEl && spEl.value !== mode){
-    changes.push('压制风格 ' + (spEl.value === 'sav' ? '省电' : '均衡') +
-                 '→' + (mode === 'sav' ? '省电' : '均衡'));
+    const styleName = v => (v === 'sav' ? '省电' : (v === 'lite' ? '轻量' : '均衡'));
+    changes.push('压制风格 ' + styleName(spEl.value) + '→' + styleName(mode));
     if(typeof segInto === 'function')
-      segInto(spEl, [['bal','均衡'],['sav','省电']], mode, () => {});
+      segInto(spEl, [['bal','均衡'],['sav','省电'],['lite','轻量']], mode, () => {});
     else
       spEl.value = mode;
   }
@@ -3623,8 +3623,11 @@ async function loadConf(){
     num('chg_pct', 'CHG_PCT', 100);
     /* 压制风格与限速微调：缺行按均衡值显示。 */
     const spEl = document.getElementById('p-sup');
-    if(spEl) segInto(spEl, [['bal','均衡'],['sav','省电']],
-                     ((c.SUP_STYLE || '').trim() === 'sav') ? 'sav' : 'bal', () => {});
+    if(spEl){
+      const cur = (c.SUP_STYLE || '').trim();
+      segInto(spEl, [['bal','均衡'],['sav','省电'],['lite','轻量']],
+              (cur === 'sav' || cur === 'lite') ? cur : 'bal', () => {});
+    }
     const oldUp = (c.GOV_UP_US === undefined || c.GOV_UP_US === '') ? null : c.GOV_UP_US;
     const oldDn = (c.GOV_DOWN_US === undefined || c.GOV_DOWN_US === '') ? null : c.GOV_DOWN_US;
     num('gov_up_big',     'GOV_UP_BIG',      oldUp || 500);
@@ -3714,12 +3717,12 @@ function buildPresetSelects(){
     stg.value = 'cap';
     segInto(stg, [['cap', '限频'], ['smart', '智能']], 'cap', () => {});
   }
-  /* 压制风格：两档，短标签，fill 均分。开机先画一次（go('boost') 的 */
+  /* 压制风格：三档，短标签，fill 均分。开机先画一次（go('boost') 的 */
   const sp = document.getElementById('p-sup');
   if(sp && !sp.children.length){
     sp.classList.add('seg', 'fill');
     sp.value = 'bal';
-    segInto(sp, [['bal', '均衡'], ['sav', '省电']], 'bal', () => {});
+    segInto(sp, [['bal', '均衡'], ['sav', '省电'], ['lite', '轻量']], 'bal', () => {});
   }
 }
 

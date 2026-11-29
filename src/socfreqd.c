@@ -123,7 +123,9 @@ struct cfg {
   int grace;           /* 游戏退出宽限秒 */
   /* 动态封顶（「Boost 与压制」页，默认关）：一个开关 = 完整压制—— */
   int suppress;        /* 1 = 动态封顶（1s 快拍动态天花板） */
-  int sup_style;       /* 0 = 均衡（地板 80%），1 = 省电（地板 70%、降档更快） */
+  int sup_style;       /* 0 = 均衡（地板 80%），1 = 省电（地板 70%、降档更快），
+                          2 = 轻量（封顶和静置档同省电，但不碰调速器/uclamp/cpuset） */
+  int sup_floor_pct;   /* 静置档频率 = 本簇硬件上限 × 该百分比（默认 22，5~60） */
   int gov_up_us[3];    /* 升频限速 µs：0=BIG 1=MID 2=LITTLE（100~50000） */
   int gov_down_us[3];  /* 降频限速 µs，同上（0=不限速） */
   /* 智能模式切前台首拍预热档：0=关，1=轻载(65%)，2=中载(85%)，3=重载(100%)。 */
@@ -209,6 +211,14 @@ struct cfg {
 };
 
 static struct cfg cfg;
+
+/* 压制风格：0=均衡 1=省电 2=轻量。
+   轻量和省电共用同一套封顶策略（地板 70% / 静置档），区别只在
+   "动不动调速器、uclamp、cpuset"——轻量一个都不碰，频率怎么走由厂商 governor 决定。
+   两个判定放在这里（而不是函数区），是因为调速器、uclamp、cpuset 三处都要用，
+   分散定义会变成隐式声明。 */
+static int sup_light(void) { return cfg.sup_style == 2; }
+static int sup_power(void) { return cfg.sup_style != 0; }
 /* 智能模式独占封顶：FSM 开了就不再叠动态封顶。 */
 static int suppress_on(void) {
   return cfg.suppress && cfg.strategy != 1;
@@ -4908,11 +4918,13 @@ static void gov_rate_for(int ri, int *up, int *down) {
   int u = cfg.gov_up_us[ri], d = cfg.gov_down_us[ri];
   int auto_u = (u == old_up[ri] || u == bal_up[ri]);
   int auto_d = (d == old_dn[ri] || d == bal_dn[ri]);
-  *up = auto_u ? (cfg.sup_style ? sav_up[ri] : bal_up[ri]) : u;
-  *down = auto_d ? (cfg.sup_style ? sav_dn[ri] : bal_dn[ri]) : d;
+  *up = auto_u ? (sup_power() ? sav_up[ri] : bal_up[ri]) : u;
+  *down = auto_d ? (sup_power() ? sav_dn[ri] : bal_dn[ri]) : d;
 }
 
 static void suppress_smooth_apply(void) {
+  /* 轻量风格不碰调速器：升/降频限速都交回厂商默认值。 */
+  if (sup_light()) return;
   int n = 0;
   for (int i = 0; i < g_npol; i++) {
     char path[320];
@@ -4933,7 +4945,7 @@ static void suppress_smooth_apply(void) {
     gov_rate_for(1, &u1, &d1);
     gov_rate_for(2, &u2, &d2);
     log("调速器限速已应用（%d 个节点；超/大/小 %d-%d/%d-%d/%d-%dµs，%s）", n,
-        u0, d0, u1, d1, u2, d2, cfg.sup_style ? "省电" : "均衡");
+        u0, d0, u1, d1, u2, d2, sup_power() ? "省电" : "均衡");
   }
 }
 
@@ -5114,21 +5126,48 @@ static void suppress_gov_load(void) {
 
 static long sup_cap_for(const struct policy *p);
 
-/* hispeed_ratio = 千分比：把对位 JSON 的 hispeed/该模式上限 */
-static long hispeed_from_ratio(long cap, long ratio) {
-  if (ratio <= 0) return 0;
-  if (cap <= 0) return -1;
-  return cap * ratio / 1000;
+/* hispeed_freq / hispeed_ratio 都指向"负载到了要跳到哪个频率"，一律不写：
+   各厂商 governor 自己有一份按机型调好的频点，我们按"封顶 × 比例"重算一个
+   写进去，经常比原厂还高（4.32G 的簇能被写到 3.2GHz），日常滑动、切屏都会
+   先冲到那个点再回落，功耗就是这么上去的。改成只抬 hispeed_load（均衡 90、
+   省电 95），等于告诉 governor"没到这么高的负载别急着跳"。
+   轻量风格连这一步都不做，调速器参数全部留原厂值。 */
+static int is_hispeed_param(const char *param) {
+  return !strcmp(param, "hispeed_freq") || !strcmp(param, "hispeed_ratio")
+      || !strcmp(param, "hispeed_load");
+}
+
+/* hispeed_load 不依赖适配表：只要该簇 governor 暴露这个节点就写，
+   换芯片/换 ROM 也能生效。频点参数一个都不碰。 */
+static int gov_write_hispeed_load(long load) {
+  int n = 0;
+  for (int i = 0; i < g_npol; i++) {
+    char path[320];
+    if (!gov_param_path(i, "hispeed_load", path, sizeof path)) continue;
+    if (read_num(path) == load) continue;
+    if (!write_journaled(NODES_JOURNAL, path, load)) {
+      n++;
+      if (g_gov_applied_n < 128) {
+        snprintf(g_gov_applied[g_gov_applied_n], 128, "%s", path);
+        g_gov_applied_n++;
+      }
+    }
+  }
+  return n;
 }
 
 static void suppress_gov_apply(void) {
-  if (!suppress_on() || !g_gov_have) return;
+  if (!suppress_on()) return;
+  if (sup_light()) return;
+  const long want_load = (cfg.sup_style == 1) ? 95 : 90;
+  int n = gov_write_hispeed_load(want_load);
+  if (!g_gov_have) {
+    if (n) log("调速器工作点：hispeed_load 已写 %d 个节点（%ld%%）", n, want_load);
+    return;
+  }
   int lv = sup_profile_level();
   if (lv < 0) lv = 0;
   if (lv >= GOV_LEVELS) lv = GOV_LEVELS - 1;
-  /* 省电静态低功耗档：hispeed 交给缩放封顶，保持 0 */
-  int static_floor = cfg.sup_style && g_sup_level == SUP_FLOOR_LV;
-  int n = 0;
   for (int i = 0; i < g_npol; i++) {
     int tier = g_pol[i].tier;
     if (tier < 0 || tier >= GOV_TIER_N) continue;
@@ -5138,24 +5177,11 @@ static void suppress_gov_apply(void) {
     if (read_file(gp, gov, sizeof gov)) continue;
     trim(gov);
     if (!gov[0] || is_vendor_gov(gov)) continue;
-    /* hispeed 高于本档封顶等于没写：跳过整簇，避免把无效工作点 */
-    long cur_cap = cap_with_cat(&g_pol[i], sup_cap_for(&g_pol[i]));
-    int skip_tier = 0;
-    if (!static_floor) {
-      for (int k = 0; k < g_govkn[lv][tier]; k++) {
-        if (!strcmp(g_govkv[lv][tier][k].param, "hispeed_freq") &&
-            cur_cap > 0 && g_govkv[lv][tier][k].val >= cur_cap) {
-          skip_tier = 1;
-          break;
-        }
-      }
-    }
-    if (skip_tier) continue;
     for (int k = 0; k < g_govkn[lv][tier]; k++) {
       char path[320];
       const char *param = g_govkv[lv][tier][k].param;
       long val = g_govkv[lv][tier][k].val;
-      if (static_floor && !strcmp(param, "hispeed_freq")) val = 0;
+      if (is_hispeed_param(param)) continue;   /* hispeed 统一在上面处理 */
       snprintf(path, sizeof path, "%s/%s/%s", g_pol[i].dir, gov, param);
       if (access(path, F_OK))
         snprintf(path, sizeof path, "%s/%s", g_pol[i].dir, param);
@@ -5180,58 +5206,13 @@ static void suppress_gov_apply(void) {
     if (read_file(gp, gov, sizeof gov)) continue;
     trim(gov);
     if (!gov[0] || is_vendor_gov(gov)) continue;
-    struct policy *rep = NULL;
-    long cur_cap = 0;
-    for (int j = 0; j < g_npol; j++)
-      if (g_pol[j].hw_max == rp->hw_max) {
-        rep = &g_pol[j];
-        cur_cap = sup_cap_for(rep);
-        break;
-      }
-    char sp[320];
-    long cur_max = 0, cur_min = 0;
-    snprintf(sp, sizeof sp, "%s/scaling_max_freq", rp->dir);
-    cur_max = read_num(sp);
-    snprintf(sp, sizeof sp, "%s/scaling_min_freq", rp->dir);
-    cur_min = read_num(sp);
-    int skip = 0;
-    if (!static_floor) {
-      for (int k = 0; k < g_govcln[lv][i]; k++) {
-        const char *param = g_govcl[lv][i][k].param;
-        long val = g_govcl[lv][i][k].val;
-        if (!strcmp(param, "hispeed_freq") &&
-            ((cur_cap > 0 && val >= cur_cap) ||
-             (cur_min > 0 && val < cur_min))) {
-          skip = 1;
-          break;
-        }
-      }
-    }
-    if (skip) continue;
     for (int k = 0; k < g_govcln[lv][i]; k++) {
       char path[320];
       const char *param = g_govcl[lv][i][k].param;
       long val = g_govcl[lv][i][k].val;
-      const char *node = param;
-      if (static_floor &&
-          (!strcmp(param, "hispeed_freq") || !strcmp(param, "hispeed_ratio"))) {
-        node = "hispeed_freq";
-        val = 0;
-      } else if (!strcmp(param, "hispeed_ratio")) {
-        node = "hispeed_freq";
-        long base = cur_max > 0 ? cur_max : cur_cap;
-        long r = hispeed_from_ratio(base, val);
-        if (r < 0) continue;
-        if (val > 0) {
-          if (!rep) continue;
-          r = snap_freq(rep, r);
-          if (r <= rep->hw_min) continue;  /* 落到硬件最低以下：跳过 */
-          if (cur_min > 0 && r < cur_min) continue; /* 低于当前下限：跳过 */
-        }
-        val = r;
-      }
-      snprintf(path, sizeof path, "%s/%s/%s", rp->dir, gov, node);
-      if (access(path, F_OK)) snprintf(path, sizeof path, "%s/%s", rp->dir, node);
+      if (is_hispeed_param(param)) continue;
+      snprintf(path, sizeof path, "%s/%s/%s", rp->dir, gov, param);
+      if (access(path, F_OK)) snprintf(path, sizeof path, "%s/%s", rp->dir, param);
       if (access(path, F_OK)) continue;
       if (read_num(path) == val) continue;
       if (!write_journaled(NODES_JOURNAL, path, val)) {
@@ -5244,11 +5225,11 @@ static void suppress_gov_apply(void) {
     }
   }
   if (n) {
-    /* 有的 ROM/perfd 会周期性重置 hispeed 等工作点；写入必须继续做 */
+    /* 有的 ROM/perfd 会周期性重置工作点；写入必须继续做 */
     long now = mono_sec();
     if (now - g_gov_log_at >= 60) {
       g_gov_log_at = now;
-      log("调速器工作点已应用（%d 个节点）", n);
+      log("调速器工作点已应用（%d 个节点；hispeed_load=%ld%%）", n, want_load);
     }
   }
 }
@@ -5260,19 +5241,26 @@ static void suppress_gov_restore(void) {
 
 /* 档位附加层：uclamp.max + cpuset + 分级 hispeed 一起随 g_sup_level 换。 */
 static int g_sup_extra_level = -1;
+/* 上次生效的风格：从省电/均衡切到轻量（或反向）时，要先把上一套附加层还原，
+   否则用户会看到"切成轻量了，但 uclamp/cpuset 还是省电那套"。 */
+static int g_sup_extra_style = -1;
 
 static void suppress_extra_restore(void) {
   suppress_uclamp_max_restore();
   cpuset_restore_all();
   suppress_gov_restore();
   g_sup_extra_level = -1;
+  g_sup_extra_style = -1;
 }
 
 static void suppress_extra_apply(void) {
   if (!suppress_on()) {
-    if (g_sup_extra_level >= 0) suppress_extra_restore();
+    if (g_sup_extra_level >= 0 || g_sup_extra_style >= 0) suppress_extra_restore();
     return;
   }
+  if (g_sup_extra_style >= 0 && g_sup_extra_style != cfg.sup_style)
+    suppress_extra_restore();
+  g_sup_extra_style = cfg.sup_style;
   int prof = sup_profile_level();
   if (g_sup_extra_level != prof) {
     suppress_uclamp_max_restore();
@@ -5281,6 +5269,9 @@ static void suppress_extra_apply(void) {
     suppress_gov_restore();
     g_sup_extra_level = prof;
   }
+  /* 轻量风格只保留"压封顶 + 静置档"这一层：uclamp / cpuset / 调速器
+     全部不写，等同于在厂商调度上面加了个天花板，不去改它的调参。 */
+  if (sup_light()) return;
   suppress_uclamp_max_apply();
   cpuset_apply_level(prof);
   suppress_gov_apply();
@@ -6228,9 +6219,9 @@ static void gpu_patrol(void) {
 #define SUP_LEVEL_HOLD_S   6 /* 换档后先稳这么久，再允许继续升/降 */
 #define SUP_STATIC_HZ  960000L /* 省电风格静置上限：对齐到真实频点 */
 /* 风格参数（SUP_STYLE）：均衡 = 地板 80%、中间 90%；省电 = 地板 960MHz */
-static int sup_floor(void)      { return cfg.sup_style ? 70 : 80; }
-static int sup_mid(void)        { return cfg.sup_style ? 85 : 90; }
-static int sup_fall_ticks(void) { return cfg.sup_style ? 2 : 3; }
+static int sup_floor(void)      { return sup_power() ? 70 : 80; }
+static int sup_mid(void)        { return sup_power() ? 85 : 90; }
+static int sup_fall_ticks(void) { return sup_power() ? 2 : 3; }
 
 static int g_sup_fall_n;    /* 连续低载计数 */
 static int g_sup_up_n;      /* 连续高载计数：2 拍才放一档，滤掉滑动抖动 */
@@ -6253,14 +6244,42 @@ static int sup_pct(void) {
 
 /* 附加层（uclamp.max / cpuset / hispeed）用哪一档 */
 static int sup_profile_level(void) {
-  if (!cfg.sup_style) return g_sup_level;
+  if (!sup_power()) return g_sup_level;
   return g_sup_level <= SUP_OPT ? SUP_MID_LV : SUP_FLOOR_LV;
 }
 
-/* 省电风格的“静置地板”：不是 cap 的 70%，而是绝对 960MHz 起步 */
+/* 静置档目标频率：按本簇硬件上限的比例取，再向下吸附到真实频点。
+ *
+ * 为什么不用固定的 960MHz 起步：不是每颗芯片都有这个档位。超大核的最低频
+ * 常常就是 1.0~1.2GHz（SM8750 的 4.32G 簇最低 1.0176G），而中端芯片整簇上限
+ * 才 2.4GHz，960 已经相当于 40%，压不动。用"硬件上限 × 比例"才能一台一算：
+ *   4.32GHz 超大核 → 950MHz（再被自身最低 1.017GHz 夹住）
+ *   3.53GHz 大核   → 777MHz
+ *   2.40GHz 中核   → 528MHz
+ * 960MHz 只作为绝对上限，防止高频芯片的静置档反而比老版本更高。
+ */
+static long sup_floor_hz(const struct policy *p) {
+  if (p->hw_max <= 0) return SUP_STATIC_HZ;
+  long t = p->hw_max * cfg.sup_floor_pct / 100;
+  if (t > SUP_STATIC_HZ) t = SUP_STATIC_HZ;
+  if (p->hw_min > 0 && t < p->hw_min) t = p->hw_min;
+  long f = snap_freq(p, t);          /* 向下吸附：静置档宁可低一档 */
+  if (f <= 0) f = (p->hw_min > 0 ? p->hw_min : SUP_STATIC_HZ);
+  /* 比例算出来比本簇最低频还低时（SM8750 的 4.32G 簇就是这种：最低 1.0176G），
+     目标会被夹在最低点上，封顶和下限同时等于它，governor 没有升频空间——
+     突发只能等状态机慢慢升档，滑动会顿。这里往上让一档：既有余量，又比
+     原来"整簇不压"低得多（1.21G vs 1.69G）。 */
+  if (p->hw_min > 0 && f <= p->hw_min) {
+    long up = snap_up_freq(p, p->hw_min + 1);
+    if (up > f && (p->cap <= 0 || up <= p->cap)) f = up;
+  }
+  return f;
+}
+
+/* 省电/轻量的静置上限：所有簇（含超大核）都压到本簇的低频点。 */
 static long sup_static_floor_for(const struct policy *p) {
-  long f = SUP_STATIC_HZ;
-  if (p->hw_min > f) f = p->hw_min;
+  long f = sup_floor_hz(p);
+  if (p->hw_min > 0 && f < p->hw_min) f = p->hw_min;
   if (p->cap > 0 && f > p->cap) f = p->cap;
   f = snap_up_freq(p, f);
   if (f <= 0) f = p->cap;
@@ -6269,10 +6288,10 @@ static long sup_static_floor_for(const struct policy *p) {
 
 static long sup_cap_for(const struct policy *p) {
   if (g_sup_level <= SUP_OPT) return p->cap;
-  /* BIG 不跟动态地板：降到下一档后常常正好等于内核下限，
-     min/max 一起钉死，反而既卡又费电。 */
-  if (g_sup_level == SUP_FLOOR_LV && (p->tier & 3) == 0) return p->cap;
-  if (cfg.sup_style && g_sup_level == SUP_FLOOR_LV)
+  /* 静置档所有簇一起压（含超大核）。早期为了"别让 min/max 钉死"把 BIG
+     摘了出去，结果 4.32G 的簇在静置时天花板还挂着 1.69GHz，日常唤醒的
+     功耗反而更高；现在按比例压到本簇低频点，靠 cap_floor_apply 保证不越界。 */
+  if (sup_power() && g_sup_level == SUP_FLOOR_LV)
     return sup_static_floor_for(p);
   long want = p->cap * sup_pct() / 100;
   if (p->hw_min > 0 && want < p->hw_min) want = p->hw_min;
@@ -6542,7 +6561,7 @@ static void suppress_tick(void) {
   int i;
   if (g_sup_level_at == 0) g_sup_level_at = nows;
   int stable = nows - g_sup_level_at >= SUP_LEVEL_HOLD_S;
-  int static_floor = cfg.sup_style && g_sup_level == SUP_FLOOR_LV;
+  int static_floor = sup_power() && g_sup_level == SUP_FLOOR_LV;
   if (g_sup_level >= SUP_MID_LV) {
     int release_busy = static_floor ? SUP_RELEASE_FLOOR : SUP_RELEASE_MID;
     if (stable && busy >= release_busy) {
@@ -6593,8 +6612,8 @@ static void suppress_tick(void) {
       g_sup_level_at = nows;
       g_sup_floor_busy_n = 0;
       g_sup_fall_n = 0;
-      if (cfg.sup_style)
-        log("动态封顶：持续低载，收到静置档 960MHz");
+      if (sup_power())
+        log("动态封顶：持续低载，收到静置档（本簇上限的 %d%%）", cfg.sup_floor_pct);
       else
         log("动态封顶：持续低载，收到地板 %d%%", sup_pct());
     }
@@ -7580,7 +7599,7 @@ static void cpu_min_patrol(void) {
     return;
   }
   /* 省电静态档的下限已由压制写入；用户显式设了最低频时仍要巡检。 */
-  if (suppress_on() && cfg.sup_style && g_sup_level == SUP_FLOOR_LV && !user_any) return;
+  if (suppress_on() && sup_power() && g_sup_level == SUP_FLOOR_LV && !user_any) return;
   long now = mono_sec();
   int follow_load = -1;
   if (follow_any) {
@@ -7901,6 +7920,7 @@ static void load_cfg(void) {
   cfg.strategy = 0;
   cfg.suppress = 0;
   cfg.sup_style = 0;
+  cfg.sup_floor_pct = 22;
   cfg.app_switch_tier = 0;   /* ASB/Kin 无此逻辑，默认关 */
   memset(cfg.fsm_cpu, 0, sizeof cfg.fsm_cpu);
   memset(cfg.fsm_min, 0, sizeof cfg.fsm_min);
@@ -7996,7 +8016,9 @@ static void load_cfg(void) {
   if (cfg_get("SUPPRESS", v) == 0)
     cfg.suppress = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
   if (cfg_get("SUP_STYLE", v) == 0)
-    cfg.sup_style = !strcasecmp(v, "sav") ? 1 : 0;
+    cfg.sup_style = !strcasecmp(v, "sav") ? 1 : (!strcasecmp(v, "lite") ? 2 : 0);
+  if (cfg_get("SUP_FLOOR_PCT", v) == 0)
+    cfg.sup_floor_pct = clampi(atoi(v), 5, 60, 22);
   if (cfg_get("APP_SWITCH_TIER", v) == 0)
     cfg.app_switch_tier = clampi(atoi(v), 0, 3, 2);
   {
