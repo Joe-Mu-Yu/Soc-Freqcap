@@ -700,6 +700,74 @@ static void sf_test_app_categories(void) {
   remove(df);
 }
 
+/* WALT 频率节点跟随封顶（GOV_WALT_FOLLOW）
+   用假 sysfs 跑真实的 walt_follow_apply，不复制一份逻辑去测。 */
+static void sf_test_walt_follow(void) {
+  printf("\n== WALT 节点跟随（GOV_WALT_FOLLOW）==\n");
+  const char *root = "/data/local/tmp/sf_walt_test";
+  extern int mkdir(const char *, unsigned);
+  char p0[256], wdir[300], gp[340], rp[360], hp[360];
+
+  snprintf(p0, sizeof p0, "%s/policy0", root);
+  snprintf(wdir, sizeof wdir, "%s/walt", p0);
+  snprintf(gp, sizeof gp, "%s/scaling_governor", p0);
+  snprintf(rp, sizeof rp, "%s/rtg_boost_freq", wdir);
+  snprintf(hp, sizeof hp, "%s/hispeed_cond_freq", wdir);
+
+  mkdir(root, 0755);
+  mkdir(p0, 0755);
+  if (mkdir(wdir, 0755)) {
+    /* 目录建不出来就没法测；报 skip 而不是假装通过 */
+    FILE *t = fopen(gp, "w");
+    if (!t) { printf("  skip（无法创建 %s，需要 root）\n", wdir); return; }
+    fclose(t);
+  }
+
+  FILE *f = fopen(gp, "w");
+  if (!f) { printf("  skip（无法创建 %s，需要 root）\n", gp); return; }
+  fprintf(f, "walt\n");
+  fclose(f);
+  f = fopen(rp, "w"); if (!f) { printf("  skip（写不了 rtg 节点）\n"); return; }
+  fprintf(f, "787200\n"); fclose(f);
+  f = fopen(hp, "w");
+  if (f) { fprintf(f, "0\n"); fclose(f); }
+
+  int save_n = g_npol;
+  int save_follow = cfg.gov_walt_follow;
+  int save_screen = g_screen_off;
+  memset(g_waltf_orig, 0, sizeof g_waltf_orig);
+  memset(&g_pol[0], 0, sizeof g_pol[0]);
+  snprintf(g_pol[0].dir, sizeof g_pol[0].dir, "%s", p0);
+  snprintf(g_pol[0].name, sizeof g_pol[0].name, "fake0");
+  g_pol[0].hw_max = 2000000;
+  g_pol[0].cap = 600000;   /* 低于 rtg 原值 787200 */
+  g_npol = 1;
+  g_screen_off = 0;
+
+  /* 1) 开：封顶低于原值 → 收到封顶；原值 0 的节点保持 0 */
+  cfg.gov_walt_follow = 1;
+  walt_follow_apply();
+  sf_check(read_num(rp) == 600000, "封顶低于原值时 rtg_boost_freq 跟到封顶", NULL);
+  sf_check(read_num(hp) == 0, "原值为 0 的 hispeed_cond_freq 保持 0", NULL);
+
+  /* 2) 封顶抬高到原值之上 → 回到原值，不越过 */
+  g_pol[0].cap = 1900000;
+  walt_follow_apply();
+  sf_check(read_num(rp) == 787200, "封顶高于原值时回到原值", NULL);
+
+  /* 3) 关掉 → 还原首次读到的原值 */
+  g_pol[0].cap = 400000;
+  walt_follow_apply();
+  int pressed = read_num(rp) == 400000;
+  cfg.gov_walt_follow = 0;
+  walt_follow_apply();
+  sf_check(pressed && read_num(rp) == 787200, "关闭开关后还原首次读到的原值", NULL);
+
+  cfg.gov_walt_follow = save_follow;
+  g_screen_off = save_screen;
+  g_npol = save_n;
+}
+
 int sf_test_main(void) {
 #ifdef SF_ALGO_ONLY
   printf("socfreqd 算法自检（主机）\n\n");
@@ -2663,6 +2731,7 @@ sf_algo_tests:
 
   sf_test_smart_audit();
   sf_test_app_categories();
+  sf_test_walt_follow();
 
 #ifdef SF_ALGO_ONLY
   printf("\n%s\n", sf_fails ? "有失败项" : "全部通过");
