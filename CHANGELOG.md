@@ -18,6 +18,26 @@
 > **之前下过 Beta1 的请重新下载一次**。`versionCode` 仍是 25008，
 > 所以模块卡片不会提示更新，得手动去网盘重下。
 
+## 未发布 · 前台检测 v2（对齐 Kin v1.1b / 261129）
+
+- **重做前台检测：守护进程内彻底不再执行 `dumpsys`。** 游戏全屏时 WindowManager
+  的 binder 会进 D 态，`timeout` 打不断、`pclose` 回收不了，旧版
+  `timeout 2 dumpsys window` 兜底会把调用线程永久堵死。现在三层来源全部零 fork：
+  推送文件（`FG_PUSH`）→ top-app cpuset（300ms 缓存）→ last_good + 进程存活。
+- **新增推送文件通道**：App/自动化脚本把前台包名写进 `<数据目录>/topapp.txt`，
+  按 mtime 判新鲜（`FG_PUSH_TTL_MS` 默认 6000ms），新鲜即绝对信任；
+  推送是黑名单（桌面/输入法）时不回退 cpuset 捞残留，只有在 top-app 的游戏
+  进程才能把游戏顶回来。
+- **last_good 改为进程存活判定**（扫 `/proc/<pid>/cmdline`，2s 缓存），
+  窗口至少覆盖一个巡检周期，cpuset 偶发读空不再两拍抖动。
+- **新增游戏粘滞** `FG_STICKY`：小窗/分屏/浮窗盖住游戏时，游戏进程仍在 top-app
+  就维持游戏态；进程退出或真回桌面才交还，防止后台挂机永不解锁。
+- **黑名单补齐**：`input_` 前缀输入法（`com.baidu.input_huawei` 这类）也识别。
+- 状态新增 `fgsrc`（`push` / `push_black_game` / `push_black` / `cpuset` / `last_good` / `none`）。
+- 删除：`fg_from_stream`、`grab_pkg*`、`is_game_overlay`、`multi_window_ttl_s`
+  与全部 dumpsys 解析测试；新增推送/校验/存活/粘滞回归。
+- 测试：`test_real` 473 项全过，契约测试 1234 项全过。
+
 ## V2.5 Beta1 安装包重打（2026-11-29）— 下列修复现已进包
 
 - 安全：修复 APK 字符串池截断的越界读取，损坏/恶意 APK 不再能打崩 root 守护。

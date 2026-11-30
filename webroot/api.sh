@@ -111,7 +111,7 @@ conf_read() {
 }
 
 # 可写的键。区间在 cfg_set 里按键名分支，键增删时这里必须同步。
-KEYS='STRATEGY APP_SWITCH_TIER INTERVAL GAME_GRACE_SEC SUP_STYLE SUPPRESS GOV_UP_BIG GOV_DOWN_BIG GOV_UP_MID GOV_DOWN_MID GOV_UP_LITTLE GOV_DOWN_LITTLE GOV_WALT_FOLLOW CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE CPU_MIN_PCT_BIG CPU_MIN_PCT_MID2 CPU_MIN_PCT_MID CPU_MIN_PCT_LITTLE GPU_PCT GPU_MIN_LOCK GPU_BOOST_OFF BG_LIGHT BIG_MIN BIG_OFFLINE CPU_MIN_LOCK CPU_FLOOR_M MIN_WINDOW_STEPS CAP_BACKEND SCREEN_UNCAP SCREEN_POLICY SOFF_INTERVAL SCREEN_STATE_PATH IDLE_CURRENT_MA IDLE_HOLD_CYCLE IDLE_INTERVAL WAKE_DELTA_MA BATT_CURRENT_PATH BATT_CURRENT_UNIT BOOT_FULL_S PSI_ADAPT PSI_GAIN PSI_STEP PSI_HOLD PSI_BACK TH_CAP TH_HIGH TH_LOW TH_STEP TH_MAX TH_BACK CHG_UNCAP CHG_PCT ADAPT_UP_MAX ADAPT_DOWN_MAX BATT_STEP BATT_LOW BATT_LOW_CUT BATT_CRIT BATT_CRIT_CUT FSM_CPU_DEEP_BIG FSM_CPU_DEEP_OTHER FSM_MIN_DEEP_BIG FSM_MIN_DEEP_OTHER FSM_GPU_DEEP FSM_CPU_LIGHT_BIG FSM_CPU_LIGHT_OTHER FSM_MIN_LIGHT_BIG FSM_MIN_LIGHT_OTHER FSM_GPU_LIGHT FSM_CPU_MOD_BIG FSM_CPU_MOD_OTHER FSM_MIN_MOD_BIG FSM_MIN_MOD_OTHER FSM_GPU_MOD FSM_CPU_HEAVY_BIG FSM_CPU_HEAVY_OTHER FSM_MIN_HEAVY_BIG FSM_MIN_HEAVY_OTHER FSM_GPU_HEAVY FSM_CPU_SUSTAIN_BIG FSM_CPU_SUSTAIN_OTHER FSM_MIN_SUSTAIN_BIG FSM_MIN_SUSTAIN_OTHER FSM_GPU_SUSTAIN FSM_CPU_GAME_BIG FSM_CPU_GAME_OTHER FSM_MIN_GAME_BIG FSM_MIN_GAME_OTHER FSM_GPU_GAME FSM_CPU_HI_IN FSM_CPU_HI_OUT FSM_CPU_MOD_IN FSM_CPU_MOD_OUT FSM_GPU_GAME_IN FSM_GPU_GAME_OUT FSM_GPU_HI_IN FSM_GPU_HI_OUT FSM_UP_S FSM_DOWN_S FSM_PAIR_S FSM_WARMUP_S FSM_DWELL_HEAVY_S FSM_DWELL_GAME_S FSM_DWELL_SUSTAIN_S FSM_THERMAL_HOLD_S FSM_TEMP_IN FSM_TEMP_OUT FSM_PSI_MOD FSM_PSI_HI FSM_SKIN_HI FSM_SKIN_LO FSM_ADPF_HI FSM_HR_SOFT FSM_HR_HARD FSM_GAME_HINT LOG_VERBOSE FSM_BOUNDS FSM_ALPHA FSM_CUR_HEAVY FSM_CUR_MOD CAP_MIN_FOLLOW CAP_MIN_LO CAP_MIN_HI CAP_MIN_PCT_LO CAP_MIN_PCT_HI FSM_LEARN FSM_LEARN_RATE PROBE_CADENCE QUIET_NIGHT QUIET_NIGHT_S IDLE_UCLAMP APP_PROFILE GAME_DND WIFI_PS CAMERA_HOLD CAMERA_HOLD_PCT CAMERA_HOLD_PKGS FSM_JOINT GAME_CPUSET_FIX'
+KEYS='STRATEGY APP_SWITCH_TIER INTERVAL GAME_GRACE_SEC SUP_STYLE SUPPRESS GOV_UP_BIG GOV_DOWN_BIG GOV_UP_MID GOV_DOWN_MID GOV_UP_LITTLE GOV_DOWN_LITTLE GOV_WALT_FOLLOW CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE CPU_MIN_PCT_BIG CPU_MIN_PCT_MID2 CPU_MIN_PCT_MID CPU_MIN_PCT_LITTLE GPU_PCT GPU_MIN_LOCK GPU_BOOST_OFF BG_LIGHT BIG_MIN BIG_OFFLINE CPU_MIN_LOCK CPU_FLOOR_M MIN_WINDOW_STEPS CAP_BACKEND SCREEN_UNCAP SCREEN_POLICY SOFF_INTERVAL SCREEN_STATE_PATH IDLE_CURRENT_MA IDLE_HOLD_CYCLE IDLE_INTERVAL WAKE_DELTA_MA BATT_CURRENT_PATH BATT_CURRENT_UNIT BOOT_FULL_S PSI_ADAPT PSI_GAIN PSI_STEP PSI_HOLD PSI_BACK TH_CAP TH_HIGH TH_LOW TH_STEP TH_MAX TH_BACK CHG_UNCAP CHG_PCT ADAPT_UP_MAX ADAPT_DOWN_MAX BATT_STEP BATT_LOW BATT_LOW_CUT BATT_CRIT BATT_CRIT_CUT FSM_CPU_DEEP_BIG FSM_CPU_DEEP_OTHER FSM_MIN_DEEP_BIG FSM_MIN_DEEP_OTHER FSM_GPU_DEEP FSM_CPU_LIGHT_BIG FSM_CPU_LIGHT_OTHER FSM_MIN_LIGHT_BIG FSM_MIN_LIGHT_OTHER FSM_GPU_LIGHT FSM_CPU_MOD_BIG FSM_CPU_MOD_OTHER FSM_MIN_MOD_BIG FSM_MIN_MOD_OTHER FSM_GPU_MOD FSM_CPU_HEAVY_BIG FSM_CPU_HEAVY_OTHER FSM_MIN_HEAVY_BIG FSM_MIN_HEAVY_OTHER FSM_GPU_HEAVY FSM_CPU_SUSTAIN_BIG FSM_CPU_SUSTAIN_OTHER FSM_MIN_SUSTAIN_BIG FSM_MIN_SUSTAIN_OTHER FSM_GPU_SUSTAIN FSM_CPU_GAME_BIG FSM_CPU_GAME_OTHER FSM_MIN_GAME_BIG FSM_MIN_GAME_OTHER FSM_GPU_GAME FSM_CPU_HI_IN FSM_CPU_HI_OUT FSM_CPU_MOD_IN FSM_CPU_MOD_OUT FSM_GPU_GAME_IN FSM_GPU_GAME_OUT FSM_GPU_HI_IN FSM_GPU_HI_OUT FSM_UP_S FSM_DOWN_S FSM_PAIR_S FSM_WARMUP_S FSM_DWELL_HEAVY_S FSM_DWELL_GAME_S FSM_DWELL_SUSTAIN_S FSM_THERMAL_HOLD_S FSM_TEMP_IN FSM_TEMP_OUT FSM_PSI_MOD FSM_PSI_HI FSM_SKIN_HI FSM_SKIN_LO FSM_ADPF_HI FSM_HR_SOFT FSM_HR_HARD FSM_GAME_HINT LOG_VERBOSE FSM_BOUNDS FSM_ALPHA FSM_CUR_HEAVY FSM_CUR_MOD CAP_MIN_FOLLOW CAP_MIN_LO CAP_MIN_HI CAP_MIN_PCT_LO CAP_MIN_PCT_HI FSM_LEARN FSM_LEARN_RATE PROBE_CADENCE QUIET_NIGHT QUIET_NIGHT_S IDLE_UCLAMP APP_PROFILE GAME_DND WIFI_PS CAMERA_HOLD CAMERA_HOLD_PCT CAMERA_HOLD_PKGS FSM_JOINT GAME_CPUSET_FIX FG_PUSH FG_PUSH_TTL_MS FG_PUSH_FILE FG_LASTGOOD_SEC FG_STICKY'
 
 is_key() {
   for k in $KEYS; do [ "$1" = "$k" ] && return 0; done
@@ -208,14 +208,14 @@ st_status() {
   _st=""
   for _f in "$STATUS" "$ROOT/run/status"; do
     [ -f "$_f" ] || continue
-    _st=$(grep -E '^(state|screen|soff|soff_keep|game_pkg|reason|fg|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|lrn|supup|supfall|supminn|supbusy|supfloor|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming)=' "$_f" 2>/dev/null)
+    _st=$(grep -E '^(state|screen|soff|soff_keep|game_pkg|reason|fg|fgsrc|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|lrn|supup|supfall|supminn|supbusy|supfloor|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming)=' "$_f" 2>/dev/null)
     [ -n "$_st" ] && break
   done
   if [ -n "$_st" ]; then
     printf '%s\n' "$_st"
   else
     # 状态文件还没生成时也要给出可解析的字段。
-    printf 'state=unknown\nscreen=on\nsoff=30\nsoff_keep=0\ngame_pkg=-\nreason=-\nfg=-\napp_mode=\napp_big=0\napp_little=0\napp_gpu=\npid=\ndlt=-1\nbatt=-1\nbcut=0\nstall=-1\npsib=-1\navg10=-1\ntemp=-1\nskin=-1\nadpf=-1\nchg=-1\npsi=-1\nth=-1\npsifrz=0\ncminw=0\ncminf=0\ncminpaused=0\nsmart=-1\nfsm=-1\nprime=-1\n'
+    printf 'state=unknown\nscreen=on\nsoff=30\nsoff_keep=0\ngame_pkg=-\nreason=-\nfg=-\nfgsrc=none\napp_mode=\napp_big=0\napp_little=0\napp_gpu=\npid=\ndlt=-1\nbatt=-1\nbcut=0\nstall=-1\npsib=-1\navg10=-1\ntemp=-1\nskin=-1\nadpf=-1\nchg=-1\npsi=-1\nth=-1\npsifrz=0\ncminw=0\ncminf=0\ncminpaused=0\nsmart=-1\nfsm=-1\nprime=-1\n'
   fi
   printf 'safemode=%s\n' "$([ -f "$SAFEMODE" ] && echo 1 || echo 0)"
 }
@@ -355,6 +355,8 @@ cfg_set() {
     case "$_v" in uncap|keep|cap|cap_off) ;; *) die "BAD_POLICY" ;; esac
   elif [ "$_k" = SCREEN_STATE_PATH ] || [ "$_k" = BATT_CURRENT_PATH ]; then
     case "$_v" in ''|/sys/*) ;; *) die "BAD_PATH" ;; esac
+  elif [ "$_k" = FG_PUSH_FILE ]; then
+    case "$_v" in ''|/data/*|/sdcard/*|/storage/*) ;; *) die "BAD_PATH" ;; esac
   elif [ "$_k" = BATT_CURRENT_UNIT ]; then
     case "$_v" in auto|ua|ma) ;; *) die "BAD_UNIT" ;; esac
   elif [ "$_k" = SUP_STYLE ]; then
@@ -434,6 +436,9 @@ cfg_set() {
       PROBE_CADENCE|QUIET_NIGHT|APP_PROFILE|GAME_DND) is_switch "$_v" || die "RANGE" ;;
       WIFI_PS)        case "$_v" in auto|on|off) ;; *) die "BAD_WIFIPS" ;; esac ;;
       CAMERA_HOLD|FSM_JOINT|GAME_CPUSET_FIX) is_switch "$_v" || die "RANGE" ;;
+      FG_PUSH|FG_STICKY) is_switch "$_v" || die "RANGE" ;;
+      FG_PUSH_TTL_MS) [ "$_v" -ge 1000 ] && [ "$_v" -le 60000 ] || die "RANGE" ;;
+      FG_LASTGOOD_SEC) [ "$_v" -ge 0 ] && [ "$_v" -le 30 ] || die "RANGE" ;;
       CAMERA_HOLD_PCT) [ "$_v" -ge 40 ] && [ "$_v" -le 100 ] || die "RANGE" ;;
       QUIET_NIGHT_S)  [ "$_v" -ge 60 ] && [ "$_v" -le 1800 ] || die "RANGE" ;;
       IDLE_UCLAMP)    [ "$_v" -ge 0 ] && [ "$_v" -le 100 ] || die "RANGE" ;;

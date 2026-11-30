@@ -3784,19 +3784,21 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      '游戏 cpuset 被收窄时写回全核（1s 节流）');
 
   /* 前台检测 1:1 Kin getTopAppFast */
-  ok(/static int fg_scan_top_app\(char \*best, size_t bn, int \*want_found, const char \*want,\s*\n?\s*int \*saw_black\)/.test(csrc) &&
+  ok(/static int fg_scan_top_app\(char \*best, size_t bn, int \*want_found, const char \*want\)/.test(csrc) &&
      /\"\/dev\/cpuset\/top-app\/cgroup.procs\",/.test(csrc) &&
      /\"\/dev\/cpuset\/top-app\/tasks\",/.test(csrc),
      '前台快路径：top-app cgroup.procs 优先、tasks 兜底（与 Kin 同序）');
-  ok(/now - g_fast_ms < 300/.test(csrc) && /g_fast_black = black;/.test(csrc),
-     '300ms 缓存（空结果也缓存）+ 黑名单标记');
+  ok(/now - g_fast_ms < fg_fast_ttl_ms\(\)/.test(csrc) &&
+     /cfg\.probe_cadence \? 300 : 0/.test(csrc),
+     'cpuset 快路径 300ms 缓存（空结果也缓存；PROBE_CADENCE=0 每拍强扫）');
   ok(/static int fg_valid_pkg\(const char \*p\)/.test(csrc) &&
      /static int fg_blacklisted\(const char \*p\)/.test(csrc) &&
      /com\.miui\.home/.test(csrc) && /launcher/.test(csrc),
      '包名校验 + 桌面/输入法/systemui 黑名单');
-  ok(/g_last_good\[0\] && g_last_good_ms > 0 && now - g_last_good_ms < 2000/.test(csrc) &&
-     /fg_scan_top_app\(tmp, sizeof tmp, &in_top, g_last_good, NULL\)/.test(csrc),
-     '黑名单/取空时回 last_good，并要求它仍在 top-app（小窗盖住游戏）');
+  ok(/lg > 0 && g_last_good\[0\] && mono_ms\(\) - g_last_good_ms < lg &&/.test(csrc) &&
+     /fg_pkg_running\(g_last_good\)/.test(csrc) &&
+     /int need = tick \+ 1;/.test(csrc),
+     'cpuset 取空时回 last_good + 进程存活（窗口至少覆盖一个巡检周期）');
 
   /* DND / WiFi 省电（只做这两条，不做厂商限制组件恢复） */
   ok(/static void dnd_engage\(void\)/.test(csrc) && /static void dnd_release\(void\)/.test(csrc) &&
@@ -3820,10 +3822,10 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      '不含 sysctl 调优与厂商限制组件恢复（按用户要求撤掉）');
 
   /* 探测节流 / 夜间静默 / 空闲 uclamp / 画像自动匹配 */
-  ok(/static int multi_window_ttl_s\(void\)/.test(csrc) &&
-     /if \(g_sm\.fsm >= SMART_HEAVY\) return 8;/.test(csrc) &&
-     /return 25;/.test(csrc) && /return 120;/.test(csrc),
-     '多窗口扫描 TTL：8s / 25s / 120s 三档');
+  ok(!/popen\("timeout 2 dumpsys window/.test(csrc) &&
+     !/fg_from_stream/.test(csrc) && !/multi_window_ttl_s/.test(csrc) &&
+     /禁止执行 dumpsys/.test(csrc),
+     '前台路径彻底不执行 dumpsys（binder D 态会永久堵死守护，Kin v1.1b）');
   ok(/cfg\.quiet_night && night_active\(\(long\)time\(NULL\)\)/.test(csrc) &&
      /cfg\.quiet_night_s > nap/.test(csrc),
      '夜间静默：学到的夜间窗口里息屏，巡检拉长到 QUIET_NIGHT_S');
@@ -3931,11 +3933,13 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /clusters_below_half/.test(csrc) &&
      /静置且各簇低于半帽/.test(csrc),
      '切前台预热默认关（遗留项，ASB/Kin 无此逻辑）；静置跨档快降仍在');
-  ok(/p\[l\] != '\/' && p\[l\] != ':'/.test(csrc),
-     '前台包名解析剥离 :process 后缀（分身/多开），多用户 u10/u0a123 已覆盖');
-  ok(/grab_pkg_relaxed/.test(csrc) && /is_game_overlay/.test(csrc) &&
-     /gameassist|gamespace/.test(csrc),
-     '无 u0 的 ROM 与 ColorOS/realme 游戏助手浮窗也能取到真正的游戏包名');
+  ok(/static int fg_scan_top_app[\s\S]{0,1600}?if \(colon\) \*colon = 0;/.test(csrc) &&
+     /static int fg_pkg_running_scan[\s\S]{0,1200}?if \(colon\) \*colon = 0;/.test(csrc),
+     'top-app 扫描与进程存活扫描都剥离 :process 后缀（分身/多开）');
+  ok(/static int fg_pkg_in_top_app\(const char \*pkg\)/.test(csrc) &&
+     /static int fg_sticky_hold\(const char \*game_pkg, int game_seen\)/.test(csrc) &&
+     /push_black_game/.test(csrc),
+     '小窗/浮窗盖住游戏时进程仍在 top-app：粘滞维持游戏态（替代旧游戏助手特判）');
   ok(/int offline;/.test(csrc) &&
      /节点暂不可读（核心离线\/热插拔）/.test(csrc) &&
      /已恢复，重新压回封顶/.test(csrc) &&
