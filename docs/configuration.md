@@ -22,7 +22,11 @@
 | `GAME_CPUSET_FIX` | 1 | 游戏态 top-app cpuset 被收窄时写回全核（1s 节流） |
 | `GAME_DND` | 0 | 游戏态自动免打扰：进 GAMING 切「仅优先」，离开还原（默认关，改系统行为） |
 | `WIFI_PS` | auto | WiFi 省电：`auto` 不动、`on`/`off` 写 `wlan_pm`（记账，停守护还原） |
-| `PROBE_CADENCE` | 1 | 多窗口扫描节流：重载/高负载 8s、中等 25s、安静 120s（省 fork） |
+| `PROBE_CADENCE` | 1 | 前台检测节流：1 = top-app cpuset 300ms 缓存；0 = 每拍强扫（旧行为） |
+| `FG_PUSH` / `FG_PUSH_TTL_MS` | 1 / 6000 | 推送文件通道：App/脚本把前台包名写进 `topapp.txt`，按 mtime 判新鲜；停推超过 N 毫秒回落到 cpuset |
+| `FG_PUSH_FILE` | 空 | 推送文件路径，空 = `<数据目录>/topapp.txt` |
+| `FG_LASTGOOD_SEC` | 2 | cpuset 取空时用上一个前台的存活进程兜底（窗口至少覆盖一个巡检周期）；0 = 关 |
+| `FG_STICKY` | 1 | 游戏粘滞：游戏进程仍在 top-app（小窗/分屏/浮窗）时维持游戏态，进程退出或回桌面才交还 |
 | `QUIET_NIGHT` / `QUIET_NIGHT_S` | 1 / 300 | 夜间静默：学到的夜间窗口里息屏，巡检拉长到 N 秒 |
 | `IDLE_UCLAMP` | 18 | 息屏把 background 组 uclamp.max 收到 N%（只压不抬，亮屏还原） |
 | `APP_PROFILE` | 1 | 画像自动匹配：未显式配置的应用落到「其他」档（tool） |
@@ -216,15 +220,34 @@ PSI 争用、皮肤/外壳温也参与选档；ADPF 从 `/data/adb/soc_freqcap/a
 
 排查"为什么是这个值"时把 `LOG_VERBOSE` 改成 1（隐藏项），恢复每拍明细。
 
-### 前台检测（1:1 Kin `getTopAppFast`）
+### 前台检测 v2（对齐 Kin v1.1b / 261129）
 
-- 主路径：读 `/dev/cpuset/top-app/cgroup.procs`（优先）→ `/dev/cpuset/top-app/tasks`
-  → `/proc/<pid>/cmdline`，剥掉 `:xxx` 后缀；**300ms 缓存**，空结果也缓存，
-  不 fork、不 dumpsys；
-- 黑名单：桌面（各种 `*launcher*`、`com.miui.home`）、输入法、systemui、phone ——
-  命中时按"没有前台应用"处理，**不再回退 dumpsys**；
-- 取不到时用 **2 秒内的 last_good**，并要求它仍出现在 top-app（小窗盖住游戏时游戏仍在）；
-- 以上都拿不到才走原来的 dumpsys 解析（手动/兜底路径）。
+**守护进程内不再执行 `dumpsys`。** 游戏全屏时 WindowManager 的 binder 会进 D 态，
+`timeout` 打不断、`pclose` 也回收不了，会把调用线程永久堵死（Kin v1.1b 的实测结论）。
+旧版的 `timeout 2 dumpsys window` 兜底正是这个隐患，现已整体移除。
+
+前台只有三层来源，全部零 fork：
+
+1. **推送文件**（最高优先级）：App / 自动化脚本把前台包名写进
+   `<数据目录>/topapp.txt`（可用 `FG_PUSH_FILE` 改）。按文件 mtime 判新鲜，
+   `FG_PUSH_TTL_MS`（默认 6000ms）内绝对信任 —— 开小窗时 top-app cpuset
+   会换成浮窗应用，拿 cpuset 二次校验反而判错。推送内容是黑名单（桌面/输入法）
+   时不回退普通 cpuset 扫描，只有「游戏进程仍在 top-app」才把游戏顶回来，否则按真桌面处理。
+2. **top-app cpuset 快路径**：`/dev/cpuset/top-app/cgroup.procs`（优先）→
+   `/dev/cpuset/top-app/tasks` → `/proc/<pid>/cmdline`，剥掉 `:xxx` 后缀；
+   **300ms 缓存**，空结果也缓存，`FG_PUSH` 未用/过期时才轮到这一层。
+   黑名单：桌面（各种 `*launcher*`、`com.miui.home`）、输入法（`inputmethod`/`input_`）、
+   systemui、无障碍服务、phone —— 命中时按"没有前台应用"处理。
+3. **last_good + 进程存活**：cpuset 偶发读空或被黑名单占满时，上一拍的
+   非黑名单前台进程还活着（扫 `/proc/<pid>/cmdline`，2s 缓存）就继续用；
+   窗口至少覆盖一个巡检周期（常态 5s / 智能 2s），避免两拍之间抖动。
+
+**游戏粘滞**（`FG_STICKY`）：小窗/分屏/浮窗盖住游戏时前台包名已经不是游戏，
+但游戏进程通常仍在 top-app —— 此时维持游戏态，避免小窗一开就收回交权。
+进程退出或真回桌面（被移出 top-app）才交还，防止游戏后台挂着永不解锁。
+
+状态里的 `fgsrc` 报当前前台来源：`push` / `push_black_game` / `push_black` /
+`cpuset` / `last_good` / `none`。
 
 ### 下限只有一个写入口（floor arbiter）
 

@@ -188,8 +188,15 @@ struct cfg {
   /* 智能模式会话学习：1 = 按 ASB 的会话信号漂移 alpha */
   int fsm_learn;
   int fsm_learn_rate;   /* 千分比，默认 100 = 每次只动信号的 10% */
-  /* 前台/多窗口探测节流档位（ASB V64 ProbeCadence）：8s/25s/120s */
+  /* 前台探测节流：0 = cpuset 每拍强扫，1 = 300ms 缓存（旧 ProbeCadence） */
   int probe_cadence;
+  /* 前台检测 v2（对齐 Kin v1.1b）：推送文件 + top-app cpuset + 进程存活；
+     不再执行 dumpsys（游戏全屏时 binder D 态会永久堵住调用线程）。 */
+  int fg_push;              /* 1 = 启用推送文件通道（默认开；文件不存在无副作用） */
+  int fg_push_ttl_ms;       /* 推送有效期毫秒（默认 6000） */
+  char fg_push_file[192];   /* 空 = SF_DATADIR/topapp.txt */
+  int fg_lastgood_s;        /* last_good 存活兜底窗口秒（实际至少覆盖一拍） */
+  int fg_sticky;            /* 1 = 游戏进程仍在 top-app 时维持游戏态 */
   /* 夜间静默轮询：夜间息屏时把巡检间隔拉长到 quiet_night_s */
   int quiet_night, quiet_night_s;
   /* DEEP_IDLE 背景 uclamp 上限（%，0/>=100 = 关） */
@@ -5439,199 +5446,31 @@ static void load_game_pkgs(void) {
   log("游戏名单已加载: %d 个包名", g_npkg);
 }
 
-/* 抓一行里的前台包名。 */
-/* 没有 " u0" 的 ROM（部分 realme / ColorOS）也抓一次 */
-static int grab_pkg_relaxed(const char *line, char *out) {
-  const char *p = line;
-  while ((p = strchr(p, '/'))) {
-    const char *s = p;
-    while (s > line) {
-      char c = s[-1];
-      if (!(isalnum((unsigned char)c) || c == '.' || c == '_' || c == ':')) break;
-      s--;
-    }
-    size_t l = (size_t)(p - s);
-    if (l) {
-      for (size_t i = 0; i < l; i++)
-        if (s[i] == ':') { l = i; break; }   /* 分身/多开：剥掉 :process */
-      int dot = 0, ok = 1;
-      for (size_t i = 0; i < l; i++) {
-        char c = s[i];
-        if (c == '.') dot = 1;
-        if (!(isalnum((unsigned char)c) || c == '.' || c == '_')) { ok = 0; break; }
-      }
-      if (ok && dot && l >= 4 && l < PKG_LEN) {
-        memcpy(out, s, l);
-        out[l] = 0;
-        return 0;
-      }
-    }
-    p++;
-  }
-  return -1;
-}
+/* ── 前台检测 v2（对齐 Kin v1.1b / 261129）──────────────────────────
+ * Kin 的结论：守护进程内禁止执行 dumpsys。游戏全屏时 WindowManager 的
+ * binder 会进 D 态，timeout 打不断、pclose 也回收不了，会把调用线程永久
+ * 堵死。旧版这里的 `timeout 2 dumpsys window` 兜底正是这个隐患。
+ * 现在前台只有三层来源，全部零 fork：
+ *   ① 推送文件（App / 自动化脚本写入，默认 SF_DATADIR/topapp.txt）：
+ *      mtime 在 FG_PUSH_TTL_MS 内即新鲜。新鲜推送绝对信任 —— 开小窗时
+ *      top-app cpuset 会换成浮窗应用，拿 cpuset 二次校验反而判错。
+ *   ② top-app cpuset 快路径：300ms 缓存，黑名单过滤。
+ *   ③ last_good + 进程存活：扫 /proc/<pid>/cmdline，2s 缓存。
+ */
 
-static int grab_pkg(const char *line, char *out) {
-  const char *p = strstr(line, " u");
-  if (!p) return grab_pkg_relaxed(line, out);
-  p += 2; /* 越过 " u"，落在用户号上 */
-  if (!isdigit((unsigned char)*p)) return grab_pkg_relaxed(line, out);
-  while (isdigit((unsigned char)*p)) p++;
-  /* 有些 ROM 的窗口行是 u0a123（用户号 + app id），不是 u0。 */
-  if (*p == 'a') {
-    p++;
-    if (!isdigit((unsigned char)*p)) return grab_pkg_relaxed(line, out);
-    while (isdigit((unsigned char)*p)) p++;
-  }
-  if (*p != ' ') return grab_pkg_relaxed(line, out);
-  p++;
-  
-  size_t l = 0;
-  while (p[l] && p[l] != '/' && p[l] != ':') l++;
-  if (!p[l] || l >= PKG_LEN) return grab_pkg_relaxed(line, out);
-  /* 只接受包名允许的字符，杜绝把 Activity 路径或异常内容当成包名 */
-  for (size_t i = 0; i < l; i++) {
-    char c = p[i];
-    if (!(isalnum((unsigned char)c) || c == '.' || c == '_'))
-      return grab_pkg_relaxed(line, out);
-  }
-  memcpy(out, p, l);
-  out[l] = 0;
-  return 0;
-}
+#define FG_PUSH_DEFAULT SF_DATADIR "/topapp.txt"
 
-/* 游戏助手/浮窗：ColorOS/realme 的风驰、游戏空间、游戏助手会把焦点抢到 */
-static int is_game_overlay(const char *p) {
-  return p && (strstr(p, "gamespace") || strstr(p, "gameassist") ||
-               strstr(p, "gameopt") || strstr(p, "gamecenter") ||
-               strstr(p, "oplus.games") || strstr(p, "coloros.games"));
-}
-
-static int is_game(const char *pkg);
-
-/* 从 dumpsys 输出流里取前台包名。 */
-static int fg_from_stream(FILE *f, char *out) {
-  char line[2048];
-  char focus[PKG_LEN] = {0}, app[PKG_LEN] = {0};
-  char resumed[PKG_LEN] = {0}, top[PKG_LEN] = {0};
-  char game[PKG_LEN] = {0};
-  while (fgets(line, sizeof line, f)) {
-    int kind = 0;
-    if (strstr(line, "mCurrentFocus")) kind = 1;
-    else if (strstr(line, "mFocusedApp")) kind = 2;
-    else if (strstr(line, "mResumedActivity") ||
-             strstr(line, "topResumedActivity")) kind = 3;
-    else if (strstr(line, "mTopFullscreenOpaqueWindowState")) kind = 4;
-    if (!kind) continue;
-    char tmp[PKG_LEN] = {0};
-    if (grab_pkg(line, tmp)) continue;
-    /* 每一条窗口行都参与“游戏候选”判断：录屏/虚拟显示会把游戏放到 */
-    if (!game[0] && is_game(tmp) && !is_game_overlay(tmp))
-      snprintf(game, sizeof game, "%s", tmp);
-    if (kind == 1 && !focus[0]) snprintf(focus, sizeof focus, "%s", tmp);
-    else if (kind == 2 && !app[0]) snprintf(app, sizeof app, "%s", tmp);
-    else if (kind == 3 && !resumed[0]) snprintf(resumed, sizeof resumed, "%s", tmp);
-    else if (kind == 4 && !top[0]) snprintf(top, sizeof top, "%s", tmp);
-  }
-
-  const char *pick = focus[0] ? focus
-                   : (app[0] ? app
-                   : (resumed[0] ? resumed : top));
-  /* 小窗/浮窗抢焦点，但全屏窗口仍是游戏：游戏没退，不要按小窗包名 */
-  if (pick && game[0] && top[0] && is_game(top) && !is_game(pick))
-    pick = top;
-  /* 工具类浮窗在上面挡着时，优先用它下面真正的游戏，其次才是全屏窗口 */
-  if (pick && (!strcmp(pick, "com.omarea.vtools") ||
-               !strcmp(pick, "bin.mt.plus") ||
-               !strcmp(pick, "bin.mt.plus.canary"))) {
-    if (game[0]) pick = game;
-    else if (top[0]) pick = top;
-  }
-  /* 厂商游戏助手/风驰浮窗抢焦点时，改看它下面的游戏进程 */
-  if (pick && is_game_overlay(pick)) {
-    if (game[0]) pick = game;
-    else if (app[0] && !is_game_overlay(app)) pick = app;
-    else if (top[0] && !is_game_overlay(top)) pick = top;
-    else if (resumed[0] && !is_game_overlay(resumed)) pick = resumed;
-  }
-  if (!pick || !pick[0]) return -1;
-  snprintf(out, PKG_LEN, "%s", pick);
-  return 0;
-}
-
-/* 取前台包名。dumpsys 会卡，套 timeout，否则 pclose 一直等。 */
-static int foreground_pkg(char *out) {
-  FILE *f = popen("timeout 2 dumpsys window 2>/dev/null", "r");
-  if (!f) return -1;
-  int rc = fg_from_stream(f, out);
-  pclose(f);
-  return rc;
-}
-
-/* 前台探测节流 */
-#define FG_PIDS_MAX 64
-#define FG_FORCE_S  60   /* 集合一直不变也每 60 秒强探一次（防同进程内切焦点） */
-#define FG_FAIL_S   10   /* 探失败后 10 秒内不重复砸 dumpsys */
-
-/* 可观测性：每拍一次 tick，只有真的跑了 dumpsys 才 +1。 */
-static long g_tick_n;
-static long g_fg_probe_n;
-static long g_fg_pids[FG_PIDS_MAX];
-static int  g_fg_npid;
-static char g_fg_cache[PKG_LEN];
-static int  g_fg_cache_ok;
-static long g_fg_probed_at;
-
-/* 纯函数：空格/换行分隔的 PID 列表 → 升序数组。返回个数。单测直接喂字符串。 */
-static int parse_pid_list(char *b, long *out, int max) {
-  int c = 0;
-  for (char *p = b; *p && c < max; ) {
-    while (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') p++;
-    if (!*p) break;
-    char *end = NULL;
-    long v = strtol(p, &end, 10);
-    if (end == p) break;
-    if (v > 0) out[c++] = v;
-    p = end;
-  }
-  for (int i = 1; i < c; i++) {
-    long k = out[i];
-    int j = i - 1;
-    while (j >= 0 && out[j] > k) { out[j + 1] = out[j]; j--; }
-    out[j + 1] = k;
-  }
-  return c;
-}
-
-/* 读 top-app 的 PID 集合。返回个数；-1 = 读不到（调用处回落到每拍探测）。 */
-static int topapp_pids(long *out, int max) {
-  int fd = open("/dev/cpuset/top-app/cgroup.procs", O_RDONLY);
-  if (fd < 0) return -1;
-  static char b[2048];
-  ssize_t n = read(fd, b, sizeof b - 1);
-  close(fd);
-  if (n <= 0) return -1;
-  b[n] = 0;
-  return parse_pid_list(b, out, max);
-}
-
-static int same_pids(const long *a, int na, const long *b, int nb) {
-  if (na != nb) return 0;
-  for (int i = 0; i < na; i++)
-    if (a[i] != b[i]) return 0;
-  return 1;
-}
-
-/* ── 前台快路径：1:1 Kin Utils::getTopAppFast ──
-   top-app cpuset 的 cgroup.procs（优）→ tasks → /proc/<pid>/cmdline，
-   剥掉 ":xxx" 子进程后缀；300ms 缓存（空结果也缓存，避免扫描风暴）。
-   不 fork、不 dumpsys，是 Kin 在 auto 模式下的标准前台来源。 */
+/* ── 快路径缓存（top-app cpuset）── */
 static char g_fast_pkg[PKG_LEN];
 static long g_fast_ms;
 static int  g_fast_ready;
 static char g_last_good[PKG_LEN];
-static int  g_fast_black;
 static long g_last_good_ms;
+/* 可观测性：tick 计数与前台探测次数（status 的 tick=/fgprobe=） */
+static long g_tick_n;
+static long g_fg_probe_n;
+/* 本拍前台的来源：push / push_black / cpuset / last_good / none */
+static const char *g_fg_src = "none";
 
 static int fg_valid_pkg(const char *p) {
   if (!p || !*p || strlen(p) > 255) return 0;
@@ -5657,20 +5496,19 @@ static int fg_blacklisted(const char *p) {
     if (!strcmp(p, exact[i])) return 1;
   if (strstr(p, "launcher")) return 1;      /* 各种桌面 */
   if (strstr(p, "inputmethod")) return 1;
+  if (strstr(p, "input_")) return 1;        /* com.baidu.input_huawei 这类 */
   if (strstr(p, "accessibility")) return 1; /* 无障碍服务常驻 top-app，不是前台 */
   if (strstr(p, "ttsengine")) return 1;
   return 0;
 }
 
 /* 扫一遍 top-app，返回最像前台的包；want != NULL 时额外报告它是否还在 top-app。 */
-static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *want,
-                           int *saw_black) {
+static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *want) {
   static const char *paths[] = {
     "/dev/cpuset/top-app/cgroup.procs",
     "/dev/cpuset/top-app/tasks",
   };
   if (want_found) *want_found = 0;
-  if (saw_black) *saw_black = 0;
   if (best && bn) best[0] = 0;
   for (size_t pi = 0; pi < sizeof paths / sizeof *paths; pi++) {
     int fd = open(paths[pi], O_RDONLY);
@@ -5697,10 +5535,7 @@ static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *w
       if (!fg_valid_pkg(cmd)) continue;
       if (want && !strcmp(cmd, want) && want_found) *want_found = 1;
       /* Kin：best = cmd（后面的覆盖前面的），黑名单只在选出结果后判 */
-      if (fg_blacklisted(cmd)) {
-        if (saw_black) *saw_black = 1;
-        continue;
-      }
+      if (fg_blacklisted(cmd)) continue;
       if (best && bn) snprintf(best, bn, "%s", cmd);
     }
     if (best && best[0]) return 0;
@@ -5708,97 +5543,206 @@ static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *w
   return best && best[0] ? 0 : -1;
 }
 
-/* 300ms 缓存的快路径；拿不到返回 -1（并缓存空结果）。 */
+/* PROBE_CADENCE=0 时 cpuset 也每拍强扫（旧语义）；1 = 300ms 节流 */
+static long fg_fast_ttl_ms(void) {
+  return cfg.probe_cadence ? 300 : 0;
+}
+
+/* 300ms 缓存的 cpuset 快路径；拿不到返回 -1（并缓存空结果）。 */
 static int fg_top_app_fast(char *out, size_t n) {
   long now = mono_ms();
-  if (g_fast_ready && now - g_fast_ms < 300) {
+  if (g_fast_ready && now - g_fast_ms < fg_fast_ttl_ms()) {
     if (!g_fast_pkg[0]) return -1;
     snprintf(out, n, "%s", g_fast_pkg);
     return 0;
   }
   g_fast_ready = 1;
   g_fast_ms = now;
-  int black = 0;
-  if (fg_scan_top_app(g_fast_pkg, sizeof g_fast_pkg, NULL, NULL, &black)) {
+  if (fg_scan_top_app(g_fast_pkg, sizeof g_fast_pkg, NULL, NULL)) {
     g_fast_pkg[0] = 0;
-    g_fast_black = black;      /* 只有桌面/输入法：别再去 dumpsys */
     return -1;
   }
-  g_fast_black = 0;
   snprintf(out, n, "%s", g_fast_pkg);
   return 0;
 }
 
-/* 带节流的前台探测。语义与 foreground_pkg 相同：0 = 拿到包名，-1 = 没拿到。 */
+/* ── 进程存活（对齐 Kin PresenceCache，2s 缓存）──
+ * 扫 /proc/<pid>/cmdline，主进程或 :子进程任一命中即算在跑。
+ * 游戏粘滞与 last_good 兜底都靠它，全程不 fork。 */
+#define FG_RUN_TTL_MS 2000
+static char g_run_pkg[PKG_LEN];
+static int  g_run_val, g_run_ok;
+static long g_run_ms;
+
+static int fg_pkg_running_scan(const char *pkg) {
+  DIR *d = opendir("/proc");
+  if (!d) return 0;
+  struct dirent *e;
+  char cmd[256];
+  int found = 0;
+  while (!found && (e = readdir(d)) != NULL) {
+    if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+    int numeric = 1;
+    for (const char *p = e->d_name; *p; p++)
+      if (*p < '0' || *p > '9') { numeric = 0; break; }
+    if (!numeric) continue;
+    char cp[80];
+    snprintf(cp, sizeof cp, "/proc/%s/cmdline", e->d_name);
+    int fd = open(cp, O_RDONLY);
+    if (fd < 0) continue;
+    ssize_t n = read(fd, cmd, sizeof cmd - 1);
+    close(fd);
+    if (n <= 0) continue;
+    cmd[n] = 0;
+    /* 自检/脚本进程的 cmdline 可能是 "./x" 或绝对路径：剥到 basename 再比。
+       真机应用进程就是裸包名，这一步对线上无影响。 */
+    char *base = strrchr(cmd, '/');
+    if (base && base[1]) memmove(cmd, base + 1, strlen(base + 1) + 1);
+    char *colon = strchr(cmd, ':');
+    if (colon) *colon = 0;
+    if (!strcmp(cmd, pkg)) found = 1;
+  }
+  closedir(d);
+  return found;
+}
+
+static int fg_pkg_running(const char *pkg) {
+  if (!pkg || !*pkg) return 0;
+  long now = mono_ms();
+  if (g_run_ok && !strcmp(g_run_pkg, pkg) && now - g_run_ms < FG_RUN_TTL_MS)
+    return g_run_val;
+  int v = fg_pkg_running_scan(pkg);
+  snprintf(g_run_pkg, sizeof g_run_pkg, "%s", pkg);
+  g_run_val = v;
+  g_run_ms = now;
+  g_run_ok = 1;
+  return v;
+}
+
+/* 包名是否仍在 top-app cpuset：小窗/分屏/浮窗盖住游戏时，前台包名已经
+   换成浮窗应用，但游戏进程通常仍留在 top-app —— 游戏粘滞用它兜底。 */
+static int fg_pkg_in_top_app(const char *pkg) {
+  if (!pkg || !*pkg) return 0;
+  char tmp[PKG_LEN];
+  int found = 0;
+  fg_scan_top_app(tmp, sizeof tmp, &found, pkg);
+  return found;
+}
+
+/* ── 推送文件通道 ──
+ * 用 mtime 判新鲜：写入端（App / 脚本）每次写都会刷新 mtime，心跳写也传
+ * 保鲜；停止推送后超过 FG_PUSH_TTL_MS 自动失效，不需要 inotify。
+ * 内容不变也保鲜（对齐 Kin「同值重推只保鲜不唤醒」）。 */
+static char g_push_last[PKG_LEN];
+
+static int fg_push_read(char *out) {
+  if (!cfg.fg_push) return 0;
+  const char *path = cfg.fg_push_file[0] ? cfg.fg_push_file : FG_PUSH_DEFAULT;
+  struct stat st;
+  if (stat(path, &st) || !S_ISREG(st.st_mode)) return 0;
+  struct timespec nowts;
+  if (clock_gettime(CLOCK_REALTIME, &nowts)) return 0;
+  long age_ms = (long)(nowts.tv_sec - st.st_mtim.tv_sec) * 1000L +
+                (long)(nowts.tv_nsec - st.st_mtim.tv_nsec) / 1000000L;
+  if (age_ms < 0) age_ms = 0;
+  if (age_ms > cfg.fg_push_ttl_ms) return 0;
+  char buf[PKG_LEN];
+  FILE *f = fopen(path, "r");
+  if (!f) return 0;
+  char *r = fgets(buf, sizeof buf, f);
+  fclose(f);
+  if (!r) return 0;
+  trim(buf);
+  /* 行内只允许出现一个包名：多行/带参数一律当非法 */
+  if (!fg_valid_pkg(buf)) return 0;
+  if (strcmp(buf, g_push_last)) {
+    snprintf(g_push_last, sizeof g_push_last, "%s", buf);
+    log("前台推送: %s", buf);
+  }
+  snprintf(out, PKG_LEN, "%s", buf);
+  return 1;
+}
+
+/* last_good 兜底窗口：至少覆盖一个巡检周期（常态 INTERVAL / 智能 2s），
+   否则 cpuset 偶发读空时下一拍就接不上。0 = 关。 */
+static int fg_lastgood_ms(void) {
+  if (cfg.fg_lastgood_s <= 0) return 0;
+  int tick = cfg.strategy == 1 ? kSmartTickSec
+                               : (cfg.interval > 0 ? cfg.interval : 5);
+  int need = tick + 1;
+  if (cfg.fg_lastgood_s > need) need = cfg.fg_lastgood_s;
+  return need * 1000;
+}
+
+static void fg_note_good(const char *pkg) {
+  if (!pkg || !*pkg) return;
+  snprintf(g_last_good, sizeof g_last_good, "%s", pkg);
+  g_last_good_ms = mono_ms();
+}
+
+/* 带节流的前台探测。0 = 拿到包名，-1 = 没有（桌面 / 熄屏 / 读不到）。
+   全程不 fork：只有 /proc 与 /dev/cpuset 的读写。 */
 static int foreground_pkg_throttled_ex(char *out, int force) {
-  /* 1:1 Kin：优先 top-app cpuset 快路径（300ms 缓存、不 fork）；
-     黑名单（桌面/输入法/systemui）→ 用 2s 内的 last_good；都没有才退回 dumpsys。 */
-  {
-    char fast[PKG_LEN];
-    int fr = fg_top_app_fast(fast, sizeof fast);
-    if (fr != 0 && g_fast_black) {
-      out[0] = 0;
-      return -1;                     /* 前台是桌面/输入法：按"没有前台应用"处理 */
-    }
-    if (fr == 0 && fast[0]) {
-      snprintf(out, PKG_LEN, "%s", fast);
-      snprintf(g_last_good, sizeof g_last_good, "%s", fast);
-      g_last_good_ms = mono_ms();
+  (void)force;   /* 旧版事件驱动强探 dumpsys 的语义已无对象，保留形参兼容调用 */
+  out[0] = 0;
+  g_fg_src = "none";
+
+  /* ① 推送文件 = 绝对最高优先级 */
+  char pushed[PKG_LEN];
+  if (fg_push_read(pushed)) {
+    if (!fg_blacklisted(pushed)) {
+      snprintf(out, PKG_LEN, "%s", pushed);
+      fg_note_good(pushed);
+      g_fg_src = "push";
       return 0;
     }
-    long now = mono_ms();
-    if (g_last_good[0] && g_last_good_ms > 0 && now - g_last_good_ms < 2000) {
-      int in_top = 0;
-      char tmp[PKG_LEN];
-      fg_scan_top_app(tmp, sizeof tmp, &in_top, g_last_good, NULL);
-      if (in_top) {                       /* 小窗盖住游戏时游戏仍在 top-app */
-        snprintf(out, PKG_LEN, "%s", g_last_good);
-        return 0;
-      }
+    /* 推送是黑名单（桌面 / 输入法）：游戏全屏时推送端可能误写 launcher。
+       只有「游戏进程仍在 top-app」才把它顶回来，否则按真桌面处理。
+       这里【不】回退到普通 cpuset 扫描 —— 否则会捞到小窗/后台残留，
+       游戏一退就来回跳。 */
+    if (g_game[0] && cfg.fg_sticky && fg_pkg_in_top_app(g_game)) {
+      snprintf(out, PKG_LEN, "%s", g_game);
+      g_fg_src = "push_black_game";
+      return 0;
     }
+    g_fg_src = "push_black";
+    return -1;
   }
-  long pids[FG_PIDS_MAX];
-  int np = topapp_pids(pids, FG_PIDS_MAX);
-  long now = mono_sec();
-  int changed = 1;
-  if (np >= 0) {
-    changed = !same_pids(pids, np, g_fg_pids, g_fg_npid);
-    for (int i = 0; i < np; i++) g_fg_pids[i] = pids[i];
-    g_fg_npid = np;
-  }
-  long ttl = g_fg_cache_ok ? FG_FORCE_S : FG_FAIL_S;
-  if (!force && !changed && g_fg_probed_at > 0 && now - g_fg_probed_at < ttl) {
-    if (!g_fg_cache_ok) return -1;      /* 上一拍也没探到：别每拍都砸一次 */
-    snprintf(out, PKG_LEN, "%s", g_fg_cache);
+
+  /* ② top-app cpuset 快路径 */
+  char fast[PKG_LEN];
+  if (fg_top_app_fast(fast, sizeof fast) == 0 && fast[0]) {
+    snprintf(out, PKG_LEN, "%s", fast);
+    fg_note_good(fast);
+    g_fg_src = "cpuset";
     return 0;
   }
-  int rc = foreground_pkg(out);
   g_fg_probe_n++;
-  g_fg_probed_at = now ? now : 1;
-  if (rc == 0) {
-    snprintf(g_fg_cache, sizeof g_fg_cache, "%s", out);
-    g_fg_cache_ok = 1;
-  } else {
-    g_fg_cache[0] = 0;
-    g_fg_cache_ok = 0;
+
+  /* ③ last_good + 进程存活：cpuset 偶发读空或被黑名单占满时，上一拍的
+        前台进程还活着就继续用，避免状态机在两拍之间抖动。 */
+  int lg = fg_lastgood_ms();
+  if (lg > 0 && g_last_good[0] && mono_ms() - g_last_good_ms < lg &&
+      fg_pkg_running(g_last_good)) {
+    snprintf(out, PKG_LEN, "%s", g_last_good);
+    g_fg_src = "last_good";
+    return 0;
   }
-  return rc;
+  return -1;
 }
 
 static int foreground_pkg_throttled(char *out) {
   return foreground_pkg_throttled_ex(out, 0);
 }
 
-/* 多窗口扫描 TTL（ASB V64 / Kin ProbeCadence）：重载或 GPU/CPU 已起来 8s，
-   中等活动 25s，安静 120s。省掉的是"游戏不是顶层包时才用得上"的那次 fork。 */
-static int multi_window_ttl_s(void) {
-  if (!cfg.probe_cadence) return 0;          /* 0 = 每次强制探测（旧行为） */
-  int gpu = gpu_busy_pct();
-  int cpu = g_cpu_overall;
-  if (g_sm.fsm >= SMART_HEAVY) return 8;
-  if ((gpu >= 50) || (cpu >= 50)) return 8;
-  if ((gpu >= 25) || (cpu >= 30)) return 25;
-  return 120;
+/* 游戏粘滞判定（Kin v1.1b 思路，收敛到 top-app）：
+   小窗/分屏盖住游戏时 cpuset 的前台包名已经不是游戏，但游戏进程仍在
+   top-app —— 此时维持游戏态，避免小窗一开就收回交权。
+   进程退出或真回桌面（被移出 top-app）才交还，防止游戏后台挂着永不解锁。 */
+static int fg_sticky_hold(const char *game_pkg, int game_seen) {
+  if (game_seen) return 0;
+  if (!cfg.fg_sticky || !game_pkg || !*game_pkg) return 0;
+  return fg_pkg_in_top_app(game_pkg);
 }
 
 /* 包名比较：忽略进程后缀（:xxx）。部分游戏的前台窗口报的是 */
@@ -7936,6 +7880,11 @@ static void load_cfg(void) {
   cfg.fsm_learn = 1;
   cfg.fsm_learn_rate = 100;
   cfg.probe_cadence = 1;
+  cfg.fg_push = 1;
+  cfg.fg_push_ttl_ms = 6000;
+  cfg.fg_push_file[0] = 0;
+  cfg.fg_lastgood_s = 2;
+  cfg.fg_sticky = 1;
   cfg.quiet_night = 1; cfg.quiet_night_s = 300;
   cfg.idle_uclamp = 18;
   cfg.app_profile = 1;
@@ -8185,6 +8134,20 @@ static void load_cfg(void) {
   }
   if (cfg_get("PROBE_CADENCE", v) == 0)
     cfg.probe_cadence = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("FG_PUSH", v) == 0)
+    cfg.fg_push = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("FG_PUSH_TTL_MS", v) == 0)
+    cfg.fg_push_ttl_ms = clampi(atoi(v), 1000, 60000, 6000);
+  if (cfg_get("FG_PUSH_FILE", v) == 0 && v[0] == '/') {
+    char *e = v + strlen(v);
+    while (e > v && isspace((unsigned char)e[-1])) *--e = 0;
+    if (strlen(v) < sizeof cfg.fg_push_file)
+      snprintf(cfg.fg_push_file, sizeof cfg.fg_push_file, "%s", v);
+  }
+  if (cfg_get("FG_LASTGOOD_SEC", v) == 0)
+    cfg.fg_lastgood_s = clampi(atoi(v), 0, 30, 2);
+  if (cfg_get("FG_STICKY", v) == 0)
+    cfg.fg_sticky = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
   if (cfg_get("QUIET_NIGHT", v) == 0)
     cfg.quiet_night = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
   if (cfg_get("QUIET_NIGHT_S", v) == 0) cfg.quiet_night_s = clampi(atoi(v), 60, 1800, 300);
@@ -8355,14 +8318,14 @@ static void publish_status(void) {
   int cat_gpu = g_cat_idx >= 0 ? g_cat_gpu[g_cat_idx] : 0;
   n = ps_append(buf, sizeof buf, n,
              "state=%s\nscreen=%s\nsoff=%d\nsoff_keep=%d\ngame_pkg=%s\nreason=%s\n"
-             "fg=%s\nfgtype=%d\napp_mode=%s\napp_big=%d\napp_little=%d\napp_gpu=%s\n"
+             "fg=%s\nfgsrc=%s\nfgtype=%d\napp_mode=%s\napp_big=%d\napp_little=%d\napp_gpu=%s\n"
              "pid=%d\nver=%s\nntier=%d\ncapbe=%s\n"
              "strat=%d\nsmart=%d\nfsm=%d\nalpha=%d\nacnf=%d\nabkt=%d\nprime=%d\nsup=%d\ntick=%ld\nfgprobe=%ld\ngminw=%ld\n"
              "cminw=%ld\ncminf=%d\ncminpaused=%d\ncming=%d\ncat=%s\ncatcpu=%d\ncatgpu=%d\n",
           g_state, g_deep ? "deep" : (g_screen_off ? "off" : "on"),
           g_deep ? cfg.idle_interval : cfg.soff_interval, g_soff_keep,
           g_game[0] ? g_game : "-", g_reason,
-          g_fg[0] ? g_fg : "-", fg_type_code(), mode, g_app_big, g_app_little, gmode,
+          g_fg[0] ? g_fg : "-", g_fg_src, fg_type_code(), mode, g_app_big, g_app_little, gmode,
           getpid(), SF_VERSION, ntier,
           g_npol > 0 ? cap_backend_name(g_pol[0].be) : "sysfs",
           cfg.strategy, g_sm.fsm, g_sm.fsm, fsm_alpha_eff(),
@@ -9207,20 +9170,17 @@ int main(int argc, char **argv) {
     load_game_pkgs();
     load_app_modes();
     int fg_rc = foreground_pkg_throttled(fg);
-    /* 游戏态下 top-app PID 集合可能没变（小窗和游戏同进程组） */
-    if (fg_rc == 0 && !strcmp(g_state, "game") && !is_game(fg)) {
-      /* 只有到点才扫描多窗口；没扫就沿用上一拍的游戏判断，别把游戏态误退掉 */
-      int ttl = multi_window_ttl_s();
-      int force = ttl == 0 || g_fg_probed_at == 0 ||
-                  mono_sec() - g_fg_probed_at >= ttl;
-      if (force) {
-        fg_rc = foreground_pkg_throttled_ex(fg, 1);
-      } else if (g_game[0]) {
-        snprintf(fg, PKG_LEN, "%s", g_game);
-        fg_rc = 0;
-      }
-    }
     int game = fg_rc == 0 && g_npkg && is_game(fg);
+    /* 游戏粘滞（Kin v1.1b 思路，收敛到 top-app）：小窗/分屏/浮窗盖住游戏
+       时前台包名已经不是游戏，但游戏进程通常仍在 top-app —— 维持游戏态，
+       避免小窗一开就收回交权。进程退出或真回桌面（被移出 top-app）才交还，
+       防止游戏后台挂着永不解锁。 */
+    if (!game && !strcmp(g_state, "game") && g_game[0] &&
+        fg_sticky_hold(g_game, 0)) {
+      snprintf(fg, PKG_LEN, "%s", g_game);
+      fg_rc = 0;
+      game = 1;
+    }
     uint64_t cat_stamp0 = g_cat_stamp;
     load_app_categories();
     int cat_prev = g_cat_idx;

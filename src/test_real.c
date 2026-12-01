@@ -26,34 +26,6 @@ static void sf_check(int cond, const char *name, const char *detail) {
   }
 }
 
-/* 把一段 dumpsys 文本变成可读流，喂给 fg_from_stream */
-static FILE *sf_stream(const char *text) {
-  FILE *f = tmpfile();
-  if (!f) return NULL;
-  fputs(text, f);
-  rewind(f);
-  return f;
-}
-
-/* 断言 fg_from_stream 从 dumpsys 文本里取出 want 这个包名 */
-static void sf_expect_pkg(const char *name, const char *dumpsys, const char *want) {
-  char out[256] = {0}, buf[600];
-  FILE *f = sf_stream(dumpsys);
-  int rc = f ? fg_from_stream(f, out) : -999;
-  if (f) fclose(f);
-  snprintf(buf, sizeof buf, "got=[%s] rc=%d want=[%s]", out, rc, want);
-  sf_check(rc == 0 && !strcmp(out, want), name, buf);
-}
-
-static void sf_expect_fail(const char *name, const char *dumpsys) {
-  char out[256] = {0}, buf[600];
-  FILE *f = sf_stream(dumpsys);
-  int rc = f ? fg_from_stream(f, out) : -999;
-  if (f) fclose(f);
-  snprintf(buf, sizeof buf, "rc=%d out=[%s]", rc, out);
-  sf_check(rc != 0, name, buf);
-}
-
 static void sf_w16(FILE *f, unsigned v) {
   fputc(v & 255, f); fputc((v >> 8) & 255, f);
 }
@@ -590,35 +562,6 @@ static void sf_test_smart_audit(void) {
     g_test_half = -1;
   }
 
-  printf("\n== 前台包名兼容（无 u0 / 游戏助手浮窗）==\n");
-  {
-    char out[256] = {0};
-    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 com.relaxed.app/com.relaxed.app.Main}",
-                      out) == 0 && !strcmp(out, "com.relaxed.app"),
-             "没有 u0 的窗口行也能解析包名", out);
-    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 com.relaxed.app:remote/com.relaxed.app.Main}",
-                      out) == 0 && !strcmp(out, "com.relaxed.app"),
-             "无 u0 + :process 同时剥离", out);
-    sf_expect_pkg("游戏助手抢焦点：改看下面的游戏",
-                  "  mCurrentFocus=Window{a u0 com.coloros.gamespace/com.coloros.gamespace.Main}\n"
-                  "  mFocusedApp=AppWindowToken{b u0 com.tencent.tmgp.sgame/com.tencent.tmgp.sgame.Main}\n",
-                  "com.tencent.tmgp.sgame");
-    {
-      int save_n = g_npkg;
-      if (save_n < MAX_PKG) {
-        snprintf(g_pkgs[save_n], PKG_LEN, "%s", "com.tencent.tmgp.sgame");
-        g_npkg = save_n + 1;
-      }
-      sf_expect_pkg("录屏软件帧率录制：主 display 是浮窗，第二 display 是游戏",
-                    "  mCurrentFocus=Window{a u0 com.omarea.vtools/com.omarea.vtools.Main}\n"
-                    "  mFocusedApp=AppWindowToken{b u0 com.omarea.vtools/com.omarea.vtools.Main}\n"
-                    "  mTopFullscreenOpaqueWindowState=Window{c u0 com.omarea.vtools/com.omarea.vtools.Main}\n"
-                    "  Display #1\n"
-                    "  mCurrentFocus=Window{d u0 com.tencent.tmgp.sgame/com.tencent.tmgp.sgame.Main}\n",
-                    "com.tencent.tmgp.sgame");
-      g_npkg = save_n;
-    }
-  }
 }
 
 static void sf_test_app_categories(void) {
@@ -776,154 +719,90 @@ int sf_test_main(void) {
 #endif
   printf("socfreqd 真实代码自检\n\n");
 
-  printf("== 前台包名解析: mCurrentFocus ==\n");
-
-  sf_expect_pkg("单屏常规",
-                "  mCurrentFocus=Window{a1b2c3 u0 com.tencent.tmgp.sgame/"
-                "com.tencent.tmgp.sgame.MainActivity}",
-                "com.tencent.tmgp.sgame");
-
-  sf_expect_pkg("多用户 u10",
-                "  mCurrentFocus=Window{a1b2c3 u10 com.android.chrome/"
-                "com.google.android.apps.chrome.Main}",
-                "com.android.chrome");
-
-  sf_expect_pkg("活动名与包名不同",
-                "  mCurrentFocus=Window{dead u0 com.foo.bar.app/com.foo.bar.app.Main}",
-                "com.foo.bar.app");
-
-  /* 盯返回值的正负号：
-   * 若代码写成 if (!grab_pkg(...)) dst[0]=0，成功反而被清空，游戏态永不触发 */
-  sf_expect_pkg("解析成功必须保留结果",
-                "  mCurrentFocus=Window{cafe u0 com.probe.must.survive/"
-                "com.probe.must.survive.A}",
-                "com.probe.must.survive");
-
-  sf_expect_pkg("两位用户码 u99",
-                "  mCurrentFocus=Window{a1b2c3 u99 com.multiuser.app/com.multiuser.app.Main}",
-                "com.multiuser.app");
-
-  sf_expect_pkg("下划线与数字包名",
-                "  mCurrentFocus=Window{a1b2c3 u0 com.garena.game_2024/com.garena.game_2024.A}",
-                "com.garena.game_2024");
-
-  /* 有些 ROM 的窗口行带 app id：u0a123，不认这段会让游戏态永远不触发 */
-  sf_expect_pkg("用户号带 app id（u0a123）",
-                "  mCurrentFocus=Window{a1b2c3 u0a123 com.tencent.tmgp.sgamece/"
-                "com.tencent.tmgp.sgamece.Main}",
-                "com.tencent.tmgp.sgamece");
-
-  sf_expect_pkg("focus/focusedApp 都缺时退回 mResumedActivity",
-                "  mCurrentFocus=null\n"
-                "  mFocusedApp=null\n"
-                "  mResumedActivity: ActivityRecord{abc u0 com.resumed.game/"
-                "com.resumed.game.Main t123}",
-                "com.resumed.game");
-
-  sf_expect_pkg("topResumedActivity 也能兜底",
-                "  topResumedActivity=ActivityRecord{def u0a7 com.top.resumed/"
-                "com.top.resumed.Main t9}",
-                "com.top.resumed");
-
-  printf("\n== 优先级与兜底 ==\n");
-
-  sf_expect_pkg("focus 优先于 focusedApp",
-                "  mFocusedApp=AppWindowToken{a1b2c3 u0 com.ignored.app/com.ignored.app.A}\n"
-                "  mCurrentFocus=Window{a1b2c3 u0 com.wins.focus/com.wins.focus.Main}",
-                "com.wins.focus");
-
-  sf_expect_pkg("focus=null 退回 focusedApp",
-                "  mCurrentFocus=null\n"
-                "  mFocusedApp=AppWindowToken{a1b2c3 u0 com.fallback.app/com.fallback.app.Main}",
-                "com.fallback.app");
-
-  sf_expect_pkg("双缺退回全屏窗口",
-                "  mCurrentFocus=null\n"
-                "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.fullscreen.game/com.fullscreen.game.Main}",
-                "com.fullscreen.game");
-
-  sf_expect_pkg("双屏取第一个全屏窗口",
-                "  mTopFullscreenOpaqueWindowState=Window{aaa u0 com.first.display/com.first.display.A}\n"
-                "  mTopFullscreenOpaqueWindowState=Window{bbb u0 com.second.display/com.second.display.A}",
-                "com.first.display");
-
-  sf_expect_pkg("focus 无效时仍可退回全屏窗口",
-                "  mCurrentFocus=Window{a1b2c3 u0 StatusBarNoSlash}\n"
-                "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.below.game/com.below.game.Main}",
-                "com.below.game");
-
-  sf_expect_pkg("浮窗遮挡时取下层窗口",
-                "  mCurrentFocus=Window{a1b2c3 u0 com.omarea.vtools/com.omarea.vtools.FloatWin}\n"
-                "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.real.game/com.real.game.Main}",
-                "com.real.game");
-
-  sf_expect_pkg("MT 浮窗遮挡时取下层窗口",
-                "  mCurrentFocus=Window{a1b2c3 u0 bin.mt.plus/bin.mt.plus.FloatWin}\n"
-                "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.mt.game/com.mt.game.Main}",
-                "com.mt.game");
-
+  printf("\n== 前台检测 v2（推送 / 黑名单 / 进程存活）==\n");
   {
-    int save_n = g_npkg;
-    if (save_n < MAX_PKG) {
-      snprintf(g_pkgs[save_n], PKG_LEN, "%s", "com.tencent.tmgp.sgame");
-      g_npkg = save_n + 1;
+    /* fg_valid_pkg：推送文件内容的第一道闸 */
+    sf_check(fg_valid_pkg("com.tencent.tmgp.sgame"), "合法包名通过", NULL);
+    sf_check(!fg_valid_pkg(""), "空串拒绝", NULL);
+    sf_check(!fg_valid_pkg("nodot"), "无点号拒绝", NULL);
+    sf_check(!fg_valid_pkg("../../etc/passwd"), "路径穿越拒绝", NULL);
+    sf_check(!fg_valid_pkg("com.foo.bar/x"), "带斜杠拒绝", NULL);
+    sf_check(!fg_valid_pkg("com.foo-bar"), "连字符拒绝", NULL);
+    sf_check(!fg_valid_pkg("com.foo bar"), "空格拒绝", NULL);
+    sf_check(fg_valid_pkg("com.garena.game_2024"), "下划线与数字合法", NULL);
+
+    /* fg_blacklisted：桌面/输入法/systemui 不算前台（Kin 语义） */
+    sf_check(fg_blacklisted("com.oppo.launcher"), "桌面进黑名单", NULL);
+    sf_check(fg_blacklisted("com.baidu.input_huawei"), "输入法进黑名单", NULL);
+    sf_check(fg_blacklisted("com.android.systemui"), "systemui 进黑名单", NULL);
+    sf_check(fg_blacklisted("com.foo.accessibility.svc"), "无障碍服务进黑名单", NULL);
+    sf_check(!fg_blacklisted("com.tencent.tmgp.sgame"), "游戏不在黑名单", NULL);
+
+    /* fg_pkg_running：/proc 扫描（用自身 cmdline 的 basename 做正例） */
+    {
+      char selfp[64], selfc[256] = {0}, *bn = NULL;
+      snprintf(selfp, sizeof selfp, "/proc/%d/cmdline", getpid());
+      int sfd = open(selfp, O_RDONLY);
+      if (sfd >= 0) {
+        ssize_t sn = read(sfd, selfc, sizeof selfc - 1);
+        close(sfd);
+        if (sn > 0) {
+          selfc[sn] = 0;
+          char *sl = strrchr(selfc, '/');
+          bn = sl ? sl + 1 : selfc;
+        }
+      }
+      sf_check(bn && bn[0] && fg_pkg_running(bn), "本进程可在 /proc 命中", selfc);
     }
-    sf_expect_pkg("小窗抢焦点但全屏游戏仍在",
-                  "  mCurrentFocus=Window{a1b2c3 u0 com.tencent.mm/com.tencent.mm.ui.LauncherUI}\n"
-                  "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.tencent.tmgp.sgame/com.tencent.tmgp.sgame.Main}",
-                  "com.tencent.tmgp.sgame");
-    g_npkg = save_n;
+    sf_check(!fg_pkg_running("com.sf.nonexistent.zz"), "不存在的包名判不在跑", NULL);
+    sf_check(!fg_pkg_running(""), "空包名判不在跑", NULL);
+
+    /* fg_push_read：mtime 新鲜 + 内容合法才生效 */
+    char save_path[192];
+    snprintf(save_path, sizeof save_path, "%s", cfg.fg_push_file);
+    int save_push = cfg.fg_push, save_sticky = cfg.fg_sticky;
+    long save_ttl = cfg.fg_push_ttl_ms;
+    cfg.fg_push = 1;
+    cfg.fg_push_ttl_ms = 6000;
+    const char *tp = "/tmp/sf_topapp_test.txt";
+    snprintf(cfg.fg_push_file, sizeof cfg.fg_push_file, "%s", tp);
+
+    char got[PKG_LEN] = {0};
+    FILE *pf = fopen(tp, "w");
+    if (pf) { fputs("com.test.pushed.game\n", pf); fclose(pf); }
+    sf_check(fg_push_read(got) == 1 && !strcmp(got, "com.test.pushed.game"),
+             "新鲜推送被采用", got);
+
+    if ((pf = fopen(tp, "w"))) { fputs("../../evil\n", pf); fclose(pf); }
+    sf_check(fg_push_read(got) == 0, "非法内容拒绝", NULL);
+
+    if ((pf = fopen(tp, "w"))) { fputs("", pf); fclose(pf); }
+    sf_check(fg_push_read(got) == 0, "空文件拒绝", NULL);
+
+    if ((pf = fopen(tp, "w"))) { fputs("com.test.pushed.game\n", pf); fclose(pf); }
+    struct timespec old[2];
+    old[0].tv_sec = time(NULL) - 30;
+    old[0].tv_nsec = 0;
+    old[1] = old[0];
+    utimensat(AT_FDCWD, tp, old, 0);
+    sf_check(fg_push_read(got) == 0, "超过 TTL 的推送失效", NULL);
+
+    cfg.fg_push = 0;
+    sf_check(fg_push_read(got) == 0, "FG_PUSH=0 时通道关闭", NULL);
+    unlink(tp);
+
+    cfg.fg_push = save_push;
+    cfg.fg_push_ttl_ms = save_ttl;
+    snprintf(cfg.fg_push_file, sizeof cfg.fg_push_file, "%s", save_path);
+
+    /* fg_sticky_hold：只有「没命中游戏且进程仍在 top-app」才粘滞 */
+    cfg.fg_sticky = 0;
+    sf_check(fg_sticky_hold("com.a.b", 0) == 0, "FG_STICKY=0 不粘滞", NULL);
+    cfg.fg_sticky = 1;
+    sf_check(fg_sticky_hold("", 0) == 0, "空游戏包不粘滞", NULL);
+    sf_check(fg_sticky_hold("com.a.b", 1) == 0, "已命中游戏无需粘滞", NULL);
+    cfg.fg_sticky = save_sticky;
   }
-
-  printf("\n== 解析失败必须报错而不是留垃圾 ==\n");
-
-  sf_expect_fail("空输入", "");
-  sf_expect_fail("无任何前台信息", "  mCurrentFocus=null\n  mFocusedApp=null\n");
-  sf_expect_fail("窗口名无斜杠", "  mCurrentFocus=Window{a1b2c3 u0 StatusBar}\n");
-  sf_expect_pkg("缺少用户号（无 u0）也按包名兜底",
-                "  mCurrentFocus=Window{com.foo.bar/com.foo.bar.Main}\n",
-                "com.foo.bar");
-  sf_expect_pkg("用户号形态不认识时仍按包名兜底",
-                "  mCurrentFocus=Window{a1b2c3 uX com.foo.bar/com.foo.bar.Main}\n",
-                "com.foo.bar");
-
-  /* 超长行不得溢出 out[] */
-  {
-    static char big[4096];
-    static char text[4300];
-    memset(big, 'x', sizeof big - 1);
-    big[sizeof big - 1] = 0;
-    snprintf(text, sizeof text, "  mCurrentFocus=Window{a1b2c3 u0 %s}\n", big);
-    char out[256] = {0};
-    FILE *f = sf_stream(text);
-    int rc = f ? fg_from_stream(f, out) : -999;
-    if (f) fclose(f);
-    sf_check(rc != 0 || strlen(out) < sizeof out, "超长包名不溢出", out);
-  }
-
-  printf("\n== grab_pkg 直接调用 ==\n");
-  {
-    char out[256] = {0};
-    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u0 com.a.b/com.a.b.C}", out) == 0 &&
-                 !strcmp(out, "com.a.b"),
-             "成功返回 0", out);
-    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u0 com.foo.bar:remote/com.foo.bar.Main}",
-                      out) == 0 && !strcmp(out, "com.foo.bar"),
-             "剥离 :process 后缀（分身/多开）", out);
-    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u10 com.foo.bar/com.foo.bar.Main}",
-                      out) == 0 && !strcmp(out, "com.foo.bar"),
-             "多用户 u10 正常解析", out);
-    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u0a123 com.clone.app/com.clone.app.Main}",
-                      out) == 0 && !strcmp(out, "com.clone.app"),
-             "u0a123（用户号+app id）正常解析", out);
-    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u0 com.foo-bar/x}", out) != 0,
-             "包名里的非法字符仍然拒绝", NULL);
-    sf_check(grab_pkg("  mCurrentFocus=null", out) != 0, "失败返回 -1", NULL);
-    sf_check(grab_pkg("", out) != 0, "空行返回 -1", NULL);
-    sf_check(grab_pkg("u0 com.x.y/", out) == 0 && !strcmp(out, "com.x.y"),
-             "没有前导空格的 u0 行也能解析", out);
-  }
-
   printf("\n== 频点吸附 snap_from_list ==\n");
   {
     const char *tbl = "300000 400000 600000 800000 1000000 1200000 1400000 1600000";
@@ -1212,11 +1091,9 @@ int sf_test_main(void) {
   {
     int save = cfg.probe_cadence;
     cfg.probe_cadence = 0;
-    sf_check(multi_window_ttl_s() == 0, "关掉节流 = 每次都扫（返回 0）", NULL);
+    sf_check(fg_fast_ttl_ms() == 0, "关掉节流 = cpuset 每拍强扫（返回 0）", NULL);
     cfg.probe_cadence = 1;
-    g_sm.fsm = SMART_HEAVY;
-    sf_check(multi_window_ttl_s() == 8, "重载态 → 8s 档", NULL);
-    g_sm.fsm = SMART_LIGHT_IDLE;
+    sf_check(fg_fast_ttl_ms() == 300, "默认节流 = 300ms 缓存", NULL);
     cfg.probe_cadence = save;
 
     int save_prof = cfg.app_profile;
