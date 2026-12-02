@@ -431,6 +431,13 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
   .card,.approw{ border:1px solid CanvasText; }
 }
 
+/* APK 内嵌：原生顶栏已显示名称与状态，WebUI 只保留页面标题 */
+[data-embed="app"] .appbar{ padding-top:calc(8px + env(safe-area-inset-top,0px)); padding-bottom:6px; }
+[data-embed="app"] .appbar h1{ font-size:20px; }
+[data-embed="app"] .appbar-s{ display:none; }
+[data-embed="app"][data-theme="light"]{ --bg:#E9EDF3; }
+[data-embed="app"] #uninstallBtn{ display:none; }
+
 /* hidden 属性优先级（.notice/.empty 有显式 display） */
 [hidden]{ display:none !important; }
 
@@ -697,6 +704,15 @@ var ROOTS = [
   '/data/adb/ap/modules/' + MODID,
   '/data/adb/ap/modules_update/' + MODID
 ];
+/* APK 版把 payload 放在自己的目录，由注入的 SOC_APP.modRoots() 给出父目录 */
+var IS_APP = (typeof SOC_APP !== 'undefined' && SOC_APP) ||
+  (typeof SOC_APP_NATIVE !== 'undefined' && SOC_APP_NATIVE);
+try {
+  if (typeof SOC_APP !== 'undefined' && SOC_APP && typeof SOC_APP.modRoots === 'function') {
+    var mr = SOC_APP.modRoots();
+    if (mr) ROOTS = [mr + '/' + MODID, mr + '_update/' + MODID].concat(ROOTS);
+  }
+} catch (e) {}
 var apiRoot = null;
 var bridgeName = '未知';
 
@@ -1883,6 +1899,9 @@ function applyTheme(mode) {
   document.documentElement.setAttribute('data-theme', m);
   var meta = document.querySelector('meta[name="color-scheme"]');
   if (meta) meta.setAttribute('content', m);
+  if (typeof SOC_APP_NATIVE !== 'undefined' && SOC_APP_NATIVE && SOC_APP_NATIVE.setDark) {
+    try { SOC_APP_NATIVE.setDark(m === 'dark' ? 1 : 0); } catch (e) {}
+  }
   try { localStorage.setItem(THEME_KEY, mode); } catch (e) {}
   $$('#themeSeg button').forEach(function (b) {
     var on = b.getAttribute('data-theme') === mode;
@@ -2142,6 +2161,10 @@ function seedDemo() {
 
 /* ── 启动 ───────────────────────────────────────────────── */
 function boot() {
+  if (IS_APP) {
+    document.documentElement.setAttribute('data-embed', 'app');
+    if ($('#uninstallBtn')) $('#uninstallBtn').hidden = true;
+  }
   var savedTheme = 'auto', savedMotion = '1', savedTrans = '1';
   try {
     savedTheme = localStorage.getItem(THEME_KEY) || 'auto';
