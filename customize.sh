@@ -704,6 +704,25 @@ fi
 
 # ── 内置 App：模块装完顺手把界面装上（做法）──
 # 安装期 pm 不一定可用（recovery 环境）；失败就排队，开机后由 service.sh 重试。
+# ── 清理历史形态残留 ──
+# 从 V2.4 / 单 App 版本升上来的机器，会留着两样东西：
+#   1) /data/adb/soc_freqcap/app/modules —— App 自己部署的那份 payload，自带 service.sh，会开机自启
+#   2) /data/adb/service.d/socfreqcap_app.sh —— 单 App 时代写的开机脚本
+# 它们会和新模块抢同一个单实例锁，表现就是"模块 WebUI 显示在跑、App 显示未运行、
+# 两边 PID 还不一样"。装模块时直接清掉，用户不用手动删任何东西。
+cleanup_legacy() {
+  ui_print "  清理旧版本残留…"
+  for p in $(pidof socfreqd 2>/dev/null); do kill "$p" 2>/dev/null; done
+  sleep 1
+  for p in $(pidof socfreqd 2>/dev/null); do kill -9 "$p" 2>/dev/null; done
+  rm -rf /data/adb/soc_freqcap/app/modules 2>/dev/null
+  rm -f /data/adb/service.d/socfreqcap_app.sh 2>/dev/null
+  # 旧锁文件内容指向已死进程时，新守护会当成"已有实例"直接退出
+  rm -f /data/adb/soc_freqcap/socfreqd.lock 2>/dev/null
+  ui_print "  ✓ 已清理"
+}
+cleanup_legacy
+
 install_app() {
   APK="$MODPATH/soc_freqcap.apk"
   [ -f "$APK" ] || { ui_print "  ⚠️ 模块里没有 soc_freqcap.apk，跳过 App 安装"; return 0; }

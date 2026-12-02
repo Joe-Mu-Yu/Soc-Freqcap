@@ -8033,6 +8033,9 @@ static void hand_back_full(const char *why) {
   }
   /* 调速器也属于"官方调度"：模块改过就还原成接管前的名字，没改过则不动。 */
   restore_governors_core(1);
+  /* 超大核离线是常态省电项，进游戏必须放开：交权=官方调度，
+     少一颗大核会让游戏直接掉帧，用户看到的就是"进游戏还是被限着"。 */
+  big_offline_restore("游戏交权");
   /* GPU Boost 开关是常态省电项，交权态一律放回去。 */
   boost_off_restore();
   if (g_gpu.min_node[0]) boost_restore_path(g_gpu.min_node);
@@ -9073,14 +9076,61 @@ static int lock_has_pid(void) {
   return atol(b) > 1;
 }
 
+/* 锁被别的 socfreqd 占着（旧 App 副本、旧版本残留）时接管：
+ * 只杀"可执行文件不是自己"的那些，避免把刚拉起的自己人干掉。
+ * 不做这一步的话，新版本永远起不来，用户看到的就是"改了没效果"。 */
+static int takeover_foreign(void) {
+  char self[128] = {0};
+  (void)readlink("/proc/self/exe", self, sizeof self - 1);
+  if (!self[0]) return 0;
+  int killed = 0;
+  DIR *d = opendir("/proc");
+  if (!d) return 0;
+  struct dirent *e;
+  long me = (long)getpid();
+  while ((e = readdir(d))) {
+    long pid = atol(e->d_name);
+    if (pid <= 1 || pid == me) continue;
+    char p[64], buf[128];
+    snprintf(p, sizeof p, "/proc/%ld/comm", pid);
+    if (read_file(p, buf, sizeof buf)) continue;
+    if (strncmp(buf, "socfreqd", 8)) continue;
+    snprintf(p, sizeof p, "/proc/%ld/exe", pid);
+    char ex[128] = {0};
+    ssize_t m = readlink(p, ex, sizeof ex - 1);
+    if (m <= 0) continue;
+    if (!strcmp(ex, self)) continue;      /* 同一个二进制，交给 flock 处理 */
+    /* 只接管已知的历史形态（App 私有 payload、/data/local/tmp 下的临时副本）。
+       盲目按 comm 杀会误伤用户自己起的调试实例，也可能打到刚 fork 的 shell。 */
+    if (!strstr(ex, "/soc_freqcap/app/modules/") && !strstr(ex, "/tmp/")) continue;
+    kill((pid_t)pid, SIGTERM);
+    for (int i = 0; i < 20 && !kill((pid_t)pid, 0); i++)
+      nanosleep(&(struct timespec){0, 100000000}, NULL);
+    if (!kill((pid_t)pid, 0)) kill((pid_t)pid, SIGKILL);
+    killed++;
+  }
+  closedir(d);
+  return killed;
+}
+
 static int acquire_lock(void) {
   
   int stale = lock_has_pid() && !daemon_alive();
   int fd = open(LOCK_FILE, O_RDWR | O_CREAT, 0644);
   if (fd < 0) return -1;
   if (flock(fd, LOCK_EX | LOCK_NB)) {
+    /* 锁被别人占着：可能是旧副本。接管后重试一次。 */
     close(fd);
-    return -1;
+    int took = takeover_foreign();
+    if (took) {
+      log("接管：已停止 %d 个其他路径的守护实例", took);
+      sleep(1);
+      fd = open(LOCK_FILE, O_RDWR | O_CREAT, 0644);
+      if (fd < 0) return -1;
+      if (flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return -1; }
+    } else {
+      return -1;
+    }
   }
   if (!ftruncate(fd, 0)) {
     char b[32];
