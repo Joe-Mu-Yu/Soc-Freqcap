@@ -36,8 +36,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -559,6 +559,9 @@ private fun TopBar(
     backdrop: Backdrop,
     onAction: (Action) -> Unit
 ) {
+    val barShape = androidx.compose.foundation.shape.RoundedCornerShape(
+        topStart = 0.dp, topEnd = 0.dp, bottomEnd = 20.dp, bottomStart = 20.dp
+    )
     val statusColor = when (state.level) {
         Level.OK -> Miuix.ok(dark)
         Level.ERR -> Miuix.danger(dark)
@@ -568,9 +571,10 @@ private fun TopBar(
     Row(
         Modifier
             .fillMaxWidth()
+            .clip(barShape)
             .drawBackdrop(
                 backdrop = backdrop,
-                shape = { RectangleShape },
+                shape = { barShape },
                 effects = {
                     vibrancy()
                     blur(6.dp.toPx())
