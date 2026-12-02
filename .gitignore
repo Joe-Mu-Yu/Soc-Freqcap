@@ -17,3 +17,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# 模块内置的 APK 由 App 构建产物复制而来，不入库
+soc_freqcap.apk

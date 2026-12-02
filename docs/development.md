@@ -73,7 +73,7 @@ run/                   journal 与运行时文件
 ```
 
 **名单怎么跟着版本升级。** 上面那句"升级不动数据目录"会带来一个副作用：
-包里精选名单新增的游戏，升级时进不了用户机器——数据目录里那份是装机那天的旧版，
+包里精选名单新增的游戏，升级时进不了用户机器，数据目录里那份是装机那天的旧版，
 新条目一个都盖不进去。所以装机脚本做的是三方合并，基准就是 `games.base.txt`：
 
 | 情况 | 结果 |
@@ -127,7 +127,7 @@ PC 上其余自检碰不到它，抄一份就会和原脚本各自漂移。
 `aapt2 dump badging` 当权威答案比：两边的 `application: label=` 和 `icon=`
 必须一致，C 那份才是照着已经验过的偏移抄的。
 本地没有可测的 APK 或没有 aapt2 时这组会整组跳过并明说"没验"，不会假绿。
-代价也要写在这儿：**参照实现和 C 是两份**，改了格式判定要两边一起改——
+代价也要写在这儿：**参照实现和 C 是两份**，改了格式判定要两边一起改，
 所以两边的注释里都标了同一组实测样本。
 
 `test_contract.js` 要**七个**参数，顺序固定：
@@ -150,13 +150,13 @@ node src/test_contract.js ... src/icon.c
 
 可选参数只用于本地相似度自检；不传就跳过，不影响其余检查。
 
-各项的具体条数以脚本最后一行打印的 `全部通过 (N)` 为准——
+各项的具体条数以脚本最后一行打印的 `全部通过 (N)` 为准，
 这里不写死数字：每加一批断言它就会烂一次，写在文档里的数必然比代码旧。
 
 > 这条当初是必填的。当时的想法是"少一个输入还假装全绿，比报错更糟"，
 > 但它挡住的不是自己的自检，而是别人的：外部用户手上根本没有
 > 别人的 `api.sh`，照着 README 敲第一步就 `exit 2`，后面一条都跑不到。
-> 缺输入该跳过还是该报错，取决于那个输入是不是只有作者才有——
+> 缺输入该跳过还是该报错，取决于那个输入是不是只有作者才有，
 > 前七个是本仓库自己的文件，必须齐全；第八个不是。
 
 接口约定：成功输出数据到 stdout，失败输出 `E/<原因码>` 到 stderr 并返回非零。
@@ -172,7 +172,7 @@ node src/test_contract.js ... src/icon.c
 
 顺带说明为什么这类问题能在测试全绿的情况下溜到手机上：
 开发机上跑的是 MSYS，它读文件时会翻译行尾、把 `\r` 吃掉，
-于是「CRLF 匹配不上」在 PC 上根本不会发生。同类的还有 `mktemp`——
+于是「CRLF 匹配不上」在 PC 上根本不会发生。同类的还有 `mktemp`，
 它在 PC 上有 `/tmp` 可写，在设备的 root shell 里没有。
 
 ```sh
@@ -184,7 +184,7 @@ su -c 'sh /data/local/tmp/smoke_ondevice.sh'
 **前面那个 `sh` 不能省。** `adb push` 推过去的文件是 0644，没有执行位；
 直接 `su -c '/data/local/tmp/smoke_ondevice.sh'` 会被内核拒绝，报
 `Permission denied`。而这行报错出现在自检脚本的第一条命令之前，
-看起来像是脚本本身坏了——实际上一条检查都还没跑到。
+看起来像是脚本本身坏了，实际上一条检查都还没跑到。
 交给 `sh` 解释执行不需要执行位。（想直接跑也行，
 `adb push` 之后补一句 `adb shell chmod 755 /data/local/tmp/smoke_ondevice.sh`。）
 
@@ -201,7 +201,7 @@ su -c 'sh /data/local/tmp/smoke_ondevice.sh /data/adb/ap/modules/soc_freqcap'
 
 **脚本内部调 `socfreqd` 时不能写成 `sh "$D/socfreqd"`。** shell 对"脚本操作数"
 是读进来当命令解析、不是 `execve`，把 ELF 当脚本解析只会得到
-`cannot execute binary file`，stdout 一行都没有——于是上面第 3 到 6 项
+`cannot execute binary file`，stdout 一行都没有，于是上面第 3 到 6 项
 全都变成恒空判断，**代码全对也报 FAIL**。
 `api.sh` 是真脚本，那几处 `sh "$API"` 保留才对。
 
@@ -209,7 +209,7 @@ su -c 'sh /data/local/tmp/smoke_ondevice.sh /data/adb/ap/modules/soc_freqcap'
 逐核频率表读没读到（`ncores` / `coremax_0` / `corepol_*`）、
 新键接上了没有 + 守护读的是不是搬家后的配置、守护活着没有、
 **这台机上的真 APK 读不读得出应用名和声明的图标**（前六项 PC 上都能验，
-只有这一项必须上真机——酷安那种资源名被缩短过的包，
+只有这一项必须上真机，酷安那种资源名被缩短过的包，
 在临时目录里造不出第二个来）。
 
 任何一项不合格就非零退出，并把接口的原样输出打出来。
@@ -230,14 +230,14 @@ adb shell su -c /data/local/tmp/test_real
 
 **这一份要在真机上跑，不能只 `-fsyntax-only`。** 构建脚本里那步只编译不执行，
 所以曾经有一条断言（`snap_from_list` 低于最低频点时该返回什么）和实现各说各话了很久：
-实现返回原值（写 0 会被内核拒、整档不封顶），用例却写着 0 —— 只有真跑一次才会红出来。
+实现返回原值（写 0 会被内核拒、整档不封顶），用例却写着 0，只有真跑一次才会红出来。
 
 `icon.c`、`appinfo.c` 和 `-lz` 都不能省：图标和名字都是从 APK 的 zip 条目里读的，
 需要 `inflate`；少了 `src/icon.c` 会报 `undefined symbol: icon_from_apk`，
 少了 `src/appinfo.c` 会报 `undefined symbol: appinfo_label`，
 少了 `-lz` 会报 `undefined symbol: inflateInit2_`。
 
-这里测试直接 include 守护源码，跑的就是线上那份代码——
+这里测试直接 include 守护源码，跑的就是线上那份代码，
 刻意不把逻辑抄一份到测试里：两份实现会各自漂移，
 抄的那份全绿而线上那份早已失效的情况很难被发现。
 
@@ -250,7 +250,7 @@ powershell -File tools/build_daemon.ps1
 powershell -File tools/build_daemon.ps1 -dynamic   # 动态链接，省 700KB
 ```
 
-**Windows PowerShell 5.1 和 PowerShell 7 都能跑**，不必特意装新的——
+**Windows PowerShell 5.1 和 PowerShell 7 都能跑**，不必特意装新的，
 5.1 是系统自带的，上面这条命令直接可用。
 
 （5.1 读 `.ps1` 时若文件没有 BOM 会按系统 ANSI 编码解码，
@@ -280,10 +280,10 @@ llvm-readelf -lW socfreqd | awk '$1=="LOAD"{print "LOAD = "$NF}'
 | `-Wl,-z,max-page-size=16384` | `PT_LOAD` 对齐停在 4KB，Android 15+ 的 16KB 页设备拒载 |
 | `fix_tls_align.js` | `PT_TLS` 对齐是 8，Bionic 直接拒载 |
 
-最后两条 `awk` 是**加载期自检**：TLS 段的 align 必须 ≥ `0x40`，
+最后两条 `awk` 是加载期自检：TLS 段的 align 必须 ≥ `0x40`，
 每个 LOAD 段的 align 必须 ≥ `0x4000`。这两项不对的话守护在 `exec` 之前就被
 linker 拒绝，用户看到的只是「无法连接守护」，没有 logcat、没有 stderr、
-没有 rc，只能把 `socfreqd` 捞出来跑 readelf 才能定位——
+没有 rc，只能把 `socfreqd` 捞出来跑 readelf 才能定位，
 所以必须在构建阶段挡住，不能指望用户来报。
 
 动态链接的产物用另一套判据：**不应有 `PT_TLS`**（`.tdata` 交给 libc.so）
@@ -307,21 +307,21 @@ gcc -O1 -static -s -Wall -Wextra -Wl,-z,max-page-size=16384 \
 
 三个关键点：
 
-1. **`tools/musl_shim/sys/system_properties.h`** —— musl 没有 bionic 的
+1. **`tools/musl_shim/sys/system_properties.h`**，musl 没有 bionic 的
    `sys/system_properties.h`，这个头补上 `__system_property_get` 的声明。
-2. **`tools/musl_shim/prop_shim.c`** —— 实现 `__system_property_get`：
+2. **`tools/musl_shim/prop_shim.c`**，实现 `__system_property_get`：
    直接 mmap 解析 `/dev/__properties__/` 下的 `prop_area`（bionic 的
    btree + `prop_info` 二进制布局），解析不到才回退 `/system/bin/getprop`。
    `sys.boot_completed` 一旦为 1 就永久缓存（它在巡检里被反复调用）。
    实测 12 项属性与 `getprop` 逐字一致，含空值边界。
-3. **优化级别只能 `-O0` / `-O1`，不能用 `-O2` / `-Os`** —— GCC 在
+3. **优化级别只能 `-O0` / `-O1`，不能用 `-O2` / `-Os`**，GCC 在
    `-O2`/`-Os` 下会把 `appinfo.c` 里的一处未定义行为优化成错误路径，
    表现是 `label` / `iconpath` 对真实 APK 全部返回空，而 `test_real`
    的合成夹具测不出来（自检仍然 480/480 全过）。同一份源码用
    `-O0`/`-O1` 编译立刻正常。`-O1` 与 `-O2` 产物体积只差 16 字节。
 
 musl 静态产物**没有 `PT_TLS` 段**（TLS 由 musl 的 `__init_tls` 运行时分配），
-所以不需要 `fix_tls_align.js` —— Bionic 的 TLS 对齐检查只针对存在
+所以不需要 `fix_tls_align.js`，Bionic 的 TLS 对齐检查只针对存在
 `PT_TLS` 的 ELF。但 `PT_LOAD` 的 16KB 对齐仍然必须。
 
 判据（`llvm-readelf` / `readelf`）：
@@ -348,7 +348,7 @@ executable's TLS segment is underaligned:
 alignment is 8, needs to be at least 64 for ARM64 Bionic
 ```
 
-来源是 **NDK r25c 静态 libc 自带的 `.tdata`，不是本模块的代码**——
+来源是 **NDK r25c 静态 libc 自带的 `.tdata`，不是本模块的代码**，
 实测连 `int main(void){return 0;}` 编出来也一样是 `0x8`。
 这个段是 `errno` 之类的东西，全静态链接的 C 程序都有。
 
@@ -386,7 +386,7 @@ llvm-readelf -lW socfreqd | awk '$1=="LOAD"{print "LOAD align = "$NF}'
 （`tools/build_daemon.ps1` 会自动跑上面那套 `awk` 断言，不合格时 `exit 1`；
 `tools/check_loadable.ps1` 可以单独对任意 ELF 跑同一套判据。）
 
-### 为什么保留静态链接
+### 静态链接的取舍
 
 动态链接（去掉 `-static`）确实没有 `PT_TLS`，体积还能从 745 KB 降到 37 KB
 （`tools/build_daemon.ps1 -dynamic`，实测）。但本模块的 C 代码只用 libc

@@ -29,12 +29,12 @@ static uint32_t ai_r32(const uint8_t *p, size_t n, size_t o) {
 
 /* ── zip：中央目录走一遍，两种取法共用 ──────────────────────────
  * 中央目录在文件末尾。这里有两个需求：
- *   1) 按**确定名字**取一个条目（AndroidManifest.xml / resources.arsc / 声明的图标）；
- *   2) 按**主名**找同名位图（声明的是 .xml 时，桌面上的那张一般是同名 png/webp）。
+ *   1) 按确定名字取一个条目（AndroidManifest.xml / resources.arsc / 声明的图标）；
+ *   2) 按主名找同名位图（声明的是 .xml 时，桌面上的那张一般是同名 png/webp）。
  * 两个都走同一遍 EOCD→ZIP64→条目循环（条目数超 65535 走 ZIP64、
  * 目录大过 4MB 窗口要按真实大小重读），不另写第二份解析。
  * icon.c 那边是"扫全部条目打分"，另有一份；两份共同遵守同一条规矩：
- * **数据偏移按本地文件头算**（中央目录那两个长度在 zipalign 过的包里是不等的）。
+ * 数据偏移按本地文件头算（中央目录那两个长度在 zipalign 过的包里是不等的）。
  */
 struct zip_ent { uint32_t loff, csz, usz, method; };
 
@@ -185,7 +185,7 @@ static int ai_zip_load(const char *apk, const struct zip_ent *e, uint8_t **out, 
 
   if (e->method == 0) { *out = in; *olen = e->csz; return 1; }
   if (e->method != 8) { free(in); return 0; }     /* 不支持的压缩方式按读失败处理 */
-  /* 输出上限以 zip 目录里的**原始大小**为准。4 倍压缩后大小的经验值对
+  /* 输出上限以 zip 目录里的原始大小为准。4 倍压缩后大小的经验值对
      高压缩率的 manifest 不够（抖音 736KB 压到 73KB，约 10 倍），
      旧写法会把解压判失败，表现就是"这个应用永远没有名字"。
      ZIP64 的 0xFFFFFFFF 也在这里挡住：我们不解析 extra 里的 64 位尺寸。 */
@@ -252,11 +252,11 @@ static int ai_zip_pick_bitmap(const char *apk, const char *path, char *out, size
 /* ── ResStringPool ─────────────────────────────────────────────
  * 头 28 字节：type(u16=1) headerSize(u16) size(u32) count(u32) styleCount(u32)
  *             flags(u32) stringsStart(u32) stylesStart(u32)
- * 之后是 count 个 u32 偏移，**偏移相对 stringsStart 那个位置**。
+ * 之后是 count 个 u32 偏移，偏移相对 stringsStart 那个位置。
  * flags 的 0x100 = 字符串是 UTF-8；否则是 UTF-16LE。
- * UTF-8 串前面有**两个**变长整数：先字符数、后字节数（高位 0x80 = 占两字节）。
+ * UTF-8 串前面有两个变长整数：先字符数、后字节数（高位 0x80 = 占两字节）。
  * 切片必须按第二个数：中文一个字符 3 字节，按字符数切会切在半个序列上，
- * 出来一个 U+FFFD —— ASCII 时两者相等，所以这个错只在看中文应用名时才暴露。 */
+ * 出来一个 U+FFFD，ASCII 时两者相等，所以这个错只在看中文应用名时才暴露。 */
 static const uint8_t *pool_data(const uint8_t *p, size_t n, size_t *count, uint32_t *flags,
                                size_t *tbl) {
   if (n < 28 || ai_r16(p, n, 0) != 0x0001u) return NULL;
@@ -356,11 +356,11 @@ static int pool_str(const uint8_t *p, size_t n, uint32_t idx, char *out, size_t 
  *                      attributeCount(u16) [补 2] idIndex classIndex styleIndex
  *   属性区从 attrExt+attributeStart 起，每条 attributeSize(=20) 字节：
  *     ns(u32) name(u32) rawValue(u32) ResValue{size u16,res0 u8,dataType u8,data u32}
- *   → dataType 在记录 +15，data 在 +16（**不是** name 后面的 +8）
+ *   → dataType 在记录 +15，data 在 +16（不是 name 后面的 +8）
  *
  * 属性 ID：android:theme=0x01010000、label=…0001、icon=…0002、name=…0003。
- * 这里不写死数字，改按**池里的本地名**认（"label"/"icon"/"drawable"），
- * 再用"资源 ID 表里查得到"确认它是 android: 命名空间的属性——
+ * 这里不写死数字，改按池里的本地名认（"label"/"icon"/"drawable"），
+ * 再用"资源 ID 表里查得到"确认它是 android: 命名空间的属性，
  * 写死数字写错时取到的是别的属性值（如把 label 记成 name 的 ID
  * 会稳定取到活动类名），而且一句错话都不报。 */
 #define AX_T_STRING 0x03
@@ -414,18 +414,18 @@ static void axml_attr_value(const struct axml *ax, size_t rec,
 /* ── resources.arsc ───────────────────────────────────────────
  * 布局：
  *   表头 12：type(u16=2) headerSize(u16=12) size(u32) packageCount(u32)
- *   紧跟一个**全局字符串池**（标签文本、drawable 的文件路径都在这里）
+ *   紧跟一个全局字符串池（标签文本、drawable 的文件路径都在这里）
  *   ResTable_package(0x0200) headerSize=288：
  *        +8 id(u32，通常 0x7f)  +12 name(128×u16=256)
- *        +268 typeStrings(u32，**相对包块开头**)  +276 keyStrings(u32)
+ *        +268 typeStrings(u32，相对包块开头)  +276 keyStrings(u32)
  *   包内：typeStrings 池、keyStrings 池、然后每个类型
- *        0x0202 = spec（头 16：id, entryCount, 然后 entryCount 个 u32）—— 不看
- *        0x0201 = type，**每个配置一块**，头 84：
+ *        0x0202 = spec（头 16：id, entryCount, 然后 entryCount 个 u32）， 不看
+ *        0x0201 = type，每个配置一块，头 84：
  *             +8 id  +12 entryCount  +16 entriesStart  +20 config(size u32 打头，64 字节)
  *             之后 entryCount 个 u32 条目偏移（自洽式：entriesStart-84 == 4×entryCount）
  *   条目 ResTable_entry{size u16, flags u16, key u32} 紧跟 ResValue{…}
  *        FLAG_WEAK(0x04) 的条目只有名字没有值 → 跳过
- *        FLAG_ORIG(0x02) **不跳过第一个值**：真值在前、TYPE_NULL 占位在后，
+ *        FLAG_ORIG(0x02) 不跳过第一个值：真值在前、TYPE_NULL 占位在后，
  *        若按"ORIG 就跳一个 Res_value"的常见说法去读，读到的是占位空值，
  *        表现是"条目明明在、值却是空的"，名字和图标一起取不到。
  */
@@ -472,7 +472,7 @@ static int arsc_str(const struct arsc *t, uint32_t id, char *out, size_t osz) {
             uint32_t entryCount = ai_r32(p, n, r + 12);
             size_t entriesStart = ai_r32(p, n, r + 16);
             /* 只认稠密布局。稀疏表（aapt2 的 --enable-sparse-encoding，默认不开）
-               的偏移表长度对不上，这里判假跳块 ——
+               的偏移表长度对不上，这里判假跳块 ，
                宁可显示包名，也不要按下标读到别人的条目上去。 */
             if (entriesStart >= rhs && entriesStart - rhs == (size_t)entryCount * 4
                 && entryId < entryCount) {
@@ -524,8 +524,8 @@ struct axslot {
   struct mval icon;
 };
 
-/* 属性本地名是 key 且**是框架属性**（资源 ID 表里查得到）才收。
- * 自定义命名空间里同名的属性不算 —— 有些包自己定义过 label。 */
+/* 属性本地名是 key 且是框架属性（资源 ID 表里查得到）才收。
+ * 自定义命名空间里同名的属性不算，有些包自己定义过 label。 */
 static int read_attr(const struct axml *ax, size_t rec, const char *key, struct mval *mv) {
   uint32_t nm = ai_r32(ax->p, ax->n, rec + 4);
   if (!axml_resid(ax, nm)) return 0;
@@ -603,7 +603,7 @@ static void axml_scan(const struct axml *ax, struct arsc *t,
           if (!read_attr(ax, rec, "name", &mv)) continue;
           char v[64];
           mval_text(ax, t, &mv, v, sizeof v);  /* MAIN/LAUNCHER 一般是字面量，引用也认 */
-          /* 记在**当前这个 intent-filter** 上：一个活动可以有多个 filter，
+          /* 记在当前这个 intent-filter 上：一个活动可以有多个 filter，
              必须同一个 filter 里凑齐 MAIN+LAUNCHER 才算桌面入口。 */
           if (depth > 0 && st[depth - 1].is_filter) {
             if (!strcmp(v, "android.intent.action.MAIN")) st[depth - 1].main_seen = 1;
@@ -621,7 +621,7 @@ static void axml_scan(const struct axml *ax, struct arsc *t,
         struct axslot s = st[--depth];
         if (s.is_filter && s.main_seen && s.launcher_seen) {
           /* 往上找最近的一个活动，把它声明的 label/icon 收成桌面入口。
-             只收**第一个**这样的活动——多个启动图标并存时，
+             只收第一个这样的活动，多个启动图标并存时，
              取第一个，与 launcher 只显一个的行为一致。 */
           for (int i = depth - 1; i >= 0; i--) {
             if (!st[i].is_act) continue;
@@ -711,7 +711,7 @@ int appinfo_label(const char *apk, char *out, size_t osz) {
   return appinfo_load(apk, out, osz, decl, sizeof decl);
 }
 
-/* 桌面那张**位图**的路径；取不到返回 0 —— 调用方退回按名字/尺寸猜的兜底。 */
+/* 桌面那张位图的路径；取不到返回 0，调用方退回按名字/尺寸猜的兜底。 */
 int appinfo_iconpath(const char *apk, char *out, size_t osz) {
   char label[AI_LABEL_MAX], decl[AI_PATH_MAX];
   out[0] = 0;
@@ -749,7 +749,7 @@ int appinfo_iconpath(const char *apk, char *out, size_t osz) {
 /* labels 子命令：stdin 每行 "包名<TAB>APK 路径"，
  * stdout 每行 "包名<TAB>APK 路径<TAB>应用名"（读不到名字的第三列为空）。
  *
- * APK 路径**原样带回**：shell 那侧直接把这一批结果拼进缓存
+ * APK 路径原样带回：shell 那侧直接把这一批结果拼进缓存
  * （pkg → apk → 名字），不依赖"每个输入恰好一行输出"的行号对齐。
  *
  * 批处理而不是一个包一次调用：读一次名字要在中央目录里定位并解出

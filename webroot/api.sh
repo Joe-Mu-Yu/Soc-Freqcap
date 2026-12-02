@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Soc智能限频 —— WebUI 后端
+# Soc智能限频，WebUI 后端
 
 set -u
 
@@ -111,7 +111,7 @@ conf_read() {
 }
 
 # 可写的键。区间在 cfg_set 里按键名分支，键增删时这里必须同步。
-KEYS='STRATEGY APP_SWITCH_TIER INTERVAL GAME_GRACE_SEC SUP_STYLE SUP_FLOOR_PCT SUPPRESS GOV_UP_BIG GOV_DOWN_BIG GOV_UP_MID GOV_DOWN_MID GOV_UP_LITTLE GOV_DOWN_LITTLE GOV_WALT_FOLLOW CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE CPU_MIN_PCT_BIG CPU_MIN_PCT_MID2 CPU_MIN_PCT_MID CPU_MIN_PCT_LITTLE GPU_PCT GPU_MIN_LOCK GPU_BOOST_OFF BG_LIGHT BIG_MIN BIG_OFFLINE CPU_MIN_LOCK CPU_FLOOR_M MIN_WINDOW_STEPS CAP_BACKEND SCREEN_UNCAP SCREEN_POLICY SOFF_INTERVAL SCREEN_STATE_PATH IDLE_CURRENT_MA IDLE_HOLD_CYCLE IDLE_INTERVAL WAKE_DELTA_MA BATT_CURRENT_PATH BATT_CURRENT_UNIT BOOT_FULL_S PSI_ADAPT PSI_GAIN PSI_STEP PSI_HOLD PSI_BACK TH_CAP TH_HIGH TH_LOW TH_STEP TH_MAX TH_BACK CHG_UNCAP CHG_PCT ADAPT_UP_MAX ADAPT_DOWN_MAX BATT_STEP BATT_LOW BATT_LOW_CUT BATT_CRIT BATT_CRIT_CUT FSM_CPU_DEEP_BIG FSM_CPU_DEEP_OTHER FSM_MIN_DEEP_BIG FSM_MIN_DEEP_OTHER FSM_GPU_DEEP FSM_CPU_LIGHT_BIG FSM_CPU_LIGHT_OTHER FSM_MIN_LIGHT_BIG FSM_MIN_LIGHT_OTHER FSM_GPU_LIGHT FSM_CPU_MOD_BIG FSM_CPU_MOD_OTHER FSM_MIN_MOD_BIG FSM_MIN_MOD_OTHER FSM_GPU_MOD FSM_CPU_HEAVY_BIG FSM_CPU_HEAVY_OTHER FSM_MIN_HEAVY_BIG FSM_MIN_HEAVY_OTHER FSM_GPU_HEAVY FSM_CPU_SUSTAIN_BIG FSM_CPU_SUSTAIN_OTHER FSM_MIN_SUSTAIN_BIG FSM_MIN_SUSTAIN_OTHER FSM_GPU_SUSTAIN FSM_CPU_GAME_BIG FSM_CPU_GAME_OTHER FSM_MIN_GAME_BIG FSM_MIN_GAME_OTHER FSM_GPU_GAME FSM_CPU_HI_IN FSM_CPU_HI_OUT FSM_CPU_MOD_IN FSM_CPU_MOD_OUT FSM_GPU_GAME_IN FSM_GPU_GAME_OUT FSM_GPU_HI_IN FSM_GPU_HI_OUT FSM_UP_S FSM_DOWN_S FSM_PAIR_S FSM_WARMUP_S FSM_DWELL_HEAVY_S FSM_DWELL_GAME_S FSM_DWELL_SUSTAIN_S FSM_THERMAL_HOLD_S FSM_TEMP_IN FSM_TEMP_OUT FSM_PSI_MOD FSM_PSI_HI FSM_SKIN_HI FSM_SKIN_LO FSM_ADPF_HI FSM_HR_SOFT FSM_HR_HARD FSM_GAME_HINT LOG_VERBOSE FSM_BOUNDS FSM_ALPHA FSM_CUR_HEAVY FSM_CUR_MOD CAP_MIN_FOLLOW CAP_MIN_LO CAP_MIN_HI CAP_MIN_PCT_LO CAP_MIN_PCT_HI FSM_LEARN FSM_LEARN_RATE PROBE_CADENCE QUIET_NIGHT QUIET_NIGHT_S IDLE_UCLAMP APP_PROFILE GAME_DND WIFI_PS CAMERA_HOLD CAMERA_HOLD_PCT CAMERA_HOLD_PKGS FSM_JOINT GAME_CPUSET_FIX'
+KEYS='STRATEGY APP_SWITCH_TIER INTERVAL GAME_GRACE_SEC SUP_STYLE LIMITER LIMITER_APPS LIMITER_GAMES LIMITER_SAMPLE LIMITER_MARGIN LIMITER_SMOOTH LIMITER_PREFER SUPPRESS GOV_UP_BIG GOV_DOWN_BIG GOV_UP_MID GOV_DOWN_MID GOV_UP_LITTLE GOV_DOWN_LITTLE GOV_WALT_FOLLOW FG_ACC CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE CPU_MIN_PCT_BIG CPU_MIN_PCT_MID2 CPU_MIN_PCT_MID CPU_MIN_PCT_LITTLE GPU_PCT GPU_MIN_LOCK GPU_BOOST_OFF BG_LIGHT BIG_MIN BIG_OFFLINE CPU_MIN_LOCK CPU_FLOOR_M MIN_WINDOW_STEPS CAP_BACKEND SCREEN_UNCAP SCREEN_POLICY SOFF_INTERVAL SCREEN_STATE_PATH IDLE_CURRENT_MA IDLE_HOLD_CYCLE IDLE_INTERVAL WAKE_DELTA_MA BATT_CURRENT_PATH BATT_CURRENT_UNIT BOOT_FULL_S PSI_ADAPT PSI_GAIN PSI_STEP PSI_HOLD PSI_BACK TH_CAP TH_HIGH TH_LOW TH_STEP TH_MAX TH_BACK CHG_UNCAP CHG_PCT ADAPT_UP_MAX ADAPT_DOWN_MAX BATT_STEP BATT_LOW BATT_LOW_CUT BATT_CRIT BATT_CRIT_CUT FSM_CPU_DEEP_BIG FSM_CPU_DEEP_OTHER FSM_MIN_DEEP_BIG FSM_MIN_DEEP_OTHER FSM_GPU_DEEP FSM_CPU_LIGHT_BIG FSM_CPU_LIGHT_OTHER FSM_MIN_LIGHT_BIG FSM_MIN_LIGHT_OTHER FSM_GPU_LIGHT FSM_CPU_MOD_BIG FSM_CPU_MOD_OTHER FSM_MIN_MOD_BIG FSM_MIN_MOD_OTHER FSM_GPU_MOD FSM_CPU_HEAVY_BIG FSM_CPU_HEAVY_OTHER FSM_MIN_HEAVY_BIG FSM_MIN_HEAVY_OTHER FSM_GPU_HEAVY FSM_CPU_SUSTAIN_BIG FSM_CPU_SUSTAIN_OTHER FSM_MIN_SUSTAIN_BIG FSM_MIN_SUSTAIN_OTHER FSM_GPU_SUSTAIN FSM_CPU_GAME_BIG FSM_CPU_GAME_OTHER FSM_MIN_GAME_BIG FSM_MIN_GAME_OTHER FSM_GPU_GAME FSM_CPU_HI_IN FSM_CPU_HI_OUT FSM_CPU_MOD_IN FSM_CPU_MOD_OUT FSM_GPU_GAME_IN FSM_GPU_GAME_OUT FSM_GPU_HI_IN FSM_GPU_HI_OUT FSM_UP_S FSM_DOWN_S FSM_PAIR_S FSM_WARMUP_S FSM_DWELL_HEAVY_S FSM_DWELL_GAME_S FSM_DWELL_SUSTAIN_S FSM_THERMAL_HOLD_S FSM_TEMP_IN FSM_TEMP_OUT FSM_PSI_MOD FSM_PSI_HI FSM_SKIN_HI FSM_SKIN_LO FSM_ADPF_HI FSM_HR_SOFT FSM_HR_HARD FSM_GAME_HINT LOG_VERBOSE FSM_BOUNDS FSM_ALPHA FSM_CUR_HEAVY FSM_CUR_MOD CAP_MIN_FOLLOW CAP_MIN_LO CAP_MIN_HI CAP_MIN_PCT_LO CAP_MIN_PCT_HI FSM_LEARN FSM_LEARN_RATE PROBE_CADENCE QUIET_NIGHT QUIET_NIGHT_S IDLE_UCLAMP APP_PROFILE GAME_DND WIFI_PS CAMERA_HOLD CAMERA_HOLD_PCT CAMERA_HOLD_PKGS FSM_JOINT GAME_CPUSET_FIX'
 
 is_key() {
   for k in $KEYS; do [ "$1" = "$k" ] && return 0; done
@@ -129,7 +129,7 @@ is_uint() {
 is_switch() { [ "$1" = "0" ] || [ "$1" = "1" ]; }
 
 # 调速器：空 = 不干预。用词表挡，不是词表里的一律拒绝。
-# 特意不含 hmbird/scx——它们会把写权限从调度器手里夺走，
+# 特意不含 hmbird/scx，它们会把写权限从调度器手里夺走，
 # 和本模块"游戏态把写权限交回系统"的设计直接冲突。
 is_governor() {
   [ -z "$1" ] && return 0
@@ -208,7 +208,7 @@ st_status() {
   _st=""
   for _f in "$STATUS" "$ROOT/run/status"; do
     [ -f "$_f" ] || continue
-    _st=$(grep -E '^(state|screen|soff|soff_keep|game_pkg|reason|fg|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|lrn|supup|supfall|supminn|supbusy|supfloor|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming)=' "$_f" 2>/dev/null)
+    _st=$(grep -E '^(state|screen|soff|soff_keep|game_pkg|reason|fg|fgsrc|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|lrn|lim|lmsrc|limt0|liml0|limt1|liml1|limt2|liml2|supup|supfall|supbusy|suprel|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming)=' "$_f" 2>/dev/null)
     [ -n "$_st" ] && break
   done
   if [ -n "$_st" ]; then
@@ -271,7 +271,7 @@ cmd_logs() {
 }
 
 # 日志导出：由后端落到 Download，回执给真实路径。
-# 却照样弹"已导出"——导出必须真的落盘，前端只负责显示路径。
+# 却照样弹"已导出"，导出必须真的落盘，前端只负责显示路径。
 cmd_log_export() {
   mkdir -p "$PKG_DIR" 2>/dev/null
   [ -d "$PKG_DIR" ] || die "PKG_DIR" 7
@@ -359,11 +359,6 @@ cfg_set() {
     case "$_v" in auto|ua|ma) ;; *) die "BAD_UNIT" ;; esac
   elif [ "$_k" = SUP_STYLE ]; then
     case "$_v" in bal|sav|lite) ;; *) die "BAD_SUPSTYLE" ;; esac
-  elif [ "$_k" = SUP_FLOOR_PCT ]; then
-    case "$_v" in
-      ''|*[!0-9]*) die "BAD_FLOORPCT" ;;
-    esac
-    [ "$_v" -ge 5 ] && [ "$_v" -le 60 ] || die "BAD_FLOORPCT"
   elif [ "$_k" = CAP_BACKEND ]; then
     case "$_v" in auto|sysfs|ppm|msm) ;; *) die "BAD_BACKEND" ;; esac
   elif [ "$_k" = WIFI_PS ]; then
@@ -383,6 +378,13 @@ cfg_set() {
       BIG_OFFLINE)    is_switch "$_v" || die "RANGE" ;;
       CPU_MIN_LOCK)   is_switch "$_v" || die "RANGE" ;;
       CPU_FLOOR_M)    [ "$_v" -ge 0 ] && [ "$_v" -le 10000000 ] || die "RANGE" ;;
+      LIMITER)        is_switch "$_v" || die "RANGE" ;;
+      LIMITER_APPS)   is_switch "$_v" || die "RANGE" ;;
+      LIMITER_GAMES)  is_switch "$_v" || die "RANGE" ;;
+      LIMITER_SAMPLE) [ "$_v" -ge 1 ] && [ "$_v" -le 3 ] || die "RANGE" ;;
+      LIMITER_MARGIN) [ "$_v" -ge 100 ] && [ "$_v" -le 600 ] || die "RANGE" ;;
+      LIMITER_SMOOTH) [ "$_v" -ge 1 ] && [ "$_v" -le 16 ] || die "RANGE" ;;
+      LIMITER_PREFER) [ "$_v" -ge 1 ] && [ "$_v" -le 3 ] || die "RANGE" ;;
       MIN_WINDOW_STEPS) [ "$_v" -ge 0 ] && [ "$_v" -le 8 ] || die "RANGE" ;;
       SCREEN_UNCAP)   is_switch "$_v" || die "RANGE" ;;
       SOFF_INTERVAL)  [ "$_v" -ge 5 ] && [ "$_v" -le 300 ] || die "RANGE" ;;
@@ -398,9 +400,10 @@ cfg_set() {
       GOV_DOWN_BIG|GOV_DOWN_MID|GOV_DOWN_LITTLE)
                       [ "$_v" -ge 0 ] && [ "$_v" -le 50000 ] || die "RANGE" ;;
       GOV_WALT_FOLLOW) is_switch "$_v" || die "RANGE" ;;
+      FG_ACC) is_switch "$_v" || die "RANGE" ;;
       CPU_MIN_PCT_BIG|CPU_MIN_PCT_MID2|CPU_MIN_PCT_MID|CPU_MIN_PCT_LITTLE)
                       [ "$_v" -ge 0 ] && [ "$_v" -le 100 ] || die "RANGE" ;;
-      # 实时偏移。区间一律和守护 load_cfg 里的 clampi 对齐 ——
+      # 实时偏移。区间一律和守护 load_cfg 里的 clampi 对齐 ，
       PSI_ADAPT|TH_CAP|CHG_UNCAP)  is_switch "$_v" || die "RANGE" ;;
       PSI_GAIN)       [ "$_v" -ge 0 ] && [ "$_v" -le 30 ] || die "RANGE" ;;
       PSI_STEP)       [ "$_v" -ge 1 ] && [ "$_v" -le 10 ] || die "RANGE" ;;
@@ -529,7 +532,7 @@ cmd_conf_set_many() {
 }
 
 # 导入参数：先在一份临时副本上逐项验证/写入，全部成功才原子替换。
-# 和 conf_set_many 的区别是"失败不留半份"——导入一整份配置时，不能
+# 和 conf_set_many 的区别是"失败不留半份"，导入一整份配置时，不能
 cmd_conf_import_many() {
   [ "$#" -gt 0 ] || die "BAD_ARGS"
   _tmp="$CONF.import.$$"
@@ -796,7 +799,7 @@ apps_list() {
     { pm list packages -3 2>/dev/null; pm list packages -3 --user all 2>/dev/null; } \
       | sed -n 's/^package://p' | awk '{print $1}' | tr -d '\r' | grep -v '^$' | sort -u
   fi
-  # pm 失败或无包：输出为空，这里不 die——
+  # pm 失败或无包：输出为空，这里不 die，
   return 0
 }
 
@@ -899,12 +902,12 @@ cmd_labels() {
   fi
   label_map > "$_cur" 2>/dev/null
   if [ ! -s "$_cur" ]; then
-    # pm 没给东西：空列表、退出码 0（处理方式同 list_all）——
+    # pm 没给东西：空列表、退出码 0（处理方式同 list_all），
     rm -f "$_cur" "$_need" "$_cf" "$_out" "$_wantf" 2>/dev/null
     return 0
   fi
   # 第一趟：缓存里 APK 路径没变的直接复用，其余进重读名单。
-  # 注意：缓存为空时**不能**走两文件 awk——NR==FNR 惯用法在第一个文件
+  # 注意：缓存为空时**不能**走两文件 awk，NR==FNR 惯用法在第一个文件
   if [ -s "$LABEL_CACHE" ]; then
     awk -F'\t' -v need="$_need" -v cf="$_cf" '
       NR == FNR {
@@ -1242,7 +1245,7 @@ icon_last() {
 
 # unzip 兜底
 # 部分 ROM 自带 unzip，但各家列格式与版本有差异，不能作为主路依赖，只作兜底。
-# 能力边界：兜底只有"按名字挑"这一档。守护还有第二轮——不读名字、直接读图片头
+# 能力边界：兜底只有"按名字挑"这一档。守护还有第二轮，不读名字、直接读图片头
 # $1 = apk 路径。成功打 data URI，失败什么都不打并返回非零。
 _icon_via_unzip() {
   command -v unzip >/dev/null 2>&1 || return 1
@@ -1383,7 +1386,7 @@ pkg_ovr() {
   fi
   # devfreq 下面不止 GPU 一个设备：总线带宽监控（busmon/bwmon/memlat）也有
   # max_freq 和 available_frequencies。通配列到它的话，导出的 #ovr 会把带宽节点
-  # 当成 GPU 上限节点，导入后限的是带宽、核心频率一个字不动 —— 页面还显示"GPU 已接上"。
+  # 当成 GPU 上限节点，导入后限的是带宽、核心频率一个字不动，页面还显示"GPU 已接上"。
   # 现在反过来：先按名字白名单只认 GPU 类节点，再用黑名单排掉已知非 GPU。
   for f in /sys/class/devfreq/*/max_freq /sys/class/kgsl/kgsl-3d0/max_gpuclk \
            /sys/class/misc/mali0/device/devfreq/max_freq /sys/kernel/gpu/gpu_max_clock; do
@@ -1553,7 +1556,7 @@ cmd_pkg() {
   printf 'OK %s\n' "$_f"
 }
 
-# 一行覆盖项在这台机上到底存不存在 —— 导入回执要说清：
+# 一行覆盖项在这台机上到底存不存在，导入回执要说清：
 cmd_pkg_dir() { printf '%s\n' "$PKG_DIR"; }
 
 cmd_ovr_clear() {

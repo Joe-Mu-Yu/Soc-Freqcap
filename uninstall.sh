@@ -369,6 +369,19 @@ if [ "$_rem" = 1 ]; then
   echo "警告：还有账本没还原，原始值已备份到 /data/local/tmp/soc_freqcap_restore"
 fi
 
+# ── 卸载内置 App ──
+# 模块自己装的界面，模块卸载时一并带走；否则会留下一个"没有模块可用"的空壳，
+# 用户点开只看到"未检测到模块"。用 pm uninstall 而不是删目录，data 会一起清掉。
+if command -v pm >/dev/null 2>&1; then
+  pm uninstall com.mess1on.socfreqcap >/dev/null 2>&1 \
+    || pm uninstall --user 0 com.mess1on.socfreqcap >/dev/null 2>&1
+  if pm list packages 2>/dev/null | grep -q "package:com.mess1on.socfreqcap"; then
+    echo "提示：App 未能卸载（可能是设备管理员/多用户），请在桌面长按图标手动卸载"
+  fi
+fi
+# 旧版单 App 形态会在 service.d 里留一个开机脚本，它会拉起已删的副本。
+rm -f /data/adb/service.d/socfreqcap_app.sh 2>/dev/null
+
 rm -f "$MODDIR/pause" "$MODDIR/state" "$MODDIR/socfreqd.lock" 2>/dev/null
 rm -rf "$MODDIR/run" 2>/dev/null
 # 同模块的待更新目录：不删的话重启后 KernelSU 会把新版本装回来，

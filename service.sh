@@ -1,6 +1,15 @@
 #!/system/bin/sh
 # Soc智能限频 · 启动入口
 MODDIR=${0%/*}
+# 安装期 pm 不可用/失败时，这里补装一次；成功就删掉排队标记。
+if [ -f "$MODDIR/.apk_pending" ] && [ -f "$MODDIR/soc_freqcap_pending.apk" ]; then
+  _sz=$(wc -c < "$MODDIR/soc_freqcap_pending.apk" 2>/dev/null)
+  _r=$(pm install -r -d -S "$_sz" < "$MODDIR/soc_freqcap_pending.apk" 2>&1)
+  case "$_r" in
+    *Success*) rm -f "$MODDIR/.apk_pending" "$MODDIR/soc_freqcap_pending.apk" ;;
+  esac
+fi
+
 DAEMON="$MODDIR/socfreqd"
 
 # KernelSU / APatch 开机早期 PATH 可能不完整：先补齐系统 bin。
@@ -263,6 +272,10 @@ ds_start() {
         # 只清空、不删除：删了会换 inode，旧守护若还没退干净（D 状态/kill -9 失败）
         # 仍锁着旧文件，新守护再建同名文件就是两把锁 → 两个守护同时巡检。
         [ -f "$LOCK" ] && : > "$LOCK" 2>/dev/null
+        # 带上设备时区：bionic 的 localtime 认 TZ，不传就按 UTC 打日志，
+        # 日志时间会比本地差整个时区，看起来像"日志停在几小时前"。
+        TZ=$(getprop persist.sys.timezone 2>/dev/null)
+        [ -n "$TZ" ] && export TZ
         nohup "$DAEMON" start >/dev/null 2>&1 </dev/null &
       fi
     fi

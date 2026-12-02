@@ -108,7 +108,7 @@ su -c 'sh /data/adb/modules/soc_freqcap/tools/safemode.sh off' && reboot  # 退�
 新版只在“boot_id 变了、且距上次启动 <120 秒”时计数，同一个 boot 里管理器重跑
 service.sh 不算重启；两次正常重启间隔超过 2 分钟也会重置。连续 3 次快速重启
 才会自动进安全模式。
-**退出不用手删文件**：WebUI「维护 → 退出安全模式」，或 `action.sh` 第 15 项，
+退出不用手删文件：WebUI「维护 → 退出安全模式」，或 `action.sh` 第 15 项，
 都会删除 safemode 标记并重启守护；也可以执行
 `su -c 'sh /data/adb/modules/soc_freqcap/tools/safemode.sh off'` 后重启。
 
@@ -120,7 +120,7 @@ realme/OPPO 的 hmbird/scx。这不是模块没跑，而是厂商调度器锁住
 退避 600 秒，不再每秒重试。想确认是谁在压，看
 `/sys/devices/system/cpu/cpufreq/policy*/scaling_governor` 和 `scaling_max_freq`。
 
-**游戏名单命中但还在压频**：realme/ColorOS 的游戏空间、风驰、游戏助手可能把
+游戏名单命中但还在压频：realme/ColorOS 的游戏空间、风驰、游戏助手可能把
 焦点抢到自己的包上。新版会识别 `gamespace` / `gameassist` / `gameopt` 等浮窗，
 改看下面的游戏进程，并兼容没有 `u0` 的窗口行。若某台机仍不触发，临时把游戏
 在「应用」页设为「满血」即可绕过检测；同时提供这两行排查：
@@ -132,7 +132,7 @@ cat /data/adb/soc_freqcap/socfreqd.log | tail -30
 
 **本版起不再使用 SIGSTOP 兜底**：拿不到 cgroup 冻结就不冻。SIGSTOP 会把进程硬按在原地，
 一旦按到系统正在同步调用的进程，system_server 卡在 binder 上，watchdog 60 秒后整机重启
-—— 这是"突然强制重启"最像的一条路径。
+， 这是"突然强制重启"最像的一条路径。
 
 ### 卸载后频率没回原厂 / 出现“限制性能的组件”弹窗
 
@@ -249,7 +249,7 @@ su -c 'c=/data/adb/soc_freqcap/socfreq.conf; sed "s/^CPU_GOVERNOR=.*/CPU_GOVERNO
 - 读写范围只有两处：`/data/adb/soc_freqcap` 这一份数据目录，和自己封顶的那几个
   cpufreq / devfreq 节点；不需要网络权限，也不碰别人的文件。
 - 图标：manifest 里那条声明路径读不出来的包（自适应图标只指向矢量 drawable、
-  或资源名被缩短到认不出），那一行退回首字母色块 —— 这是设计上的降级，不是失败。
+  或资源名被缩短到认不出），那一行退回首字母色块，这是设计上的降级，不是失败。
   那一档的建议会直接写成"被厂商压着，先不给建议"。这台机只有两档时就只有两行。
 - **第三方耗电统计把游戏时段记成"待机"**：这类应用靠自己的常驻采样进程算账。进程在游戏时
   被 ColorOS `o-kill`（`dumpsys activity exit-info` 里是 `reason=13` 的 `o-kill(4013)`）后，

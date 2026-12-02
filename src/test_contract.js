@@ -715,16 +715,15 @@ console.log('\n== 出厂默认（熄屏轻巡检常开 / 充电不封顶 / 电�
   ok(/static long sup_cap_for\(const struct policy \*p\)/.test(csrc) &&
      /long want = p->cap \* sup_pct\(\) \/ 100;/.test(csrc) &&
      /if \(p->hw_min > 0 && want < p->hw_min\) want = p->hw_min;/.test(csrc) &&
-     !/g_sup_level == SUP_FLOOR_LV && \(p->tier & 3\) == 0/.test(csrc) &&
-     /sup_power\(\) && g_sup_level == SUP_FLOOR_LV\)[\s\S]{0,40}?return sup_static_floor_for\(p\)/.test(csrc) &&
-     /snap_up_freq\(p, want\)/.test(csrc) &&
-     !/sup_prime_min_enabled/.test(csrc) &&
+     /cap_floor_apply\(p, snap_freq\(p, want\)\)/.test(csrc) &&
+     /#define SUP_FLOOR_LV 2/.test(csrc) &&
+     /g_sup_level == SUP_FLOOR_LV && \(p->tier & 3\) == 0/.test(csrc) && /w < p->hw_min \* 2/.test(csrc) &&
      /cfg\.big_min && t == 0/.test(csrc) &&
      /big_min_hit = \(cfg\.big_min && tierkey == 0\)/.test(csrc),
-     '静置档所有簇（含超大核）一起压；非静置档向上吸附；BIG_MIN 仍可手动开');
+     '封顶三档：静置档超大核压到 35% 且不低于两倍硬件最低（避免 min==max）；BIG_MIN 仍可手动开');
   ok(/elif \[ "\$_k" = SUP_STYLE \]; then/.test(apiSrc) &&
      /case "\$_v" in bal\|sav\|lite\) ;; \*\) die "BAD_SUPSTYLE"/.test(apiSrc) &&
-     /SUP_FLOOR_PCT/.test(apiSrc) && /BAD_FLOORPCT/.test(apiSrc),
+     !/SUP_FLOOR_PCT/.test(apiSrc),
      'SUP_STYLE 是字符串键：走 cfg_set 的 elif 分支，不能掉进数字校验');
   ok(/id="pk-split-big"/.test(html) && /id="pk-split-little"/.test(html) &&
      /m === 'split'/.test(html) && /b \+ '\/' \+ l/.test(html),
@@ -2968,16 +2967,16 @@ console.log('\n== 芯片预设 / 档位行渲染 ==');
     }
     ok(bad.length === 0, '12 份 adapt 都有省电/均衡预设，且 default_* = 均衡档', bad.join(','));
     const s8750 = fs.readFileSync(MOD0 + '/adapt/sm8750.conf', 'utf8');
-    ok(/^preset_sav_big=46$/m.test(s8750) && /^preset_sav_little=51$/m.test(s8750) &&
-       /^preset_sav_gpu=37$/m.test(s8750) && /^preset_bal_big=62$/m.test(s8750) &&
-       /^preset_bal_little=68$/m.test(s8750) && /^preset_bal_gpu=46$/m.test(s8750),
-       '8E 两档：省电 46/51/37，均衡 62/68/46');
+    ok(/^preset_sav_big=45$/m.test(s8750) && /^preset_sav_little=51$/m.test(s8750) &&
+       /^preset_sav_gpu=36$/m.test(s8750) && /^preset_bal_big=56$/m.test(s8750) &&
+       /^preset_bal_little=68$/m.test(s8750) && /^preset_bal_gpu=45$/m.test(s8750),
+       '8E 两档：省电 45/51/36，均衡 56/68/45（v4.0 预设表）');
     const s7 = fs.readFileSync(MOD0 + '/adapt/sm8750_7core.conf', 'utf8');
-    ok(/^preset_sav_big=46$/m.test(s7) && /^preset_sav_little=51$/m.test(s7) &&
-       /^preset_bal_big=62$/m.test(s7) && /^preset_bal_little=78$/m.test(s7) &&
-       /^preset_bal_gpu=46$/m.test(s7) && /^default_cpu_floor_m=1785600$/m.test(s7) &&
+    ok(/^preset_sav_big=45$/m.test(s7) && /^preset_sav_little=51$/m.test(s7) &&
+       /^preset_bal_big=66$/m.test(s7) && /^preset_bal_little=78$/m.test(s7) &&
+       /^preset_bal_gpu=45$/m.test(s7) && /^default_cpu_floor_m=1785600$/m.test(s7) &&
        /cpuset_top_lv0=0-7/.test(s7) && /cpuset_fg_lv0=0-5/.test(s7),
-       'Find N5 7 核：省电 51、均衡 78、M 簇下限 1.7856GHz，也套统一 cpuset（写时裁剪）');
+       'Find N5 7 核：省电 45、均衡 66/78、M 簇下限 1.7856GHz，也套统一 cpuset（写时裁剪）');
     const m6991 = fs.readFileSync(MOD0 + '/adapt/mt6991.conf', 'utf8');
     ok(/^preset_sav_big=46$/m.test(m6991) && /^preset_sav_mid=45$/m.test(m6991) &&
        /^preset_sav_little=76$/m.test(m6991) && /^preset_sav_gpu=25$/m.test(m6991) &&
@@ -3759,13 +3758,8 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      '下限仲裁：五级优先级（用户>包络>跟随>压制>硬件最低）');
   ok(/static void floor_commit\(int i, long target, int soft, long now\)/.test(csrc) &&
      /floor_commit\(i, target, soft, now\);/.test(csrc) &&
-     /floor_commit\(i, pick, 0, mono_sec\(\)\);/.test(csrc),
-     '唯一下限写入口 floor_commit（巡检与压制都走它）');
-  {
-    const sup = (csrc.match(/static void sup_min_clamp\(int on\)[\s\S]*?\n\}/) || [''])[0];
-    ok(/floor_req_set\(i, FLOOR_SUP, target\)/.test(sup) && !/write_journaled/.test(sup),
-       '压制下限只提交请求，不再自己写节点');
-  }
+     !/static void sup_min_clamp/.test(csrc),
+     '唯一下限写入口 floor_commit（巡检只提交请求）');
 
   /* Kin 旁路子系统：热源决策 / 相机 / zTT / cpuset 矫正 */
   ok(/static int thermal_decision\(int junction, int skin\)/.test(csrc) &&
@@ -3965,9 +3959,8 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   ok(/cfg\.fsm_min\[g_sm\.fsm\]\[grp\]/.test(csrc) &&
      /cpu_min_refresh\(\)/.test(csrc),
      'FSM 状态下限接管 scaling_min，并随状态切换立即重写');
-  ok(/long target = min_floor_for\(&g_pol\[i\]\);/.test(csrc) &&
-     /SUP_FLOOR_LV && !user_any/.test(csrc),
-     '用户自定义最低频优先于省电静态地板');
+  ok(/static long min_floor_for\(const struct policy \*p\) \{[\s\S]{0,120}?user_min_for\(p\)/.test(csrc),
+     '用户自定义最低频优先于硬件最低');
   ok(/skin_temp_c\(void\)/.test(csrc) && /adpf_headroom\(void\)/.test(csrc) &&
      /g_fsm_psi/.test(csrc) && /skin=%d\\nadpf=%d/.test(csrc),
      'PSI/皮肤温/ADPF 进入 FSM 并写状态');
@@ -4030,18 +4023,52 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   ok(/static void suppress_tick\(void\)/.test(csrc) &&
      /static void sup_exit\(void\)/.test(csrc) &&
      /static void sup_cancel\(void\)/.test(csrc) &&
-     /static int sup_floor\(void\)/.test(csrc) &&
      /static int sup_mid\(void\)/.test(csrc) &&
-     /sup_power\(\) \? 70 : 80/.test(csrc) &&
      /sup_power\(\) \? 85 : 90/.test(csrc) &&
      /sup_power\(\) \? 2 : 3/.test(csrc) &&
-     /SUP_RELEASE_FLOOR/.test(csrc) &&
+     /static int sup_floor\(void\)/.test(csrc) &&
      /SUP_RELEASE_MID/.test(csrc) &&
      /SUP_LEVEL_HOLD_S/.test(csrc) &&
      /cpu_busy_pct_ex\(1\)/.test(csrc) &&
-     /g_sup_floor_busy_n/.test(csrc) &&
-     /if \(suppress_on\(\) && !user_any\) return;[\s\S]{0,1600}if \(!cfg\.cpu_min_lock && !user_any && !fsm_any && !follow_any\)/.test(csrc),
-     '动态封顶：1s 快拍、持续负载驱动三档天花板（地板 60 / 中间 75 才回升，换档后先稳 6s）');
+     /g_sup_release_n/.test(csrc) &&
+     !/suppress_on\(\) && !user_any\) return;/.test(csrc) &&
+     /if \(!cfg\.cpu_min_lock && !user_any && !fsm_any && !follow_any\)/.test(csrc),
+     '动态封顶：1s 快拍、三档天花板（最优解→中间档→静置档，回升先稳 6s）');
+  ok(/if \(follow_any && !cfg\.cpu_min_lock && user_target <= 0 && fsm_target <= 0\)/.test(csrc),
+     'CPU_MIN_LOCK 优先于跟随下限：锁到底时不再按封顶百分比抬下限');
+  /* 辅助调速器：按负载算上限，低载交还，带回差。 */
+  ok(/void limiter_tick\(void\)/.test(csrc) &&
+     /if \(load >= cfg\.limiter_hi && pct < 100\)/.test(csrc) &&
+     /else if \(load <= cfg\.limiter_lo && pct > cfg\.limiter_floor\)/.test(csrc) &&
+     /pct \+= cfg\.limiter_step;/.test(csrc) &&
+     !/load >= cfg\.limiter_hi && pct > cfg\.limiter_floor/.test(csrc) &&
+     /long want = snap_freq\(&g_pol\[i\], cap \* pct \/ 100\);/.test(csrc) &&
+     /if \(want > prev \+ up\) want = prev \+ up;/.test(csrc) &&
+     /long want_min = \(long\)cfg\.limiter_dyn_min \? want \* ratio \/ 100 : 0;/.test(csrc) &&
+     /write_journaled\(NODES_JOURNAL, path, want\)/.test(csrc.slice(csrc.indexOf("void limiter_tick(void)"))),
+     '辅助调速器：负载驱动百分比收紧 + 速率限制 + min 联动（对齐 Scene）');
+  ok(/if \(cfg\.limiter_sample == 3 && lim_perf_open\(\)\) g_lim_src = 1;/.test(csrc) &&
+     /static int lim_sample_stat\(/.test(csrc) &&
+     /static int lim_sample_sched\(/.test(csrc) &&
+     /static int lim_sample_perf\(/.test(csrc),
+     '三种采集：1=stat 2=schedstat 3=perf，perf 打不开自动退回');
+  ok(/if \(!strcmp\(g_state, "game"\) && !strcmp\(g_reason, "game"\)\) return cfg\.limiter_games;/.test(csrc) &&
+     /if \(!strcmp\(g_state, "normal"\)\) return cfg\.limiter_apps;/.test(csrc),
+     '作用范围：APP / 游戏各自一个开关；满血应用始终交还');
+  ok(/if \(limiter_active\(\)\) return;/.test(csrc) &&
+     /if \(cfg\.limiter && !a\.chg_on\)/.test(csrc) &&
+     /static int limiter_active\(void\)/.test(csrc),
+     '调速器在跑时普通巡检让路；主循环优先跑调速器');
+  ok(/p->vendor_max \* 4 < p->hw_max \* 3/.test(csrc),
+     '出厂上限读数偏低（被自己写低过）时不采信，退回硬件上限');
+  ok(/\['LIMITER_APPS', document\.getElementById\('lim_apps'\)\.checked \? '1' : '0'\]/.test(html) &&
+     /\['LIMITER_SAMPLE', document\.getElementById\('lim_sample'\)\.value\]/.test(html) &&
+     /id="p-limiter"/.test(html) && /go\('limiter'\)/.test(html) &&
+     !/id="lim_on"/.test(html) &&
+     /ddEl\(\[\['1','\/proc\/stat'\],\['2','\/proc\/schedstat'\],\['3','perf event'\]\]/.test(html),
+     '页面：只有 APP/游戏两个作用域，负载计算方法走 ddEl 下拉');
+  ok(/LIMITER_MARGIN\) \[ "\$_v" -ge 100 \] && \[ "\$_v" -le 600 \]/.test(apiSrc),
+     'api.sh 校验调速器余量范围');
   ok(/g_sup_up_n < 2/.test(csrc) &&
      /suppress_boost_apply\(\);[\s\S]{0,160}?g_sup_reapply_at[\s\S]{0,120}?suppress_uclamp_apply\(\)/.test(csrc) &&
      /g_sup_chg_pause = 0;[\s\S]{0,200}?suppress_boost_apply\(\)/.test(csrc),
@@ -4053,12 +4080,9 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /bal_dn\[3\] = \{0, 0, 0\}/.test(csrc) &&
      /gov_rate_for\(ri, &up, &down\)/.test(csrc),
      '升/降频限速随压制风格换表：均衡 500-0，省电 3000-500（所有簇相同）');
-  ok(/static long sup_floor_hz\(const struct policy \*p\)/.test(csrc) &&
-     /t = p->hw_max \* cfg\.sup_floor_pct \/ 100/.test(csrc) &&
-     /if \(t > SUP_STATIC_HZ\) t = SUP_STATIC_HZ;/.test(csrc) &&
-     /long f = snap_freq\(p, t\)/.test(csrc) &&
-     /cfg\.sup_floor_pct = clampi\(atoi\(v\), 5, 60, 22\)/.test(csrc),
-     '静置档按本簇硬件上限的比例取（默认 22%），960MHz 只当绝对上限');
+  /* 下限目标必须吸附到频点表，否则内核向上取整，回读不符被当成平台钉住。 */
+  ok(/static void floor_commit\(int i, long target, int soft, long now\) \{[\s\S]{0,400}?snap_freq\(&g_pol\[i\], target\)/.test(csrc),
+     '下限写入前吸附到真实频点（避免被误判成平台钉住）');
   ok(/static int sup_light\(void\) \{ return cfg\.sup_style == 2; \}/.test(csrc) &&
      /static int sup_power\(void\) \{ return cfg\.sup_style != 0; \}/.test(csrc) &&
      /!strcasecmp\(v, "lite"\) \? 2 : 0/.test(csrc) &&
@@ -4067,9 +4091,9 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   ok(/static int is_hispeed_param\(const char \*param\)/.test(csrc) &&
      /!strcmp\(param, "hispeed_freq"\) \|\| !strcmp\(param, "hispeed_ratio"\)/.test(csrc) &&
      /static int gov_write_hispeed_load\(long load\)/.test(csrc) &&
-     /const long want_load = \(cfg\.sup_style == 1\) \? 95 : 90;/.test(csrc) &&
+     /const long want_load = 90;/.test(csrc) &&
      /gov_write_hispeed_load\(want_load\)/.test(csrc),
-     'hispeed_freq 一律不写；hispeed_load 按风格 90/95，不依赖适配表');
+     'hispeed_freq 一律不写；hispeed_load 固定 90（Lucky powersave 同值），不依赖适配表');
   ok(/\[\['bal',\s*'均衡'\],\s*\['sav',\s*'省电'\],\s*\['lite',\s*'轻量'\]\]/.test(html),
      '压制风格三档：均衡 / 省电 / 轻量');
   ok(/static int write_str_perm\(/.test(csrc) && /static int write_num_perm\(/.test(csrc) &&
@@ -4147,6 +4171,21 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
     ok(/strlen\(soc\) > 1 && soc\[strlen\(soc\) - 1\] == 'p'/.test(csrc),
        'P 后缀（SM8750P / SM8850P / SM8550P / SM8650P）回落基础型号数据');
   }
+  /* 无障碍前台来源：有些 ROM 上 dumpsys/top-app 拿不到真正的游戏包
+     （实测在游戏里一直报 com.android.incallui），游戏就永远判不出来。 */
+  ok(/static int fg_from_app\(char \*out, size_t n\)/.test(csrc) &&
+     /#define FG_ACC_FILE "\/data\/user\/0\/com\.mess1on\.socfreqcap\/files\/fg_acc"/.test(csrc) &&
+     /now - \(long\)st\.st_mtime > FG_ACC_TTL_S/.test(csrc) &&
+     /if \(!cfg\.fg_acc\) return -1;/.test(csrc) &&
+     /cfg\.fg_acc = clampi\(atoi\(v\), 0, 1, 1\)/.test(csrc),
+     '无障碍前台：读 App 私有目录的 fg_acc，超时回退，FG_ACC 可关');
+  ok(/static int foreground_pkg_throttled_ex\(char \*out, int force\) \{[\s\S]{0,700}?fg_from_app\(c_pkg/.test(csrc) &&
+     /snprintf\(g_fg_src, sizeof g_fg_src, "acc"\)/.test(csrc) &&
+     /fgsrc=%s/.test(csrc) &&
+     /g_fg_src, fg_type_code\(\)/.test(csrc),
+     '无障碍包名优先于 top-app/dumpsys，status 里能看出用的是哪一路（fgsrc）');
+  ok(/FG_ACC/.test(apiSrc) && /FG_ACC\) is_switch/.test(apiSrc),
+     'api.sh 接受 FG_ACC（0/1 校验）');
   ok(/static int gov_parse_line\(const char \*line, int \*level, int \*tier, char \*param,/.test(csrc) &&
      /static void suppress_gov_load\(void\)/.test(csrc) &&
      /static void suppress_gov_apply\(void\)/.test(csrc) &&
@@ -4157,7 +4196,7 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      !/cfg\.cpu_boost_off/.test(csrc),
      '工作点层：adapt/<soc>.conf 逐芯片 gov_ 数据，无数据的芯片不调节；周期补应用');
   /* 动态封顶第三层：uclamp.max + cpuset + 分级 hispeed。 */
-  ok(/g_sup_umax_nodes\[\] = \{[\s\S]{0,300}?uclamp\.max[\s\S]{0,200}?85, 70, 60/.test(csrc) &&
+  ok(/g_sup_umax_nodes\[\] = \{[\s\S]{0,300}?uclamp\.max[\s\S]{0,200}?60, 70/.test(csrc) &&
      /g_sup_umax_nodes\[1\]\.optimal == 65/.test(fs.readFileSync(MOD0 + '/src/test_real.c', 'utf8')) &&
      /static void suppress_uclamp_max_apply\(void\)/.test(csrc) &&
      /static void suppress_uclamp_max_restore\(void\)/.test(csrc) &&
@@ -4165,7 +4204,7 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /static int uclamp_scale_of_text\(const char \*b\)/.test(csrc) &&
      /static int uclamp_val_eq\(const char \*a, const char \*b\)/.test(csrc) &&
      /uclamp 上限已压/.test(csrc),
-     '动态封顶：0/1/2 档压 uclamp.max（85/65/45、70/50/30、60/40/20），max/百分比/0-1024 自适应');
+     '动态封顶：uclamp.max 按风格取 Lucky 的 powersave/balance（60/40/20、70/50/30），max/百分比/0-1024 自适应');
   ok(/static int cpuset_parse_line\(const char \*line, int \*level, int \*group,/.test(csrc) &&
      /CPUSET_JOURNAL RUN_DIR "\/cpuset\.saved"/.test(csrc) &&
      /static int cpuset_apply_level\(int level\)/.test(csrc) &&
@@ -4181,7 +4220,7 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /suppress_extra_restore\(\);/.test(csrc) &&
      /g_sup_extra_level != prof/.test(csrc) &&
      /static int sup_profile_level\(void\)/.test(csrc) &&
-     /g_sup_level <= SUP_OPT \? SUP_MID_LV : SUP_FLOOR_LV/.test(csrc) &&
+     /if \(sup_power\(\)\) return SUP_MID_LV;/.test(csrc) &&
      /cpuset_apply_level\(prof\)/.test(csrc),
      'uclamp.max/cpuset/hispeed 随 profile 换档；sav 的 0 档也走均衡组');
   ok(/static void bg_light_apply\(void\)/.test(csrc) &&
@@ -4208,11 +4247,11 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /\/scaling_min_freq/.test(csrc),
      '账本 fsync，还原先 max/普通节点、最后 min');
   ok(/g_sup_umax_nodes\[0\]\.optimal == 85/.test(fs.readFileSync(MOD0 + '/src/test_real.c', 'utf8')) &&
-     /g_sup_umax_nodes\[0\]\.floor == 60/.test(fs.readFileSync(MOD0 + '/src/test_real.c', 'utf8')) &&
+     !/g_sup_umax_nodes\[0\]\.floor/.test(fs.readFileSync(MOD0 + '/src/test_real.c', 'utf8')) &&
      /cpuset_sysbg_lv2=0-1,5-6/.test(fs.readFileSync(MOD0 + '/src/test_real.c', 'utf8')),
      '自检覆盖 uclamp.max 参数与 cpuset 非连续掩码解析');
   ok(/uclamp\.max/.test(DOC) && /cpuset/.test(DOC) && /hispeed/.test(DOC) &&
-     /85\/65\/45/.test(DOC) && /70\/50\/30/.test(DOC) && /60\/40\/20/.test(DOC),
+     /85\/65\/45/.test(DOC) && /70\/50\/30/.test(DOC) && !/60\/40\/20/.test(DOC),
      '文档同步 uclamp.max / cpuset / 分级 hispeed 的参数与还原语义');
   ok(/uclamp\.max/.test(html) && /cpuset/.test(html) && /hispeed/.test(html) &&
      /刻度自适应/.test(html),
@@ -4458,8 +4497,8 @@ console.log('\n== restart 不吊住调用者 ==');
   ok(/深度睡眠配置[\s\S]{0,360}?enable=1/.test(fs.readFileSync(MOD0 + '/scripts/deep_sleep.sh', 'utf8')) &&
      /新装默认开启/.test(DOC),
      '深睡模板与文档都写清新装默认开、升级保留原值');
-  ok(/满 \*\*20 秒\*\*进入深睡流程/.test(DOC) &&
-     /从熄屏算起满 \*\*60 秒\*\*/.test(DOC) && !/再满 \*\*60 秒\*\*/.test(DOC),
+  ok(/满 (\*\*)?20 秒(\*\*)?[，,]?进入深睡流程/.test(DOC) &&
+     /从熄屏算起满 (\*\*)?60 秒/.test(DOC) && !/再满 (\*\*)?60 秒/.test(DOC),
      '深睡文档时序与代码一致：20 秒进流程、熄屏起 60 秒 force-idle');
   ok(/ds_get\)\s+cmd_ds_get/.test(apiSrc) && /ds_state\)\s+cmd_ds_state/.test(apiSrc)
      && /ds_set\)\s+cmd_ds_set/.test(apiSrc)
@@ -4557,7 +4596,7 @@ console.log('\n== restart 不吊住调用者 ==');
   {
     const catconf = fs.readFileSync(MOD0 + '/app_categories.conf', 'utf8');
     ok(/^video_cpu_big=44$/m.test(catconf) && /^video_cpu_little=44$/m.test(catconf) &&
-       /^social_cpu_mid2=55$/m.test(catconf) && /^reading_cpu_mid=50$/m.test(catconf),
+       /^social_cpu_mid2=48$/m.test(catconf) && /^reading_cpu_mid=40$/m.test(catconf),
        '默认分类配置按四簇写入');
   }
   {

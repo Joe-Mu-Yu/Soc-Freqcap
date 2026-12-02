@@ -702,6 +702,38 @@ else
   ui_print "  自检通过：守护 $CHK"
 fi
 
+# ── 内置 App：模块装完顺手把界面装上（Kin 的做法）──
+# 安装期 pm 不一定可用（recovery 环境）；失败就排队，开机后由 service.sh 重试。
+install_app() {
+  APK="$MODPATH/soc_freqcap.apk"
+  [ -f "$APK" ] || { ui_print "  ⚠️ 模块里没有 soc_freqcap.apk，跳过 App 安装"; return 0; }
+  command -v pm >/dev/null 2>&1 || {
+    cp -af "$APK" "$MODPATH/soc_freqcap_pending.apk" 2>/dev/null
+    touch "$MODPATH/.apk_pending"
+    ui_print "  ℹ pm 不可用（recovery），已排队，开机会自动装"
+    return 0
+  }
+  ui_print "  安装内置 App…"
+  SIZE=$(wc -c < "$APK" 2>/dev/null)
+  RES=$(pm install -r -d -S "$SIZE" < "$APK" 2>&1) || RES=$(pm install -r -d "$APK" 2>&1)
+  case "$RES" in
+    *Success*)
+      ui_print "  ✓ App 安装成功"
+      rm -f "$MODPATH/.apk_pending" "$MODPATH/soc_freqcap_pending.apk" 2>/dev/null
+      ;;
+    *SIGNATURE*|*INCONSISTENT_CERTIFICATES*|*UPDATE_INCOMPATIBLE*)
+      ui_print "  ! 签名与已装版本不一致，保留原 App（数据不动）；"
+      ui_print "    要用模块内置版本，请先手动卸载旧 App 再刷一次模块。"
+      ;;
+    *)
+      cp -af "$APK" "$MODPATH/soc_freqcap_pending.apk" 2>/dev/null
+      touch "$MODPATH/.apk_pending"
+      ui_print "  ⚠️ 安装失败，已排队，开机会自动重试"
+      ;;
+  esac
+}
+install_app
+
 # 申请 KernelSU 热安装
 export MODULE_HOT_INSTALL_REQUEST=true
 export MODULE_HOT_RUN_SCRIPT=scripts/hotinstall.sh

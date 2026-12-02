@@ -983,7 +983,7 @@ int sf_test_main(void) {
   printf("\n== 窗口守护（下限贴着封顶时让路） ==\n");
   {
     /* 频点表读的是真文件：造一份 sysfs 形态的目录，直接跑守护里的函数，
-       而不是把 window_floor 抄一份——抄的那份验证不了线上行为。 */
+       而不是把 window_floor 抄一份，抄的那份验证不了线上行为。 */
     extern int mkdir(const char *, unsigned);
     char root[256], pdir[320], fp[400];
     int built = 0;
@@ -1309,7 +1309,7 @@ int sf_test_main(void) {
     /*
      * 直接跑守护的 assign_pct。它会调 snap_freq 去读
      * <dir>/scaling_available_frequencies，所以给每个 policy 造一份真节点，
-     * 而不是把分档逻辑抄一份 —— 抄的那份验证不了线上行为。
+     * 而不是把分档逻辑抄一份，抄的那份验证不了线上行为。
      */
     char root[256];
     snprintf(root, sizeof root, "/data/local/tmp/sf_tier_test");
@@ -1482,7 +1482,7 @@ int sf_test_main(void) {
        * split.both / split.gpu */
       sf_check(n == 16, "只收合法条目（注释/空行/越界/坏值/无点/带空格都跳过）", nb);
       /* 学习写回来的那条带来源标记（值后面跟 " #learn"）。截不掉就是整行被
-       * 当成坏值丢弃——表现是页面上明明列着一条档位，核心上却没戴帽，
+       * 当成坏值丢弃，表现是页面上明明列着一条档位，核心上却没戴帽，
        * 这是最难查的一种静默失效。 */
       sf_check(mode_lookup_cpu("com.learn.one", &pct) && pct == 75,
                "值后面的 #learn 注释被截掉，数字照样读出来", NULL);
@@ -1552,7 +1552,7 @@ int sf_test_main(void) {
 
       /* mtime 缓存：内容没变再读一次不能重新解析（每轮巡检都重读整个文件
        * 是白烧 I/O），内容变了必须重载（用户改档位要热生效，不重启守护）。
-       * 后半段靠 utimensat 把 mtime 明确往前推——不推的话同秒内写完再读，
+       * 后半段靠 utimensat 把 mtime 明确往前推，不推的话同秒内写完再读，
        * mtime 没变，这条断言就变成"看运气"。utimensat 失败要直接报红，
        * 不能悄悄跳过：跳过的用例和没写的用例是同一回事。 */
       n = load_app_modes_from(fp);
@@ -1576,7 +1576,7 @@ int sf_test_main(void) {
     }
 
     /* 没有这个文件是常态（用户还没设过任何档位），必须当"零条"而不是错。
-     * 这里不能再用 MODE_FILE 判——本机若真有用户数据，结果就取决于用户设没设过。
+     * 这里不能再用 MODE_FILE 判，本机若真有用户数据，结果就取决于用户设没设过。
      * 所以指到一个确定不存在的临时路径。 */
     {
       g_mode_stamp = 0;
@@ -1716,7 +1716,7 @@ int sf_test_main(void) {
   printf("\n== 档位切换要能强制生效（升档陷阱）==\n");
   {
     /* set_caps 的语义：app_pct>0 四档统一，0 回到 cfg 的分档。
-     * 关键是"从低档应用切到高档应用时 cap 必须真的变大"——
+     * 关键是"从低档应用切到高档应用时 cap 必须真的变大"，
      * 巡检的判断是 cur<=cap 就跳过，cap 没重算就永远停在旧值。 */
     struct policy tp[2];
     memset(tp, 0, sizeof tp);
@@ -2007,8 +2007,8 @@ int sf_test_main(void) {
     sf_check(s144 > s192, "越接近槽位 124 分越高（144 应赢过 192）", NULL);
     /* 64 和 192 离槽位一样远（d=60/68 都落在 q=4），分数应当相同。
        整数分值必然有平台，这条把平台本身记下来。
-       注意**不要**写成 s64 < s192：两个 5 比 5 是 false，
-       用例必红，而打分公式其实是对的——很容易让人回头去改本来没问题的
+       注意不要写成 s64 < s192：两个 5 比 5 是 false，
+       用例必红，而打分公式其实是对的，很容易让人回头去改本来没问题的
        那一段。分值是 1..9 的整数档，不是 w 的单调函数。 */
     sf_check(s64 == s192, "64 与 192 离槽位同样远，同分（分值是整数档位，不是单调函数）", NULL);
     /* 但"另一侧偏得更远就要更低"仍然要成立，否则上面那条
@@ -2024,7 +2024,7 @@ int sf_test_main(void) {
        碰到没有点号的条目名就 strcmp(NULL + 1, "png")，
        读地址 0x1 直接 SIGSEGV。而扫描循环对每个中央目录条目
        都调它、没有前置过滤，所以一条 "LICENSES" 就能让整个命令崩、
-       页面全色块——不是"少一张图"。
+       页面全色块，不是"少一张图"。
 
        三个实测样本的中央目录：5913 条里 7 条无点号、3227 条里 5 条、
        105 条里 2 条。LICENSES 这类位置很靠前，扫到就崩。 */
@@ -2044,12 +2044,12 @@ int sf_test_main(void) {
     /* 正常的必须还能收，否则上面几条会一起"通过" */
     sf_check(sf_test_score_name("res/mipmap-xxhdpi-v4/ic_launcher.png") > 10,
              "正常图标仍要收（防止上面的拒绝把功能一起否掉）", NULL);
-    /* 钉死**具体值**，不钉方向。
+    /* 钉死具体值，不钉方向。
        密度权重这三轮翻过两次（35+i → 39-i → 中间档最高），
        每次都只是"方向对不对"，改错了方向照样绿。
        xxhdpi 距槽位 124 最近 → 偏差 20 折算 1 分，基础分 39-1=38；
        i>=3 再 +1 = 39；文件名是 ic_launcher 再加 12 = 51。
-       钉成具体值之后，任何一次权重/分档改动都会立刻红——
+       钉成具体值之后，任何一次权重/分档改动都会立刻红，
        而这正是要的效果：改这些是有意的行为，得有人确认。 */
     sf_check(sf_test_score_name("res/mipmap-xxhdpi-v4/ic_launcher.png") == 51,
              "xxhdpi + launcher 文件名 = 51（权重与分档都钉死，改前必须确认）", NULL);
@@ -2058,7 +2058,7 @@ int sf_test_main(void) {
        自适应图标的包里 mipmap-xxhdpi/ 同时有 ic_launcher.png、
        ic_launcher_foreground.png、ic_launcher_background.png 三张。
        只按密度给分的话，三张同为最高分，再叠加"同分取字节小的"，
-       于是**稳定选中背景层**（它通常是三者里最小的一张纯色图）。
+       于是稳定选中背景层（它通常是三者里最小的一张纯色图）。
        真机表现：列表里出现一个纯色方块，用户说"图标取错了"。
        现在按文件名分主次：launcher 加 12，前景/背景层减 20。 */
     {
@@ -2087,7 +2087,7 @@ int sf_test_main(void) {
        同一个 mipmap-xxhdpi-v4/ 里还躺着一张 noticelogo.png。
        没有"按文件名分档"时两张同为最高分，
        再叠加"同分取字节小的"（noticelogo 23873 < app_icon 46217），
-       于是稳定选中 noticelogo —— 用户看到的就是一枚徽标而不是英雄头像。
+       于是稳定选中 noticelogo，用户看到的就是一枚徽标而不是英雄头像。
        这组用例用真名真字节数钉住这个场景。 */
     {
       int s_app   = sf_test_score_name("res/mipmap-xxhdpi-v4/app_icon.png");
@@ -2100,7 +2100,7 @@ int sf_test_main(void) {
       sf_check(s_app > s_loading,
                "app_icon 必须赢过 mipmap 里的小素材（broadcast_loading 只有 537B）", NULL);
       /* "noticelogo" 里含 logo 三个字母，但不是独立单词，
-         整词匹配不该给它加分——这条防的是把 has_word 退回 strstr。 */
+         整词匹配不该给它加分，这条防的是把 has_word 退回 strstr。 */
       sf_check(s_notice < 40,
                "noticelogo 不得因 \"logo\" 子串加分（整词匹配才算）", NULL);
     }
@@ -2132,7 +2132,7 @@ int sf_test_main(void) {
     sf_check(a.base == 20, "预热取前两个有效样本的最小值（20），不是尖峰 250", NULL);
 
     /* 2) 静置噪声：基线很低时，绝对增量不够就不许借
-          （这条防的是"只看倍数"—— 基线 5、当前 12 也是 2.4 倍） */
+          （这条防的是"只看倍数"， 基线 5、当前 12 也是 2.4 倍） */
     memset(&a, 0, sizeof a);
     adapt_apply(&a, &c, 5, 50000, 0, 100, 5);
     adapt_apply(&a, &c, 12, 50000, 0, 105, 5);
@@ -2331,7 +2331,7 @@ int sf_test_main(void) {
   }
 
   /* 大中央目录：名字/图标读取必须能走完"重读中央目录"这条路而不是崩溃。
-     不要求读出内容——测试 zip 里没有 manifest，读不到名字才是正常结果。 */
+     不要求读出内容，测试 zip 里没有 manifest，读不到名字才是正常结果。 */
   {
     char zp[128];
     snprintf(zp, sizeof zp, "/data/local/tmp/sf_bigcd_%d.zip", (int)getpid());
@@ -2476,7 +2476,7 @@ sf_algo_tests:
     csum[1] = 600;
     sf_check(cluster_max_load(csum, ccnt, 3) == 100,
              "六颗小核全忙=100%，空簇不参与", NULL);
-    /* 动态封顶：三档天花板（最优解 / 中间 / 地板）。 */
+    /* 动态封顶：两档天花板（最优解 / 中间档）。 */
     g_sup_level = 0; sf_check(sup_pct() == 100, "封顶档 0 = 最优解本身", NULL);
     {
       struct policy p;
@@ -2484,12 +2484,12 @@ sf_algo_tests:
       snprintf(p.dir, sizeof p.dir, "/data/local/tmp/sf_no_policy");
       p.hw_max = 4320000; p.hw_min = 1017600; p.cap = 1987200; p.tier = 0;
       int sv = g_sup_level, ss = cfg.sup_style;
-      cfg.sup_style = 1; g_sup_level = SUP_FLOOR_LV;
+      cfg.sup_style = 1; g_sup_level = SUP_MID_LV;
       long c1 = sup_cap_for(&p);
       cfg.sup_style = 0;
       long c2 = sup_cap_for(&p);
-      sf_check(c1 == p.cap && c2 == p.cap,
-               "动态地板不压 BIG：保留用户 46% 封顶", NULL);
+      sf_check(c1 == 1689120 && c2 == 1788480,
+               "中间档按风格给百分比：省电 85%、均衡 90%", NULL);
       g_sup_level = sv; cfg.sup_style = ss;
     }
     {
@@ -2502,10 +2502,10 @@ sf_algo_tests:
       FILE *f = fopen(fp, "w");
       if (f) { fputs("384000 556800 748800 960000 1152000 1363200 1555200 1785600 1958400\n", f); fclose(f); }
       p.hw_max = 1958400; p.hw_min = 384000; p.cap = 1958400; p.tier = 3;
-      cfg.sup_style = 0; g_sup_level = SUP_FLOOR_LV;
+      cfg.sup_style = 0; g_sup_level = SUP_MID_LV;
       long c = sup_cap_for(&p);
-      sf_check(f && c == 1785600,
-               "动态地板向上吸附：80% 的下一档是 1785600", NULL);
+      sf_check(f && c == 1555200,
+               "中间档向下吸附：90% 取到不高于它的频点", NULL);
       unlink(fp);
       g_sup_level = 0;
     }
@@ -2527,21 +2527,15 @@ sf_algo_tests:
     }
     cfg.sup_style = 0; g_sup_level = SUP_MID_LV;
     sf_check(sup_pct() == 90, "均衡中间档 = 90%", NULL);
-    g_sup_level = SUP_FLOOR_LV;
-    sf_check(sup_pct() == 80, "均衡风格地板 = 80%", NULL);
-    cfg.sup_style = 1; g_sup_level = SUP_MID_LV;
+    cfg.sup_style = 1;
     sf_check(sup_pct() == 85, "省电中间档 = 85%", NULL);
-    g_sup_level = SUP_FLOOR_LV;
-    sf_check(sup_pct() == 70, "省电风格地板 = 70%", NULL);
-    /* 附加层 profile：bal 0/1/2；sav 0 档也进均衡组，1/2 进省电组。 */
+    /* 附加层 profile：bal 跟档位；sav 两档都进中间组。 */
     cfg.sup_style = 0; g_sup_level = 0;
     sf_check(sup_profile_level() == 0, "bal 0 档 profile=0", NULL);
     g_sup_level = 1; sf_check(sup_profile_level() == 1, "bal 中间档 profile=1", NULL);
-    g_sup_level = 2; sf_check(sup_profile_level() == 2, "bal 地板档 profile=2", NULL);
     cfg.sup_style = 1; g_sup_level = 0;
-    sf_check(sup_profile_level() == 1, "sav 0 档也走均衡组 profile=1", NULL);
-    g_sup_level = 1; sf_check(sup_profile_level() == 2, "sav 中间档 profile=2", NULL);
-    g_sup_level = 2; sf_check(sup_profile_level() == 2, "sav 地板档 profile=2", NULL);
+    sf_check(sup_profile_level() == 1, "sav 0 档也走中间组 profile=1", NULL);
+    g_sup_level = 1; sf_check(sup_profile_level() == 1, "sav 中间档 profile=1", NULL);
     cfg.sup_style = 0; g_sup_level = 0;
     /* 工作点参数行解析：level/tier/参数/数值，非法 level/tier 与非数字值拒绝。 */
     {
@@ -2682,12 +2676,9 @@ sf_algo_tests:
                "动态 cpuset：玄戒 O3 2+4+4 只排除两颗超大核", NULL);
     }
     sf_check(g_sup_umax_nodes[0].optimal == 85 && g_sup_umax_nodes[0].mid == 70 &&
-             g_sup_umax_nodes[0].floor == 60 &&
              g_sup_umax_nodes[1].optimal == 65 && g_sup_umax_nodes[1].mid == 50 &&
-             g_sup_umax_nodes[1].floor == 40 &&
-             g_sup_umax_nodes[2].optimal == 45 && g_sup_umax_nodes[2].mid == 30 &&
-             g_sup_umax_nodes[2].floor == 20,
-             "uclamp.max 三档 = 85/65/45、70/50/30、60/40/20", NULL);
+             g_sup_umax_nodes[2].optimal == 45 && g_sup_umax_nodes[2].mid == 30,
+             "uclamp.max 两档 = 85/65/45、70/50/30", NULL);
     sf_check(uclamp_scale_of_text("max") == 100 &&
              uclamp_scale_of_text("50.00") == 100 &&
              uclamp_scale_of_text("1024") == 1024 &&

@@ -9,17 +9,17 @@
 关闭时守护不启动，不碰任何系统 Doze 设置。打开后由 `service.sh` 拉起独立守护，
 暂停模块会先让它退出并还原。
 
-## 时序（对齐 LSPDoze 的 DeepDoze）
+## 时序（对齐 AOSP DeepDoze）
 
 1. 熄屏、没在充电，满 **20 秒**进入深睡流程。
-2. 从熄屏算起满 **60 秒**：执行 `cmd deviceidle force-idle deep`；失败补发 `dumpsys` 兼容命令。
+2. 从熄屏算起满 60 秒：执行 `cmd deviceidle force-idle deep`；失败补发 `dumpsys` 兼容命令。
 3. 收口后按 **1、5、30、60 分钟**复查一次 `dumpsys deviceidle get deep`：
    - 还在 `IDLE`：只排下一次；
    - 掉出来了（来电、闹钟、系统自己退出）：**立刻重新收口**。
      这条"拦截所有退出"恒开，没有开关；走完 60 分钟那一档之后每 60 分钟一次。
 4. 亮屏或插电：撤掉临时白名单、`unforce`（只在本次真的 force-idle 过时才发），退出。
 
-维护轮会跟着复查点缩短——不然 5 分钟的维护轮会把 1 分钟那次复查直接睡过去。
+维护轮会跟着复查点缩短，不然 5 分钟的维护轮会把 1 分钟那次复查直接睡过去。
 
 闹钟前 30 分钟不收口（Doze 会把闹钟广播压到维护窗口，和"准点响"冲突）；
 被挡下时每 60 秒重试一次，闹钟窗口过了下一轮补上。
@@ -43,44 +43,44 @@
 （默认已经 allow 的不动，退出按账本还原）；深睡期间每 5 分钟复查一次白名单，
 被系统清掉的条目会自动补回。
 
-**微信/QQ 仍然延迟**：
+微信/QQ 仍然延迟：
 1. 先看深睡日志有没有「深睡白名单未生效」；
 2. 到系统设置 → 电池 → 应用，把微信设为「无限制」；
 3. 如果系统仍压，关掉深睡总开关做对照（白名单会保留在系统里），
    再用 `dumpsys deviceidle whitelist | grep tencent` 确认它确实在白名单。
 
-`doze=` / `appops=` / `freeze=` 这几个旧键写进配置不会报错，但**不生效**——
+`doze=` / `appops=` / `freeze=` 这几个旧键写进配置不会报错，但**不生效**，
 对应的功能已经移除或合并进总开关了。
 
-## 为什么只有一个 Doze 总开关
+## 只剩一个 Doze 开关
 
 以前页面上并排两个都叫 Doze 的开关（自动深度睡眠 / Doze 收口）。冻结移除之后，
 关掉 Doze 等于让整个功能空转，留着只会让人不知道该开哪个，所以合成一个。
 
-## 能力边界（重要）
+## 能力边界
 
-LSPDoze 的 **DeepSleep**（`com.oplus.deepsleep.ControllerCenter`）是 LSPosed 注入
-`com.oplus.battery` 进程、hook 私有方法来"进入并赖着不走"的。KernelSU 的 shell 模块
-**没有 Java 层 hook 能力**，既读不到那个状态机，也拦不住 ROM 自己的退出。
+`com.oplus.deepsleep.ControllerCenter` 那套 DeepSleep 是 ROM 的私有实现，要靠注入
+`com.oplus.battery` 进程、hook 私有方法才能进去并赖着不走。本模块在 shell 层运行，
+没有 hook 能力，既读不到那个状态机，也拦不住 ROM 自己退出。
 
-所以本模块只做 **DeepDoze**（AOSP Doze 加速）这一半，并且是纯 shell 实现：
+所以这里只做 AOSP 那一半（Doze 收口加速），纯 shell 实现。下面几件事明确不做：
 
-- 不做「联动省电模式」——会把 `Settings.Global low_power` 置 1，和常亮 AOD 冲突；
-- 不做「强制 UID 断网」——那是 OPPO 深睡内部的白名单列表，shell 里无法安全模拟；
-- 不做「拦截 ROM 断网」——没有 hook 点；
-- 不做「备用进入方案」——同样是 OPPO 私有的第二套进入路径。
+- 联动省电模式：会把 `Settings.Global low_power` 置 1，跟常亮 AOD 冲突
+- 强制 UID 断网：那是 ROM 深睡内部的白名单，shell 里没法安全模拟
+- 拦截 ROM 断网：没有 hook 点
+- 备用进入方案：同样是 ROM 私有的第二套进入路径
 
-要完整复刻 DeepSleep，需要另做一个 LSPosed 模块（hook 目标与报告里列的一致）。
+要完整复刻 DeepSleep，得在 Java 层做注入，超出这个模块的范围。
 
 ## 其它约束
 
 - **熄屏巡检不拿 system_server 当轮询接口**：亮屏判定先读背光/blank 节点（一次 `cat`），
   节点说灭时最多每 60 秒让 `dumpsys power` 复核一次；媒体 5 分钟、唤醒数 15 分钟才读一次。
-- **深睡激活后不再 2 秒轮询**：阻塞等 `logcat -b events -s screen_toggled`，
+- 深睡激活后不再 2 秒轮询：阻塞等 `logcat -b events -s screen_toggled`，
   亮屏瞬间就醒；平时最长 5 分钟醒一次做维护（复查点临近时自动缩短）。
   logcat 事件不可用时退回 30 秒定时。
 - 每个 `dumpsys` 都套 `timeout`，卡住最多丢一轮，不会挂死守护。
-- **游戏在前台时不进深睡**：主守护状态里 `game_pkg` 和 `fg` 是同一个包时（典型是熄屏挂机），
+- 游戏在前台时不进深睡：主守护状态里 `game_pkg` 和 `fg` 是同一个包时（典型是熄屏挂机），
   只记一行日志、不收口。Doze 会把游戏挂住，系统也会把这段功耗记进空闲/待机。
 - 个别 ROM 的亮度节点在亮屏时也报 0：连续 3 次和 `dumpsys power` 对不上就停用节点，
   改成直接问系统（日志里会写一行）。
@@ -90,7 +90,7 @@ LSPDoze 的 **DeepSleep**（`com.oplus.deepsleep.ControllerCenter`）是 LSPosed
 ## 旧版本留下的冻结
 
 升级上来的机器可能有旧账本（`run/freeze.saved`）或残留的 `socfreq_ds` 冻结组。
-`service.sh` 每次开机都会**无条件**做一次解冻清理——深睡开关关着也做，
+`service.sh` 每次开机都会**无条件**做一次解冻清理，深睡开关关着也做，
 因为"把别人冻住的解开"和"要不要深睡"是两件事。
 清理只解冻，不会再冻任何进程。
 

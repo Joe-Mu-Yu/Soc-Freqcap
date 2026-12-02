@@ -87,7 +87,7 @@ body{
   padding:0 0 calc(104px + env(safe-area-inset-bottom)); -webkit-font-smoothing:antialiased;
   transition:background-color .3s ease,color .3s ease;
 }
-.wrap{max-width:680px;margin:0 auto;padding:16px}
+.wrap{max-width:680px;margin:0 auto;padding:16px;padding-top:calc(16px + env(safe-area-inset-top,0px))}
 
 /* 头部：左边品牌（图标 + 标题），右边主题开关 */
 header{display:flex;align-items:center;gap:12px;padding:22px 4px 18px}
@@ -743,7 +743,7 @@ button{min-height:44px}
      · 只有两层：内容层（文字/列表/卡片/背景）和功能层（标签栏、工具栏、
        返回条、浮层）。Liquid Glass 只属于功能层。
      · "Glass on app backgrounds, cards, list rows, or content containers
-       is a defect." —— 卡片上玻璃是缺陷，不是风格。
+       is a defect."，卡片上玻璃是缺陷，不是风格。
      · 内容层需要厚度时用标准材质（standard materials），不是玻璃。
      · 玻璃面数量要克制；同一屏超过几个自定义玻璃面就是缺陷。
      · 必须响应 Reduce Transparency / Increase Contrast / Reduce Motion。
@@ -756,7 +756,7 @@ button{min-height:44px}
      瞬时交互 = 滑杆钮、开关钮在按下的那一刻才起高光（HIG 允许的例外）。
 
    副作用正好是我们要的：一屏最多 4 个玻璃面，且都在固定位置上，
-   滚动时不需要重算模糊 —— 比上一版更快。
+   滚动时不需要重算模糊，比上一版更快。
    ══════════════════════════════════════════════════════════════════ */
 
 /* ── 1. 令牌 ─────────────────────────────────────────────────── */
@@ -855,7 +855,7 @@ button{min-height:44px}
 
 /* ── 3. 内容层：标准材质 ──────────────────────────────────────── */
 /* 卡片、瓦片、数值格、日志：实色 + 1px 细边 + 两层投影。
-   没有模糊、没有折射边、没有流动高光 —— 那是功能层的语言。 */
+   没有模糊、没有折射边、没有流动高光，那是功能层的语言。 */
 [data-style="glass"] .card,
 [data-style="glass"] .hero,
 [data-style="glass"] .tile,
@@ -1265,8 +1265,7 @@ html.lg-pause .beat{animation-play-state:paused}
   [data-style="glass"] .toast{background:var(--sf)}
 }
 
-/* 安全区：viewport-fit=cover 时别顶到刘海下面 */
-[data-style="glass"] .wrap{padding-top:calc(16px + env(safe-area-inset-top,0px))}
+/* 安全区：viewport-fit=cover 时别顶到刘海下面（全屏后由基础规则统一处理） */
 
 /* 点按不再等 300ms */
 [data-style="glass"] button,
@@ -1329,7 +1328,7 @@ html.lg-pause .beat{animation-play-state:paused}
     </div>
     <div class="htxt">
       <h1>Soc智能限频</h1>
-      <div class="sub">梦笙Mess1on &amp; Ktwo · <span id="ver">V2.5 Beta2</span></div>
+      <div class="sub">梦笙Mess1on &amp; Ktwo · <span id="ver">V2.5 Beta5</span></div>
     </div>
   </div>
   <!-- 主题开关：太阳=浅色，月亮=深色。点一下就换，选中哪个存到本地。 -->
@@ -1361,7 +1360,7 @@ html.lg-pause .beat{animation-play-state:paused}
       <span class="chip pause" id="pbadge" style="display:none">已暂停</span>
     </div>
     <!-- 实时偏移那一行：谁在动、动多少、依据是什么。
-         只写"当前封顶"不够 —— 温控压了 10% 时，用户必须能看出那不是滑杆的值。 -->
+         只写"当前封顶"不够，温控压了 10% 时，用户必须能看出那不是滑杆的值。 -->
     <div class="hint" id="adapt-line" style="display:none;margin-top:6px"></div>
     <div class="hero-body">
       <div class="hero-soc" id="soc-home">检测到你的 SoC：—</div>
@@ -1372,7 +1371,7 @@ html.lg-pause .beat{animation-play-state:paused}
       <div class="hero-foot">
         <span>桥接 <b id="m-bridge">—</b></span>
         <span class="sep">·</span>
-        <span>守护 <b id="ver2">V2.5 Beta2</b></span>
+        <span>守护 <b id="ver2">V2.5 Beta5</b></span>
       </div>
     </div>
   </div>
@@ -1455,6 +1454,7 @@ html.lg-pause .beat{animation-play-state:paused}
     <button class="tile" onclick="go('cap')"><span class="ti"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a7 9 0 0 1 4 9l-2 4h-4l-2-4a7 9 0 0 1 4-9z"/><path d="M10 14l-3 4 2.5-1.5"/><path d="M14 14l3 4-2.5-1.5"/><path d="M13.4 9A1.4 1.4 0 1 1 10.6 9A1.4 1.4 0 1 1 13.4 9Z"/><path d="M12 17v4"/></svg></span><span class="tt">CPU / GPU 封顶</span><span class="td">四档百分比 · GPU 封顶 · 禁止 GPU Boost</span></button>
     <button class="tile" onclick="go('adapt')"><span class="ti"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12a6 6 0 1 1 2 4.5"/><path d="M6 8v4h4"/></svg></span><span class="tt">实时偏移</span><span class="td">插电 / 低电 / 发热 / 卡顿 四组</span></button>
     <button class="tile" onclick="go('patrol')"><span class="ti"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z"/><path d="M12 7v5l3 2"/></svg></span><span class="tt">巡检与宽限</span><span class="td">巡检间隔 · 游戏宽限 · 开机满血 · 调速器</span></button>
+    <button class="tile" onclick="go('limiter')"><span class="ti"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V9"/><path d="M9 18V5"/><path d="M14 18v-6"/><path d="M19 18v-9"/><path d="M3 21h18"/></svg></span><span class="tt">辅助调速器</span><span class="td">按负载给每簇算上限 · 替代内核调速器</span></button>
     <button class="tile" onclick="go('boost')"><span class="ti"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></span><span class="tt">Boost 与压制</span><span class="td">CPU/GPU Boost · 动态封顶</span></button>
   </div>
   <div class="secttl">Doze 睡眠</div>
@@ -1632,7 +1632,7 @@ html.lg-pause .beat{animation-play-state:paused}
     <h2><svg class="ico" viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg>动态封顶</h2>
     <div class="hint">亮屏按负载收放天花板；游戏、满血、熄屏、插电暂停。</div>
     <details class="more"><summary>具体压制项</summary>
-      <div class="hint">频率三档 + 静置压下限；uclamp.max/cpuset/hispeed 按档切换，刻度自适应。</div>
+      <div class="hint">频率两档（最优解 / 中间档）；uclamp.max/cpuset/hispeed 按档切换，刻度自适应。</div>
     </details>
     <div class="row">
       <div class="lbl"><b>动态封顶</b><span>低载时逐档收天花板，高载再放回。</span></div>
@@ -1690,6 +1690,7 @@ html.lg-pause .beat{animation-play-state:paused}
   </div>
   <div class="card">
     <div class="ttl"><b>高级选项</b><span>默认值即推荐值；改动会立刻写进配置并重启守护</span></div>
+    <details class="more"><summary>展开高级选项</summary>
     <div class="row">
       <div class="lbl"><b>相机保持</b><span>相机在前台时封顶软钳到本机峰值 ×80%，够 4K60 不冲满。</span></div>
       <label class="sw"><input type="checkbox" id="camera_hold" onchange="pv('camera_hold')"><i></i></label>
@@ -1769,8 +1770,9 @@ html.lg-pause .beat{animation-play-state:paused}
       <div class="slider"><input type="range" id="idle_uclamp" min="0" max="100" step="2" oninput="pv('idle_uclamp')"></div>
       <div class="pct" id="idle_uclamp_v">18</div>
     </div>
+    </details>
   </div>
-  <div class="card">
+<div class="card">
     <div class="ttl"><b>学习画像</b><span>12 桶 = 6 时段 × 工作日/周末；颜色越暖 = 越省电（alpha 越高）</span></div>
     <div id="lrn-grid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;padding:4px 0"></div>
     <div class="hint" id="lrn-stat">未积累会话</div>
@@ -1842,6 +1844,40 @@ html.lg-pause .beat{animation-play-state:paused}
     </div>
     <div class="log" id="full-log" style="max-height:52vh"></div>
   </div>
+</div>
+<div class="pg" id="p-limiter">
+  <div class="subhd"><button class="back" onclick="go('func')">‹</button><b>辅助调速器</b></div>
+<div class="card">
+  <h2><svg class="ico" viewBox="0 0 24 24"><path d="M4 18V9"/><path d="M9 18V5"/><path d="M14 18v-6"/><path d="M19 18v-9"/><path d="M3 21h18"/></svg>作用范围</h2>
+  <div class="row">
+    <div class="lbl"><b>在 APP 中启用</b><span>亮屏常态下接管频率上限</span></div>
+    <label class="sw"><input type="checkbox" id="lim_apps" onchange="pv('lim_apps')"><i></i></label>
+  </div>
+  <div class="row">
+    <div class="lbl"><b>在游戏中启用</b><span>关掉则游戏里交还系统</span></div>
+    <label class="sw"><input type="checkbox" id="lim_games" onchange="pv('lim_games')"><i></i></label>
+  </div>
+</div>
+<div class="card">
+  <h2><svg class="ico" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>偏好</h2>
+  <div class="row">
+    <div class="lbl"><b>负载计算方法</b><span>perf 最准，打不开自动退回 stat</span></div>
+    <div id="lim_sample" style="flex:0 0 210px"></div>
+  </div>
+  <div class="hint">频率上限 = 需求频率 + 固定余量。余量按每簇硬件上限自动给（约 8%，高频段减半），换任何 SoC 都不用调。低载不参与，把上限交还系统。</div>
+</div>
+<div class="card">
+  <h2><svg class="ico" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>实时</h2>
+  <div class="hint" id="lim_live">—（亮屏常态下每秒刷新）</div>
+  <div class="hint">1 秒一拍。满血应用、熄屏、插电不封顶时始终交还系统，不参与。</div>
+</div>
+<div class="card">
+  <h2><svg class="ico" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>保存</h2>
+  <div class="btns">
+    <button class="pri" onclick="saveAll()">保存并生效</button>
+    <button onclick="loadConf()">放弃修改</button>
+  </div>
+</div>
 </div>
 <div class="pg" id="p-patrol">
   <div class="subhd"><button class="back" onclick="go('func')">‹</button><b>巡检与宽限</b></div>
@@ -2035,12 +2071,11 @@ html.lg-pause .beat{animation-play-state:paused}
 
   <div class="card">
     <h2><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg>维护</h2>
-    <div class="hint">停止并恢复可临时关闭限频；暂停后看门狗不再拉起守护</div>
+    <div class="hint">暂停会先还原被改过的节点再退出；恢复会重新拉起守护</div>
     <div class="btns">
       <button onclick="ctl('restart')">重启守护</button>
-      <button onclick="ctl('pause')">暂停</button>
+      <button onclick="ctl('pause')">暂停（还原并停止）</button>
       <button onclick="ctl('resume')">恢复</button>
-      <button class="dan" onclick="ctl('stop')">停止并恢复</button>
       <button onclick="ctl('safemode_off')">退出安全模式</button>
       <button class="dan" id="reset-all" onclick="resetAll()">恢复全部默认</button>
     </div>
@@ -2102,6 +2137,10 @@ function readTheme(){
 function applyTheme(mode){
   const m = (mode === 'dark') ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', m);
+  /* 状态栏图标要跟着主题走：深色页配浅色图标，否则系统时间/电量是黑的看不见 */
+  try{
+    if(window.SOC_APP_NATIVE && SOC_APP_NATIVE.setDark) SOC_APP_NATIVE.setDark(m === 'dark' ? 1 : 0);
+  }catch(e){}
   // 系统滚动条和输入控件也跟着换，不然深色页里会留一条亮色滚动条
   const c = document.querySelector('meta[name="color-scheme"]');
   if(c) c.setAttribute('content', m);
@@ -2280,7 +2319,7 @@ async function api(){
           const at = p.m.index + p.m[0].length;
           return { errno: r.errno, stderr: r.stderr, stdout: r.stdout.slice(at) };
         }
-        // 重试完仍没有 @@ROOT：先看桥是不是真的没注入 —— WebView 冷启动
+        // 重试完仍没有 @@ROOT：先看桥是不是真的没注入，WebView 冷启动
         if(bridgeName() === '无'){
           setDead('nobridge');
           throw new Error('管理器没有向页面注入 root 调用接口');
@@ -2438,7 +2477,7 @@ function paintTierCores(s){
       const raw = s['coretier_' + o.k];
       const ids = raw ? raw.split(',').filter(x=>/^\d+$/.test(x)).map(Number) : [];
       if(!ids.length){
-        // 守护明确报这一行为空 —— 本机没这一档（m==2 只有 BIG/LITTLE，
+        // 守护明确报这一行为空，本机没这一档（m==2 只有 BIG/LITTLE，
         absent = true;
         el.textContent = '（未检测到）';
       } else {
@@ -3140,6 +3179,16 @@ async function loadStatus(){
     const s = parse(await api('status'));
     statusFail = 0;
     lastSt = s;
+    {
+      const lv = document.getElementById('lim_live');
+      if (lv) {
+        const ft = (hz) => hz > 0 ? (hz / 1000000).toFixed(2) + 'G' : '—';
+        if (s.lim !== '1') lv.textContent = '未启用';
+        else lv.textContent = '采集 ' + (s.lmsrc || '—') +
+                            '　M 簇 ' + (s.liml0 || '0') + '% → ' + ft(+s.limt0 || 0) +
+                            '　大核 ' + (s.liml1 || '0') + '% → ' + ft(+s.limt1 || 0);
+      }
+    }
     const st = s.state || 'unknown';
     const b = document.getElementById('badge');
     const t = document.getElementById('btxt');
@@ -3576,6 +3625,20 @@ async function loadConf(){
     const gbo = document.getElementById('gpu_boost_off');
     gbo.checked = c.GPU_BOOST_OFF !== '0'; pv('gpu_boost_off');
     document.getElementById('suppress').checked = c.SUPPRESS === '1'; pv('suppress');
+    /* 辅助调速器 */
+    const _limA = document.getElementById('lim_apps');
+    if (_limA) _limA.checked = c.LIMITER_APPS !== '0';
+    const _limG = document.getElementById('lim_games');
+    if (_limG) _limG.checked = c.LIMITER_GAMES === '1';
+    const _limS = document.getElementById('lim_sample');
+    if (_limS && !_limS.children.length) {
+      const w = ddEl([['1','/proc/stat'],['2','/proc/schedstat'],['3','perf event']],
+                     c.LIMITER_SAMPLE || '1', '');
+      w.id = 'lim_sample';
+      w.style.flex = '0 0 210px';
+      w.onchange = () => pv('lim_sample');
+      _limS.parentNode.replaceChild(w, _limS);
+    }
     const bm = document.getElementById('big_min');
     bm.checked = c.BIG_MIN === '1'; pv('big_min');
     const bo = document.getElementById('big_offline');
@@ -3715,7 +3778,7 @@ function buildPresetSelects(){
     segInto(host, opts, FUNC_PRESETS[k].opts[0].v, () => applyPreset(k));
   }
   /* 学习偏好：只影响建议的方向/门槛，不写实时策略。 */
-  /* 调度策略：两档，短标签，fill 均分。默认 cap —— 和守护的默认值一致， */
+  /* 调度策略：两档，短标签，fill 均分。默认 cap，和守护的默认值一致， */
   const stg = document.getElementById('p-strategy');
   if(stg && !stg.children.length){
     stg.classList.add('seg', 'fill');
@@ -3867,6 +3930,18 @@ async function saveAll(){
     }
     const wp2 = document.getElementById('wifi_ps');
     if (wp2) pairs.push(['WIFI_PS', wp2.value]);
+    if (document.getElementById('lim_apps') && document.getElementById('lim_games')) {
+      /* 没有总开关：任一个作用域开着就算启用 */
+      const _on = document.getElementById('lim_apps').checked ||
+                  document.getElementById('lim_games').checked;
+      pairs.push(['LIMITER', _on ? '1' : '0']);
+    }
+    if (document.getElementById('lim_apps'))
+      pairs.push(['LIMITER_APPS', document.getElementById('lim_apps').checked ? '1' : '0']);
+    if (document.getElementById('lim_games'))
+      pairs.push(['LIMITER_GAMES', document.getElementById('lim_games').checked ? '1' : '0']);
+    if (document.getElementById('lim_sample'))
+      pairs.push(['LIMITER_SAMPLE', document.getElementById('lim_sample').value]);
     pairs.push(['INTERVAL', document.getElementById('interval').value]);
     pairs.push(['GAME_GRACE_SEC', document.getElementById('grace').value]);
     pairs.push(['BOOT_FULL_S', document.getElementById('boot_full').value]);
@@ -3944,7 +4019,7 @@ const hueOf = pkg => {
   return h;
 };
 function makeIconEl(p){
-  // 先放色块占位，图标取到了再换掉——没有图也不留空洞
+  // 先放色块占位，图标取到了再换掉，没有图也不留空洞
   const ph = document.createElement('div');
   ph.className = 'ico ph';
   ph.style.setProperty('--h', hueOf(p));
@@ -4798,7 +4873,7 @@ async function loadApps(forceAll){
     renderDsPicker();
   }catch(e){
     if(my !== appsSeq) return;
-    /* 已经读到列表却在渲染阶段抛错时，别说成"读不到应用"——两种问题的排查方向完全不同。 */
+    /* 已经读到列表却在渲染阶段抛错时，别说成"读不到应用"，两种问题的排查方向完全不同。 */
     const had = (APPS && APPS.length) || (APPS_MODE && APPS_MODE.length);
     APPS = []; APPS_MODE = [];
     const msg = String(e.message || e).replace(/[<>]/g,'');
@@ -5199,6 +5274,10 @@ function renderDsPicker(){
 }
 
 /* 维护 */
+function redeployPayload(){
+  if(!window.SOC_APP_NATIVE || !SOC_APP_NATIVE.redeploy){ toast('当前环境不支持', true); return; }
+  SOC_APP_NATIVE.redeploy();
+}
 async function ctl(cmd){
   try{
     await api(cmd);
@@ -5310,8 +5389,9 @@ async function importConf(){
 
 async function loadAbout(){
   // 模块信息在一次 WebUI 会话里不会变：重进关于页直接画上次的结果，
+  // 但「无障碍权限」是外部状态（用户可能刚去系统设置里开过），每次现算。
   const box = document.getElementById('about');
-  if(loadAbout.cache){ box.innerHTML = loadAbout.cache; return; }
+  if(loadAbout.cache){ box.innerHTML = loadAbout.cache + accRowFn(); return; }
   try{
     const out = await api('about');
     let body;
@@ -5348,8 +5428,32 @@ async function loadAbout(){
     // 图标取图状态：色块看不出是没装、资源名被缩短还是解不开，
     html += iconRow(out);
     loadAbout.cache = html;
-    box.innerHTML = html;
+    box.innerHTML = html + accRowFn();
   }catch(e){ toast(e.message, true); }
+}
+
+/* 无障碍权限（游戏识别）：只有 APK 版有原生桥接，模块版整行不出现。
+   开着的显示绿色「检测到」；没开显示红色「进入设置」，点一下直接跳到
+   系统的无障碍页面，用户不用自己翻三层菜单。 */
+function accRowFn(){
+  if(typeof SOC_APP_NATIVE === 'undefined' || !SOC_APP_NATIVE ||
+     typeof SOC_APP_NATIVE.accEnabled !== 'function') return '';
+  let on = false;
+  try{ on = !!SOC_APP_NATIVE.accEnabled(); }catch(e){ on = false; }
+  // 颜色走内联 var()：液态玻璃那套对 .kv .v 有自己的配色，.ok/.bad 会被盖掉
+  if(on){
+    return '<div class="kv" style="margin-bottom:7px"><div class="k">无障碍权限</div>' +
+           '<div class="v" style="color:var(--ok);font-weight:600">检测到</div></div>';
+  }
+  // 用 div + onclick 而不是 <a href="javascript:;">：WebView 里 <a> 的空 href
+  // 在部分 ROM 上会被当成导航拦截，点了没反应。
+  return '<div class="kv" onclick="accOpen()" style="margin-bottom:7px;cursor:pointer">' +
+         '<div class="k">无障碍权限</div>' +
+         '<div class="v" style="color:var(--err);font-weight:600">进入设置</div></div>';
+}
+function accOpen(){
+  try{ SOC_APP_NATIVE.openAccSettings(); }
+  catch(e){ toast('当前环境打不开系统设置', true); }
 }
 
 /* 芯片适配 */
@@ -5451,8 +5555,8 @@ function paintStrategy(v){
   }
   const tip = document.getElementById('strat-tip');
   if(tip) tip.textContent = smart
-    ? '当前：智能 —— 六态状态机按负载给目标，百分比只当天花板'
-    : '当前：限频 —— 按四档百分比固定封顶';
+    ? '当前：智能，六态状态机按负载给目标，百分比只当天花板'
+    : '当前：限频，按四档百分比固定封顶';
   const supHint = document.getElementById('sup-smart-hint');
   if(supHint) supHint.style.display = smart ? '' : 'none';
   const badge = document.getElementById('strat-badge');
@@ -5640,7 +5744,7 @@ function go(p, opts){
   const after = (fn)=>{ let done = false; const run = ()=>{ if(done) return; done = true; fn(); };
     requestAnimationFrame(()=>setTimeout(run, 0)); setTimeout(run, 40); };
   after(()=>{
-    if(p==='cap'||p==='strat'||p==='patrol'||p==='adapt'||p==='boost'){
+    if(p==='cap'||p==='strat'||p==='patrol'||p==='adapt'||p==='boost'||p==='limiter'){
       if(!navFresh(p)){ loadConf(); markNav(p); }
     }
     if(p==='cap' && !navFresh('cap-cores')){ loadCores(); markNav('cap-cores'); }
