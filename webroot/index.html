@@ -800,6 +800,7 @@ var store = {
   conf: {}, status: {}, preset: {}, routes: {}, icons: {}, labels: {},
   ready: false, paused: false
 };
+var DEMO = false;
 
 function refreshConf() {
   return api('conf_get').then(function (t) { store.conf = parseKV(t); return store.conf; });
@@ -838,6 +839,14 @@ function commit(patch, opts) {
     pending[k] = String(patch[k]);
   }
   applyLocal(patch);
+  if (DEMO) {
+    for (var dk in patch) store.conf[dk] = String(patch[dk]);
+    renderScene();
+    renderStrength();
+    renderPolicy();
+    toast('预览模式：未写入模块');
+    return Promise.resolve();
+  }
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flush, 260);
   if (opts.now) flush();
@@ -1129,6 +1138,7 @@ function renderScene() {
 
 function applyScene(scene) {
   if (scene === 'custom') return;
+  if (DEMO) { toast('预览模式：场景未写入'); return; }
   if (scene === 'perf') {
     commit({
       CPU_PCT_BIG: 100, CPU_PCT_MID2: 100, CPU_PCT_MID: 100, CPU_PCT_LITTLE: 100,
@@ -2177,6 +2187,7 @@ function boot() {
   bindEvents();
 
   if (!hasBridge()) {
+    DEMO = true;
     seedDemo();
     store.ready = true;
     $('#pageSub').textContent = '预览模式 · 无 root 桥';
