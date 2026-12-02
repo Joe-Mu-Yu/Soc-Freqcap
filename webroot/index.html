@@ -1326,7 +1326,6 @@ var ADV_ENTRIES = [
   { id: 'fsm', label: '智能调度参数', hint: '包络、门限、驻留与学习' },
   { id: 'power', label: '温控与省电', hint: '温度、PSI、电量、调速器' },
   { id: 'sleep', label: '后台与休眠', hint: '熄屏策略、深睡、唤醒' },
-  { id: 'app', label: '应用策略', hint: '画像、分类、名单入口' },
   { id: 'diag', label: '诊断与日志', hint: '日志详细度、探测频率、导出' }
 ];
 
@@ -1539,6 +1538,33 @@ function renderApps() {
   if (appTab === 'cat') {
     add.hidden = true;
     empty.hidden = true;
+
+    var policy = el('div', 'card');
+    var ph = el('h2');
+    ph.style.cssText = 'font-size:15px;font-weight:650;padding:10px 0 6px';
+    ph.textContent = '全局策略';
+    policy.appendChild(ph);
+    policy.appendChild(makeRow(
+      '画像自动匹配', '未显式设置的应用落到「其他」档',
+      makeSwitch(store.conf.APP_PROFILE === '1', function (v) { setK('APP_PROFILE', v ? 1 : 0); })
+    ));
+    policy.appendChild(makeRow(
+      '相机保持', '相机在前台时软钳上限',
+      makeSwitch(store.conf.CAMERA_HOLD === '1', function (v) { setK('CAMERA_HOLD', v ? 1 : 0); })
+    ));
+    var camPct = el('input');
+    camPct.type = 'number';
+    camPct.min = 1; camPct.max = 100;
+    camPct.value = num(store.conf.CAMERA_HOLD_PCT, 85);
+    camPct.style.cssText = 'width:72px;height:34px;text-align:right;padding:0 8px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)';
+    camPct.onchange = function () {
+      var v = clamp(num(camPct.value, 85), 1, 100);
+      camPct.value = v;
+      setK('CAMERA_HOLD_PCT', v);
+    };
+    policy.appendChild(makeRow('相机上限', '百分比', camPct));
+    box.appendChild(policy);
+
     var cats = [
       { id: 'video', name: '视频' },
       { id: 'social', name: '社交' },
@@ -1791,12 +1817,7 @@ var ADV_GROUPS = {
     advDef('QUIET_NIGHT', '夜间静默', '夜间拉长巡检', 'switch'),
     advDef('QUIET_NIGHT_S', '夜间巡检', '秒', 'num', { min: 10, max: 3600 }),
     advDef('GAME_DND', '游戏免打扰', '进入游戏切仅优先', 'switch'),
-    advDef('CAMERA_HOLD', '相机保持', '相机前台软钳上限', 'switch'),
     advDef('GAME_CPUSET_FIX', '游戏 cpuset 修正', '修正游戏进程分组', 'switch')
-  ],
-  app: [
-    advDef('APP_PROFILE', '画像自动匹配', '未显式设置的落到其他档', 'switch'),
-    advDef('CAMERA_HOLD_PCT', '相机上限', '%', 'num', { min: 1, max: 100 })
   ],
   diag: [
     advDef('LOG_VERBOSE', '详细日志', '每拍记录档位与封顶', 'switch'),
