@@ -1359,7 +1359,8 @@ function renderSwitches() {
 }
 
 var ADV_ENTRIES = [
-  { id: 'fsm', label: '智能调度参数', hint: '包络、门限、驻留与学习' },
+  { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
+  { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
   { id: 'power', label: '温控与省电', hint: '温度、PSI、电量、调速器' },
   { id: 'sleep', label: '后台与休眠', hint: '熄屏策略、深睡、唤醒' },
   { id: 'diag', label: '诊断与日志', hint: '日志详细度、探测频率、导出' }
@@ -2086,23 +2087,17 @@ var ADV_GROUPS = {
     advDef('MIN_WINDOW_STEPS', '最小窗口步数', '压频窗口的最小步进', 'num', { min: 1, max: 100 })
   ],
   smart: [
-    advDef('STRATEGY', '调度策略', '固定封顶 / 六态智能', 'seg', { options: [['cap', '限频'], ['smart', '智能']] }, 'cap'),
-    advDef('FSM_BOUNDS', 'ASB/Kin 包络', '1 = 频阶曲线，0 = 百分比查表', 'switch', {}, 1),
-    advDef('FSM_ALPHA', '包络混合', '0 均衡 → 1000 省电', 'num', { min: 0, max: 1000 }, 0),
-    advDef('FSM_JOINT', '热受限联调', '热受限且 GPU≥90% 时削大核', 'switch', {}, 1),
-    advDef('FSM_LEARN', '会话学习', '按热/掉电信号漂移 alpha', 'switch', {}, 1),
-    advDef('FSM_LEARN_RATE', '学习率', '千分比，100 = 10%', 'num', { min: 1, max: 1000 }, 100),
-    advDef('FSM_CUR_HEAVY', '重载电流闸门', 'mA，放电才生效', 'num', { min: 0, max: 3000 }, 150),
-    advDef('FSM_CUR_MOD', '中载电流闸门', 'mA，放电才生效', 'num', { min: 0, max: 3000 }, 120),
-    advDef('FSM_TEMP_IN', '进入高温', '℃', 'num', { min: 40, max: 100 }, 54),
-    advDef('FSM_TEMP_OUT', '退出高温', '℃', 'num', { min: 35, max: 99 }, 48),
-    advDef('FSM_PSI_MOD', 'PSI 中载', '%', 'num', { min: 0, max: 100 }, 30),
-    advDef('FSM_PSI_HI', 'PSI 重载', '%', 'num', { min: 0, max: 100 }, 50),
-    advDef('FSM_SKIN_HI', '皮肤温上限', '℃', 'num', { min: 0, max: 120 }, 0),
-    advDef('FSM_SKIN_LO', '皮肤温回落', '℃', 'num', { min: 0, max: 120 }, 0),
-    advDef('FSM_ADPF_HI', 'ADPF 阈值', '', 'num', { min: 0, max: 100 }, 0),
-    advDef('FSM_HR_SOFT', '帧率软阈值', '%', 'num', { min: 1, max: 100 }, 70),
-    advDef('FSM_HR_HARD', '帧率硬阈值', '%', 'num', { min: 1, max: 100 }, 45)
+    advDef('STRATEGY', '自动模式', '智能 / 固定封顶', 'seg', { options: [['smart', '智能'], ['cap', '固定']] }, 'cap'),
+    advDef('FSM_BOUNDS', '主动调频', '开启六态实时调频', 'switch', {}, 1),
+    advDef('FSM_LEARN_RATE', '学习强度', '千分比，100 = 10%', 'num', { min: 10, max: 1000 }, 100),
+    advDef('FSM_ALPHA', '电池偏置', '往省电推的力度', 'num', { min: 0, max: 1000 }, 0),
+    advDef('FSM_TEMP_IN', '压频起始温度', '℃', 'num', { min: 40, max: 95 }, 54),
+    advDef('FSM_TEMP_OUT', '松手温度', '℃', 'num', { min: 35, max: 94 }, 48),
+    advDef('FSM_PSI_MOD', '卡顿补救阈值', 'PSI 达到该值提前抬频', 'num', { min: 0, max: 100 }, 30),
+    advDef('QUIET_NIGHT', '夜间安静', '夜间拉长巡检', 'switch', {}, 1),
+    advDef('QUIET_NIGHT_S', '夜间巡检间隔', '秒', 'num', { min: 10, max: 3600 }, 60),
+    advDef('BATT_LOW', '低电阈值', '%', 'num', { min: 1, max: 100 }, 15),
+    advDef('BATT_LOW_CUT', '低电降档', '%', 'num', { min: 0, max: 100 }, 30)
   ],
   fsm: [
     advDef('FSM_GAME_HINT', '游戏直接判定', '命中名单不再等 GPU 确认', 'switch', {}, 1),
@@ -2166,7 +2161,7 @@ function renderAdvGroup(id) {
 
   var back = el('button', 'btn ghost sm backbtn');
   back.type = 'button';
-  back.textContent = '‹ 返回调控';
+  back.textContent = '‹ 返回功能';
   back.onclick = function () {
     if (history.length > 1) history.back();
     else go('tune', { replace: true });
@@ -2226,16 +2221,30 @@ function renderAdvGroup(id) {
         return w;
       })();
     } else {
-      ctl = el('input');
-      ctl.type = 'number';
-      ctl.min = d.opt.min; ctl.max = d.opt.max;
-      ctl.value = num(v, d.opt.min || 0);
-      ctl.style.cssText = 'width:84px;height:34px;text-align:right;padding:0 8px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)';
-      ctl.onchange = function () {
-        var nv = clamp(num(ctl.value, d.opt.min || 0), d.opt.min || 0, d.opt.max || 9999);
-        ctl.value = nv;
+      var lo = d.opt.min || 0, hi = d.opt.max || 100;
+      ctl = el('div');
+      ctl.style.cssText = 'display:flex;align-items:center;gap:8px;flex:0 0 186px';
+      var rg = el('input');
+      rg.type = 'range';
+      rg.className = 'slider';
+      rg.min = lo; rg.max = hi; rg.step = d.opt.step || 1;
+      rg.value = clamp(num(v, lo), lo, hi);
+      rg.style.flex = '1';
+      var lab = el('b', null, rg.value);
+      lab.style.cssText = 'font-size:12px;min-width:38px;text-align:right;font-variant-numeric:tabular-nums';
+      rg.style.setProperty('--p', ((rg.value - lo) / (hi - lo) * 100) + '%');
+      rg.oninput = function () {
+        rg.style.setProperty('--p', ((rg.value - lo) / (hi - lo) * 100) + '%');
+        lab.textContent = rg.value;
+      };
+      rg.onchange = function () {
+        var nv = clamp(num(rg.value, lo), lo, hi);
+        rg.value = nv;
+        lab.textContent = nv;
         commitOne(d.k, nv);
       };
+      ctl.appendChild(rg);
+      ctl.appendChild(lab);
     }
     card.appendChild(makeRow(d.label, d.hint, ctl));
   });
