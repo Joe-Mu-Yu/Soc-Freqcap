@@ -424,8 +424,14 @@ if [ "$_bad" = 1 ]; then
   echo "      判断看 scaling_max_freq，不要拿 scaling_cur_freq 当上限。"
 fi
 
+# 管理器只在重启时处理模块目录：写 remove 标记，让 KSU/Magisk 自己删干净。
+# 从 WebUI 点"一键卸载"时不会经过管理器，没有这一步开机后模块还在。
+[ -d "$MODDIR" ] && touch "$MODDIR/remove" 2>/dev/null
+
 if [ "$_rem" = 1 ]; then
   echo "Soc智能限频：卸载完成，但有账本未还原（备份见上）"
+  echo "      重启后模块目录会被管理器删除"
 else
   echo "Soc智能限频：已恢复启动前状态"
+  echo "      重启后模块目录会被管理器删除"
 fi

@@ -1328,11 +1328,7 @@ html.lg-pause .beat{animation-play-state:paused}
     </div>
     <div class="htxt">
       <h1>Soc智能限频</h1>
-<<<<<<< HEAD
-      <div class="sub">梦笙Mess1on · <span id="ver">V2.5 Beta6</span></div>
-=======
-      <div class="sub">梦笙Mess1on &amp; Ktwo · <span id="ver">V2.5 Beta5</span></div>
->>>>>>> parent of 610ca49 (清除模块内的第三方署名与引用)
+      <div class="sub">梦笙Mess1on &amp; Ktwo · <span id="ver">V2.5 Beta6</span></div>
     </div>
   </div>
   <!-- 主题开关：太阳=浅色，月亮=深色。点一下就换，选中哪个存到本地。 -->
@@ -2048,6 +2044,13 @@ html.lg-pause .beat{animation-play-state:paused}
 
 <!-- 关于 -->
 <div class="pg" id="p-about">
+<div class="card">
+  <h2><svg class="ico" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>卸载</h2>
+  <div class="hint">会先停守护、按账本还原所有被改过的节点（频率上限、调速器、uclamp、cpuset、
+  超大核在线、深睡常量、GPU 限制），再删除模块目录和本 App。数据和名单一起清除。</div>
+  <div class="btns"><button class="dan" onclick="askUninstall()">一键卸载模块</button></div>
+</div>
+
   <div class="card">
     <h2><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>模块信息</h2>
     <div id="about"></div>
@@ -2212,6 +2215,21 @@ function mmBad(s, cmd){
 }
 
 /* 统一的回调式封装：无论哪个管理器，外部都拿到 {errno, stdout, stderr} */
+
+/* 一键卸载：两次确认后跑模块自带的 uninstall.sh（它会还原节点并删自己） */
+function askUninstall(){
+  if(!confirm('卸载模块？\n\n会先恢复官方调度（频率上限/调速器/uclamp/cpuset/超大核/GPU），\n再删除模块目录和本 App。')) return;
+  if(!confirm('再确认一次：\n\n卸载后需要重新刷入才能再限频，配置和游戏名单会一起删除。\n\n确定卸载？')) return;
+  const cmd = 'for d in /data/adb/modules/soc_freqcap /data/adb/ap/modules/soc_freqcap; do '
+            + '[ -f $d/uninstall.sh ] && sh $d/uninstall.sh keep && echo __DONE__ && exit 0; done; echo __NO__';
+  exec(cmd).then(r=>{
+    const out = (r && r.stdout) || '';
+    if(out.indexOf('__DONE__') >= 0) alert('已卸载，请重启手机完成清理');
+    else if(out.indexOf('__NO__') >= 0) alert('没找到模块的卸载脚本，请到管理器里卸载');
+    else alert('卸载过程有报错，输出：\n' + out.slice(-300));
+  });
+}
+
 function exec(cmd){
   return new Promise(res=>{
     let done = false;

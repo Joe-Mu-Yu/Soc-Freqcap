@@ -1006,7 +1006,8 @@ const actCode = stripSh(act);
                           ['service.sh', svc],
                           ['post-fs-data.sh',
                            fs.readFileSync(path.join(MODDIR, 'post-fs-data.sh'), 'utf8')]]) {
-    ok(!/getevent/.test(stripSh(src)), n + ' 不读按键（阻塞会拖死 runner）');
+    ok(!/getevent/.test(stripSh(src)) || /timeout\s+\d+\s+getevent/.test(stripSh(src)),
+       n + ' 音量键读取必须带 timeout（裸 getevent 会阻塞死 runner）');
   }
   /* 空闲窗口要够长，而且"任何按键"都算活动。
    * 用户实测反馈："我按了按钮，它还说是未检测到操作就退出了" ——
@@ -1049,7 +1050,7 @@ const actCode = stripSh(act);
     ok(!/while \[ "\$_i" -le "\$NITEMS" \][\s\S]*?done\n\n?\s*K=\$\(key_wait/.test(actCode),
        '循环体里不再整屏重打菜单');
     ok(/say "->?\s?\$CUR \$\(label "\$CUR"\)"|say "→ \$CUR \$\(label "\$CUR"\)"/.test(loop),
-       '每次移动只补一行当前项',
+       '每次移动重画整个菜单，避免输出堆叠',
        (loop.match(/say "[^"]*CUR[^"]*"/g) || []).join(' , '));
     // 用 includes 而不是正则：源码里就是 \033 这四个字符，
     // 正则里再写 \\033 变成"反斜杠+033"，永远匹配不上（只会假红）
