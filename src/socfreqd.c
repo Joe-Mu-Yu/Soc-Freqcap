@@ -8524,7 +8524,7 @@ static void load_cfg(void) {
   cfg.ad.psi_hold = 30;  cfg.ad.psi_back = 15;
   cfg.ad.th = 0;    cfg.ad.th_high = 75;   cfg.ad.th_low = 68;
   cfg.ad.th_step = 5;   cfg.ad.th_max = 25;  cfg.ad.th_back = 20;
-  cfg.ad.chg = 1;   cfg.ad.chg_pct = 100;
+  cfg.ad.chg = 0;   cfg.ad.chg_pct = 100;   /* 充电不限制已移除：固定关闭 */
   cfg.ad.up_max = 15;    cfg.ad.down_max = 30;
   cfg.ad.batt = 0;  cfg.ad.batt_low = 20;  cfg.ad.batt_low_cut = 5;
   cfg.ad.batt_crit = 10; cfg.ad.batt_crit_cut = 10;
@@ -8797,15 +8797,17 @@ static void load_cfg(void) {
   if (cfg_get("PSI_STEP", v) == 0) cfg.ad.psi_step = clampi(atoi(v), 1, 10, 5);
   if (cfg_get("PSI_HOLD", v) == 0) cfg.ad.psi_hold = clampi(atoi(v), 5, 600, 30);
   if (cfg_get("PSI_BACK", v) == 0) cfg.ad.psi_back = clampi(atoi(v), 5, 600, 15);
-  if (cfg_get("TH_CAP", v) == 0)
-    cfg.ad.th = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  /* 主动温控已从产品中移除：固定关闭，交给内核热管理 */
+  (void)cfg_get("TH_CAP", v);
+  cfg.ad.th = 0;
   if (cfg_get("TH_HIGH", v) == 0) cfg.ad.th_high = clampi(atoi(v), 35, 110, 75);
   if (cfg_get("TH_LOW", v) == 0)  cfg.ad.th_low = clampi(atoi(v), 30, 105, 68);
   if (cfg_get("TH_STEP", v) == 0) cfg.ad.th_step = clampi(atoi(v), 1, 10, 5);
   if (cfg_get("TH_MAX", v) == 0)  cfg.ad.th_max = clampi(atoi(v), 0, 60, 25);
   if (cfg_get("TH_BACK", v) == 0) cfg.ad.th_back = clampi(atoi(v), 5, 600, 20);
-  if (cfg_get("CHG_UNCAP", v) == 0)
-    cfg.ad.chg = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  /* 充电不限制已从产品中移除：固定关闭 */
+  (void)cfg_get("CHG_UNCAP", v);
+  cfg.ad.chg = 0;
   if (cfg_get("CHG_PCT", v) == 0) cfg.ad.chg_pct = clampi(atoi(v), 20, 100, 100);
   if (cfg_get("ADAPT_UP_MAX", v) == 0) cfg.ad.up_max = clampi(atoi(v), 0, 100, 15);
   if (cfg_get("ADAPT_DOWN_MAX", v) == 0) cfg.ad.down_max = clampi(atoi(v), 0, 100, 30);

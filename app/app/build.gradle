@@ -1,5 +1,6 @@
 plugins {
     id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 // 模块源码目录：构建时把 payload 同步进 assets，不在本仓库复制第二份。
@@ -47,11 +48,11 @@ def syncPayload = tasks.register('syncPayload', Sync) {
 
 android {
     namespace 'com.mess1on.socfreqcap'
-    compileSdk 35
+    compileSdk 37
 
     defaultConfig {
         applicationId 'com.mess1on.socfreqcap'
-        minSdk 21
+        minSdk 23
         targetSdk 34
         // 与模块版同一条版本线：改了内核版本就跟着改，WebUI 的「关于」读的是 payload 里的 module.prop
         versionCode 25014
@@ -98,6 +99,7 @@ android {
 
     buildFeatures {
         buildConfig true
+        compose true
     }
 
     lint {
@@ -150,4 +152,19 @@ def buildDaemon = tasks.register('buildAppDaemon', Exec) {
             '-ForceNdk'          /* 只上安卓：走 NDK/bionic，不用 musl */
 }
 
-tasks.named('preBuild') { dependsOn buildDaemon }
+// Linux 沙箱没有 PowerShell/NDK：跳过重编守护，使用预置二进制（真机构建请用 Windows 脚本）
+if (!project.hasProperty('skipDaemon')) {
+    tasks.named('preBuild') { dependsOn buildDaemon }
+}
+
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2026.05.01')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.10.0'
+    implementation 'io.github.kyant0:backdrop:2.0.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+}
