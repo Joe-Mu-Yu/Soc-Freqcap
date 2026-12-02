@@ -1,6 +1,6 @@
 ## V2.5 Beta5 — 2026-12-01 ｜ versionCode 25013
 
-**结构改成「模块 + App」**，和 Kin 一样：限频实现只有模块这一份，App 只是界面。
+**结构改成「模块 + App」**，和 一样：限频实现只有模块这一份，App 只是界面。
 
 - App 不再自带 payload、不再部署、不再接管模块版；启动时只检查模块是否刷入，
   没刷就明确提示「未检测到模块」。APK 因此瘦掉约 900KB。
@@ -43,9 +43,9 @@
 
 ## V2.5 Beta3 — 2026-11-29 ｜ versionCode 25011
 
-新增辅助调速器（`LIMITER`，默认关）。参照 Scene 的 Limiter：按实测需求给每个簇算
+新增辅助调速器（`LIMITER`，默认关）。参照 第三方调度 的 Limiter：按实测需求给每个簇算
 "需求频率 + 固定余量"，自己写 `scaling_max_freq`，绕开内核调速器在某些场景的过冲或过钝。
-界面照 Scene 只留「作用范围（APP / 游戏）」和「负载计算方法」，参数全自动：余量按每簇
+界面照 第三方调度 只留「作用范围（APP / 游戏）」和「负载计算方法」，参数全自动：余量按每簇
 硬件上限的 1/12 给、高频段减半，不写死频率，换任何 SoC 都不用调。采集支持
 perf event / `/proc/stat` / `/proc/schedstat` 三种，perf 打不开自动退回 stat 并记在
 `status` 的 `lmsrc` 里。1 秒一拍。低载时不参与、把上限交还系统，进出这个状态
@@ -173,7 +173,7 @@ APK 化：
 
 ## V2.5.0 — 2026-11-28 ｜ versionCode 25000
 
-- 汇总 2.5.x 全部内容：ASB/Kin 六态 + 包络模型、12 桶会话学习、夜间窗口自学、前台 cpuset 快路径
+- 汇总 2.5.x 全部内容：同类实现 六态 + 包络模型、12 桶会话学习、夜间窗口自学、前台 cpuset 快路径
 - 下限仲裁层（唯一写入口）、窗口守护、平台帽学习、跟随下限、相机保持、zTT、游戏 cpuset 矫正
 - 日志精简、WebUI 高级选项与学习画像、DND / WiFi 省电、深睡与开机满血
 - 版本号从本版起统一记 `2.5.0`，不再出 2.5.x 碎版本
@@ -182,19 +182,19 @@ APK 化：
 
 - **下限仲裁层**：`scaling_min_freq` 收敛成唯一写入口。用户最低频 / 状态包络 / 跟随下限 / 压制静置 / 硬件最低按优先级提交请求，由 `floor_pick()` 仲裁后再过窗口守护，`floor_commit()` 统一写、复核、退避
 - 压制下限不再自己写节点，改为提交 `FLOOR_SUP` 请求
-- 补 Kin 旁路子系统：热源决策（皮肤锚定 + 双源争议多一拍）、相机保持、zTT、游戏 cpuset 矫正
+- 补 旁路子系统：热源决策（皮肤锚定 + 双源争议多一拍）、相机保持、zTT、游戏 cpuset 矫正
 
 ## V2.5.9 — 2026-11-28 ｜ versionCode 25009
 
-- 前台取包改为 Kin 的「后覆盖前」，并把无障碍/TTS 引擎加入黑名单（之前会取到 `com.oplus.ttsaccessibilityengine`）；安装器把旧默认 `APP_SWITCH_TIER=2` 一次性迁到 0
-- **去掉「切前台预热」**（`APP_SWITCH_TIER` 默认 0）：ASB/Kin 没有这套逻辑；亮屏沿按 Kin 直接进 MODERATE，策略切到智能时按 Kin reset() 回 LIGHT_IDLE
-- **前台检测 1:1 对齐 Kin**：top-app cpuset → /proc/pid/cmdline 快路径（300ms 缓存、不 fork），桌面/输入法/systemui 黑名单，last_good 2s + 仍在 top-app 校验；dumpsys 只作最后兜底
+- 前台取包改为 「后覆盖前」，并把无障碍/TTS 引擎加入黑名单（之前会取到 `com.oplus.ttsaccessibilityengine`）；安装器把旧默认 `APP_SWITCH_TIER=2` 一次性迁到 0
+- **去掉「切前台预热」**（`APP_SWITCH_TIER` 默认 0）：同类实现 没有这套逻辑；亮屏沿按 直接进 MODERATE，策略切到智能时按 reset() 回 LIGHT_IDLE
+- **前台检测：cpuset 快路径**：top-app cpuset → /proc/pid/cmdline 快路径（300ms 缓存、不 fork），桌面/输入法/systemui 黑名单，last_good 2s + 仍在 top-app 校验；dumpsys 只作最后兜底
 - **游戏免打扰 / WiFi 省电**：`GAME_DND`（进游戏 zen_mode=仅优先、离开还原）、`WIFI_PS`（auto/on/off，写 wlan_pm 并记账还原）；不做厂商限制组件恢复
 - **探测节流 / 夜间静默 / 空闲 uclamp / 画像自动匹配**：多窗口扫描按 8s/25s/120s 分档；夜间息屏巡检拉长到 300s；息屏把 background uclamp 收到 18%；未配置的应用自动落「其他」画像档（`app_categories.conf` 的 `tool_*`）
 - **学习覆盖层补齐**：低电迟滞（≤20% 闩 / ≥40% 解除，危急 900）、充电感知（电池烫 800 / 息屏 850 / 亮屏凉封顶 450）、热趋势（斜率 +120、热 App 表、边充边玩提前）、内存压力（PSI ≥20 → +100）、厂商软钳 +40；alpha 不再钳 0..1000，皮肤凉时热否决减半
 - **智能模式加入会话学习**（`FSM_LEARN`，默认开）：每个亮屏会话结束时按 ASB 的方向信号（热 40/80、掉电 30、持续重载 20、热否决 100、干净凉快 −60）以 `FSM_LEARN_RATE` 漂移 alpha，持久化到 `run/fsm_alpha`，重启继续；status 新增 `alpha`
-- **限频模式改为 Scene 式窗口**：新增 `CAP_MIN_FOLLOW`（默认开），上限照旧 `CPU_PCT_*`，下限随负载在硬件最低 ↔ 封顶 45%/75% 之间移动，30/70 回差防抖，始终至少低 `MIN_WINDOW_STEPS` 档；`=0` 回到下限恒为硬件最低
-- **智能模式按 ASB / Kin 重做封顶曲线**：六态级别 `LEVEL={0,.15,.45,.72,.62,1}` 在 battery/balanced 两条包络间按 `FSM_ALPHA` 取值，再按本机 `cpuinfo_max_freq` 缩放；下限同源（`clampFloor`）。用户 `CPU_PCT_*` 仍是硬天花板，`CPU_MIN_PCT_*` 设了就优先
+- **限频模式改为 跟随式窗口**：新增 `CAP_MIN_FOLLOW`（默认开），上限照旧 `CPU_PCT_*`，下限随负载在硬件最低 ↔ 封顶 45%/75% 之间移动，30/70 回差防抖，始终至少低 `MIN_WINDOW_STEPS` 档；`=0` 回到下限恒为硬件最低
+- **智能模式按 同类实现 重做封顶曲线**：六态级别 `LEVEL={0,.15,.45,.72,.62,1}` 在 battery/balanced 两条包络间按 `FSM_ALPHA` 取值，再按本机 `cpuinfo_max_freq` 缩放；下限同源（`clampFloor`）。用户 `CPU_PCT_*` 仍是硬天花板，`CPU_MIN_PCT_*` 设了就优先
 - 补上 ASB 的**放电电流闸门**（`FSM_CUR_HEAVY/FSM_CUR_MOD`，默认 150/120mA；充电或读不到旁路）
 - 热源对齐 ASB：默认只用 CPU 温度（54/48），皮肤温与 ADPF 默认关
 - `FSM_BOUNDS=0` 可回退旧的百分比模型
@@ -203,8 +203,8 @@ APK 化：
 - 进阶最低频、六态状态下限都套用同一条规则；`MIN_WINDOW_STEPS` 默认 3 档，0 = 关闭回到旧行为
 - **新增「平台帽」学习**：写 `scaling_max_freq` 被平台压在更低处（厂商 perf HAL / msm_performance / 温控）时，记下这个值并按 5→15→60→180 秒退避重探，不再每拍硬写刷「写入未生效」；帽放开、亮屏、插拔电、改配置都会自动重探
 - 高通只走 sysfs 时会在启动日志里提示 `msm_performance` 节点存在（可用 `CAP_BACKEND=msm` 手动接管厂商节点）
-- **智能模式补全（对齐 ASB / Kin）**：前台命中游戏名单时直接判 `GAMING`（`pkg_agrees`，不再等 GPU 连续 6 拍）；分类命中的视频/社交/阅读优先，不会被误判成游戏；新增 `FSM_GAME_HINT`（默认 1）可关回旧行为
-- **日志对齐 Kin**：新增 `前台: <包名> 类型=<类别码> FSM=<状态>`，前台变化 / 状态切换 / 亮屏 60s 心跳各打一行；类别码用 `ApplicationInfo.CATEGORY_*`（0=游戏 2=视频 4=社交 5=阅读，-1 未知）；status 新增 `fgtype`
+- **智能模式补全（参考同类实现）**：前台命中游戏名单时直接判 `GAMING`（`pkg_agrees`，不再等 GPU 连续 6 拍）；分类命中的视频/社交/阅读优先，不会被误判成游戏；新增 `FSM_GAME_HINT`（默认 1）可关回旧行为
+- **统一的前台日志格式**：新增 `前台: <包名> 类型=<类别码> FSM=<状态>`，前台变化 / 状态切换 / 亮屏 60s 心跳各打一行；类别码用 `ApplicationInfo.CATEGORY_*`（0=游戏 2=视频 4=社交 5=阅读，-1 未知）；status 新增 `fgtype`
 - **日志精简**：同一组封顶值不重复打、cpuset 已还原不再每拍刷、`→ 常态封顶` 只在交权回来时打、平台下限夹回同簇 60s 一条、`下限原值` 每簇一次、预热与状态切换合成一行；首页「前台」行带上类别（游戏/视频/社交/阅读）；排查时可开 `LOG_VERBOSE=1`
 - 深睡日志收敛：白名单未生效只在缺失列表变化时打一次，闹钟守卫提示 10 分钟一条（原来是每个深睡周期都打）
 
