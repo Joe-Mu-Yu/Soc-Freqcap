@@ -4074,12 +4074,12 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /g_sup_chg_pause = 0;[\s\S]{0,200}?suppress_boost_apply\(\)/.test(csrc),
      '连续高载才放一档；每个快拍补写 boost、拔电立刻补回，防系统恢复 input_boost_ms');
   ok(/static void gov_rate_for\(int ri, int \*up, int \*down\)/.test(csrc) &&
-     /sav_up\[3\] = \{3000, 3000, 3000\}/.test(csrc) &&
-     /sav_dn\[3\] = \{500, 500, 500\}/.test(csrc) &&
+     /sav_up\[3\] = \{1000, 1500, 2000\}/.test(csrc) &&
+     /sav_dn\[3\] = \{0, 0, 0\}/.test(csrc) &&
      /bal_up\[3\] = \{500, 500, 500\}/.test(csrc) &&
      /bal_dn\[3\] = \{0, 0, 0\}/.test(csrc) &&
      /gov_rate_for\(ri, &up, &down\)/.test(csrc),
-     '升/降频限速随压制风格换表：均衡 500-0，省电 3000-500（所有簇相同）');
+     '升/降频限速随压制风格换表：均衡 500-0，省电 1000/1500/2000-0（大/中/小簇）');
   /* 下限目标必须吸附到频点表，否则内核向上取整，回读不符被当成平台钉住。 */
   ok(/static void floor_commit\(int i, long target, int soft, long now\) \{[\s\S]{0,400}?snap_freq\(&g_pol\[i\], target\)/.test(csrc),
      '下限写入前吸附到真实频点（避免被误判成平台钉住）');

@@ -42,7 +42,7 @@ int sf_test_pool_str(const uint8_t *p, size_t n, uint32_t idx,
 #define SF_DATADIR "/data/adb/soc_freqcap"
 #endif
 #ifndef SF_VERSION
-#define SF_VERSION "2.5 Beta5"
+#define SF_VERSION "2.5 Beta6"
 #endif
 
 /* policy 的容器目录。里面只有 policyN/ 子目录，没有 cpuN/。 */
@@ -5078,13 +5078,12 @@ static void gov_rate_for(int ri, int *up, int *down) {
   static const int old_dn[3] = {1000, 1500, 2000};
   static const int bal_up[3] = {500, 500, 500};
   static const int bal_dn[3] = {0, 0, 0};
-  static const int sav_up[3] = {3000, 3000, 3000};
-  static const int sav_dn[3] = {500, 500, 500};
-  /* 省电风格的升频限速按簇分档：大核最窄（1000µs），小核最宽（2000µs）。
-     降频一律不限速——降得慢才是耗电的来源，不是降得快。 */
-  static const int SAV_UP[3] = {1000, 1500, 2000};
+  /* 省电风格的升频限速按簇分档：大核最窄（1000µs），小核最宽（2000µs），
+     降频一律不限速——降得慢才是耗电的来源，不是降得快。
+     这三个值就是"省电风格"的定义，别处不要再写第二份。 */
+  static const int sav_up[3] = {1000, 1500, 2000};
+  static const int sav_dn[3] = {0, 0, 0};
   int u = cfg.gov_up_us[ri], d = cfg.gov_down_us[ri];
-  if (cfg.sup_style == 1) { u = SAV_UP[ri > 2 ? 2 : ri]; d = 0; }
   int auto_u = (u == old_up[ri] || u == bal_up[ri]);
   int auto_d = (d == old_dn[ri] || d == bal_dn[ri]);
   *up = auto_u ? (sup_power() ? sav_up[ri] : bal_up[ri]) : u;
