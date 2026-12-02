@@ -126,7 +126,7 @@ struct cfg {
   int suppress;        /* 1 = 动态封顶（1s 快拍动态天花板） */
   int sup_style;       /* 0 = 均衡（地板 80%），1 = 省电（地板 70%、降档更快），
                           2 = 轻量（封顶和静置档同省电，但不碰调速器/uclamp/cpuset） */
-  /* 辅助调速器（参照 第三方调度 的 Limiter 思路，默认关）：
+  /* 辅助调速器（参照 Scene 的 Limiter 思路，默认关）：
      按实测负载给每簇算一个"够用 + 固定余量"的频率上限，自己写 scaling_max_freq。
      和动态封顶互斥：开了它就不再跑动态封顶（两个都在写 max 会互相打架）。 */
   int limiter;          /* 1 = 开 */
@@ -197,17 +197,17 @@ struct cfg {
   int big_min;         /* 1 = 超大核压到最低频（不关闭核心） */
   int big_offline;     /* 1 = 常态直接关掉超大核，游戏/满血时上线 */
   int cpu_min_lock;    /* 1 = 常态把各簇下限压到 cpuinfo_min（有节流+退避） */
-  /* 1 = 前台命中游戏名单时直接判 GAMING（同类实现 的 pkg_agrees），0 = 只看负载 */
+  /* 1 = 前台命中游戏名单时直接判 GAMING（Kin/ASB 的 pkg_agrees），0 = 只看负载 */
   int fsm_game_hint;
   /* 1 = 详细日志（每拍/每状态都打封顶明细）；0 = 精简（只在数值变了才打） */
   int log_verbose;
-  /* 1 = 智能模式用 同类实现 频阶模型（包络 + 级别），0 = 旧的百分比查表 */
+  /* 1 = 智能模式用 ASB/Kin 频阶模型（包络 + 级别），0 = 旧的百分比查表 */
   int fsm_bounds;
   /* 0..1000：0 = 均衡包络，1000 = 省电包络（ASB alpha） */
   int fsm_alpha;
   /* 放电电流闸门（mA）：HEAVY 需 ≥cur_heavy，读不到 CPU% 时 ≥cur_mod 可判 MODERATE */
   int fsm_cur_heavy, fsm_cur_mod;
-  /* 限频模式的"跟随下限"（跟随式）：上限不变，下限随负载在 hardware_min~cap*N% 之间动 */
+  /* 限频模式的"跟随下限"（Scene 式）：上限不变，下限随负载在 hardware_min~cap*N% 之间动 */
   int cap_min_follow;
   int cap_min_lo, cap_min_hi;          /* 负载阈值（%） */
   int cap_min_pct_lo, cap_min_pct_hi;  /* 相对当前封顶的百分比 */
@@ -222,7 +222,7 @@ struct cfg {
   int idle_uclamp;
   /* 未显式配置的应用自动套用「其他」画像档 */
   int app_profile;
-  /* 旁路子系统 */
+  /* Kin 旁路子系统 */
   int camera_hold, camera_hold_pct;   /* 相机前台时把 caps 软钳到 hwmax*pct% */
   char camera_pkgs[256];              /* 额外相机包名，逗号分隔 */
   int fsm_joint;                      /* zTT：热受限 GAMING 且 GPU≥90 时削大核 8% */
@@ -1381,7 +1381,7 @@ static int g_fsm_psi = -1, g_fsm_skin = -1, g_fsm_adpf = -1;
 
 /* ── 智能模式学习：ASB Smart 的完整移植（12 桶 × 6 时段 / 置信度 / 衰减 / 覆盖）
  *
- * 对照同类实现的自动模式（alphaFor / beginSession / commitSession /
+ * 对照 kin-daemon AutoMode.hpp（alphaFor / beginSession / commitSession /
  * confOf / decayX100 / resolveBucket）与 ASB asb_smart.h：
  *   · bucket = daypart*2 + is_weekend（12 个），daypart 0..5 = 睡/醒/上午/白天/傍晚/深夜
  *   · 学习值 alphaRaw 不钳在 0..1000（证据可以继续累积），生效值 = 500 + (raw-500)*effScale/1000
@@ -1859,7 +1859,7 @@ static int mem_pressure_shift(void) {
   return 0;
 }
 
-/* ── 皮肤锚定决策温 + 双热源争议（ThermalDecision）──
+/* ── 皮肤锚定决策温 + 双热源争议（Kin ThermalDecision）──
    皮肤 5<skin<70 时按 skin+(veto-skinLimit) 对齐到结温刻度；结温≥硬顶则强制到 veto。
    争议 = 皮肤侧认为没到 veto，但结温已到硬顶把它硬抬上来，此时负载迁移多要一拍确认。 */
 #define TD_VETO        60
@@ -1913,7 +1913,7 @@ static int lrn_alpha_now(int *out_raw, int *out_conf, int *out_bucket) {
   int hour = tmv.tm_hour;
 
   int night_ov = 0, lowbat_ov = 0, veto = 0;
-  /* 夜间安静：息屏且未充电才强制（参考同类实现：屏幕亮着不降体验） */
+  /* 夜间安静：息屏且未充电才强制（对齐 Kin：屏幕亮着不降体验） */
   night_load();
   int night = night_ready() ? night_active(now)
                             : (hour >= LRN_NIGHT_START || hour < LRN_NIGHT_END);
@@ -2137,7 +2137,7 @@ static void lrn_sess_commit(void) {
   g_ls.expl_off = 0;
 }
 
-/* ── 同类实现 频阶模型（逐行对齐 同类实现）────────
+/* ── ASB / Kin 频阶模型（逐行对齐 kin-daemon AutoFsm::computeCaps）────────
    状态级别 t 在 [balanced, battery] 两条包络间按 alpha 混合，再按本机
    cpuinfo_max_freq / SM8650 参考峰值缩放：空闲保持参考值，重载才吃满本机峰值。
    参考值来自 asb_fsm_bounds.generated.h（BAT/BAL × FLOOR/CEIL × L/B，单位 kHz）。 */
@@ -2357,8 +2357,8 @@ static int smart_on_enter_screen_off(int keep) {
 static void smart_fsm_enter(int s, const char *why);
 
 static void smart_request_warmup(void) {
-  /* 亮屏沿直接进 MODERATE（不是"预热"，就是状态机的亮屏入口）。
-     我们原来那套"切前台预热到某档"是自加的，同类实现 没有，已默认关闭。 */
+  /* Kin：亮屏沿直接进 MODERATE（不是"预热"，就是状态机的亮屏入口）。
+     我们原来那套"切前台预热到某档"是自加的，ASB/Kin 没有，已默认关闭。 */
   g_smart_warmup = 0;
   if (cfg.strategy != 1) return;
   smart_fsm_enter(SMART_MODERATE, "亮屏");
@@ -2375,7 +2375,7 @@ static void smart_on_strategy_edge(int prev, int now) {
   (void)prev;
   smart_reset_idle();
   if (now == 1) {
-    /* AutoFsm::reset()：状态回到 LIGHT_IDLE，不做任何"预热"跳档 */
+    /* Kin AutoFsm::reset()：状态回到 LIGHT_IDLE，不做任何"预热"跳档 */
     g_sm.fsm = SMART_LIGHT_IDLE;
     g_sm.state = SMART_LIGHT_IDLE;
     g_sm.fsm_pending = SMART_LIGHT_IDLE;
@@ -2598,7 +2598,7 @@ static int freq_below_half(long cur, long cap) {
 
 static int clusters_below_half(void);
 
-/*  FSM 名（日志契约用英文，和 同类实现的 stateName() 一致）。 */
+/* Kin 的 FSM 名（日志契约用英文，和 kin-daemon 的 stateName() 一致）。 */
 static const char *smart_fsm_name(int s) {
   static const char *const n[SMART_STATE_COUNT] = {
     "DEEP_IDLE", "LIGHT_IDLE", "MODERATE", "HEAVY", "SUSTAINED", "GAMING"
@@ -2638,7 +2638,7 @@ static int smart_fsm_desired(int cpu, int gpu, int temp, int fg_not_game,
     cpu_heavy = cpu >= cpu_heavy_th;
     cpu_mod = cpu >= cpu_mod_th;
   } else {
-    /* 读不到 CPU% 时退回 loadavg（8 核均摊的口径不同，阈值也按 ASB 的 22/16） */
+    /* Kin：读不到 CPU% 时退回 loadavg（8 核均摊的口径不同，阈值也按 ASB 的 22/16） */
     int l1 = loadavg1_x100();
     cpu_heavy = l1 >= 2200;
     cpu_mod = l1 >= 1600;
@@ -2657,7 +2657,7 @@ static int smart_fsm_desired(int cpu, int gpu, int temp, int fg_not_game,
   int gpu_heavy_th = cur >= SMART_HEAVY ? gpu_hi_out : gpu_hi_in;
   int gpu_heavy = gpu >= 0 && gpu >= gpu_heavy_th;
   int gaming_by_gpu = gpu >= gpu_game_in && !fg_not_game;
-  /* 同类实现 的 pkg_agrees：前台就是游戏包 → 直接 GAMING，不靠 GPU 确认。
+  /* Kin/ASB 的 pkg_agrees：前台就是游戏包 → 直接 GAMING，不靠 GPU 确认。
      分类命中的非游戏（视频/社交/阅读）优先，避免把视频 App 判成游戏。 */
   int game_hint = g_smart_game_hint && !fg_not_game;
 
@@ -2687,7 +2687,7 @@ static int smart_fsm_desired(int cpu, int gpu, int temp, int fg_not_game,
   int warm_ticks = fsm_ticks_from_s(cfg.fsm_warmup_s > 0 ? cfg.fsm_warmup_s : kSmartWarmupTicks * kSmartTickSec);
   int warming = g_sm.session_tick > 0 &&
                 g_sm.tick - g_sm.session_tick < warm_ticks;
-  /* 真烫（≥bypass）就旁路宽限，照常进 SUSTAINED，不牺牲热安全 */
+  /* Kin：真烫（≥bypass）就旁路宽限，照常进 SUSTAINED，不牺牲热安全 */
   if (warming && temp >= 0 && temp >= 60) warming = 0;
   int enter_temp = cfg.fsm_temp_in > 0 ? cfg.fsm_temp_in : 54;
   int exit_temp = cfg.fsm_temp_out > 0 ? cfg.fsm_temp_out : 48;
@@ -2720,7 +2720,7 @@ static int smart_tick_ex(int busy, int gpu, int temp, int screen_on,
   int want = smart_fsm_desired(cpu, gpu, temp, fg_not_game, screen_on);
   int changed = 0, forced = 0, logged = 0;
 
-  if (app_switch && cfg.app_switch_tier > 0) {   /* 遗留开关：默认 0，保持 同类实现 行为 */
+  if (app_switch && cfg.app_switch_tier > 0) {   /* 遗留开关：默认 0，保持 ASB/Kin 行为 */
     int target = cfg.app_switch_tier == 1 ? SMART_LIGHT_IDLE
                : cfg.app_switch_tier == 2 ? SMART_MODERATE : SMART_HEAVY;
     if (want > target) target = want;
@@ -2734,7 +2734,7 @@ static int smart_tick_ex(int busy, int gpu, int temp, int screen_on,
     }
   }
 
-  /* 同类实现：前台就是游戏包时即时进 GAMING，不等升档窗口确认 */
+  /* Kin/ASB：前台就是游戏包时即时进 GAMING，不等升档窗口确认 */
   if (!forced && g_smart_game_hint && want == SMART_GAMING &&
       g_sm.fsm != SMART_GAMING) {
     smart_fsm_enter(SMART_GAMING, "游戏包");
@@ -2770,7 +2770,7 @@ static int smart_tick_ex(int busy, int gpu, int temp, int screen_on,
     if (down_window < 1) down_window = 1;
     if (pair_window < 1) pair_window = 1;
     int window = want > g_sm.fsm ? up_window : down_window;
-    /* 同类实现：双热源争议时，负载驱动的迁移多要一拍；热降 SUSTAINED 不受影响 */
+    /* Kin/ASB：双热源争议时，负载驱动的迁移多要一拍；热降 SUSTAINED 不受影响 */
     if (g_fsm_disputed && want != SMART_SUSTAINED) window += 1;
     if ((g_sm.fsm == SMART_MODERATE &&
          (want == SMART_HEAVY || want == SMART_SUSTAINED)) ||
@@ -2826,7 +2826,7 @@ static int smart_tick(int app_switch, int game_hint) {
     adapt_snapshot(&a);
     int chg = a.charging ? 1 : 0;
     if (cfg.strategy == 1 && chg != g_fsm_chg && g_ls.active) {
-      lrn_sess_commit();      /* 插拔电是一个会话边界（同） */
+      lrn_sess_commit();      /* 插拔电是一个会话边界（Kin 同） */
       lrn_sess_begin();
     }
     g_fsm_chg = chg;
@@ -2918,7 +2918,7 @@ static void assign_pct(struct policy *p, int n) {
     long vendor = p[i].vendor_max;
     p[i].fsm_min_hz = 0;
     if (cfg.strategy == 1 && cfg.fsm_bounds && !big_min_hit) {
-      /* 同类实现 频阶模型：按状态级别在两条包络间取值，再按本机峰值缩放。
+      /* ASB/Kin 频阶模型：按状态级别在两条包络间取值，再按本机峰值缩放。
          用户天花板仍然生效：模型上限只做「不许超过 CPU_PCT_*」的收紧。 */
       int st = smart_effective_state(tierkey, g_sm.fsm, g_prime_state, m);
       long mx, mn;
@@ -3492,12 +3492,12 @@ static const char *g_boost_nodes[] = {
 #define KGSL_IDLE_TIMER "/sys/class/kgsl/kgsl-3d0/idle_timer"
 #define KGSL_IDLE_MS   48
 
-/* 第三方调度 的 GPU 省电基线（vtools powercfg-utils.sh）还做两件事：
+/* Scene 的 GPU 省电基线（vtools powercfg-utils.sh）还做两件事：
  *   set_input_boost_freq 0 0 0 0   —— 关 GPU 的输入抬频
  *   def_pwrlevel = 最低档          —— 别让 GPU 空闲时回弹到高档位
  * 节点不存在就跳过，所以换任何 SoC 都不会写错。 */
 static void kgsl_pwr_extras(void) {
-  /* 调速器固定成 msm-adreno-tz（第三方调度 基线做法） */
+  /* 调速器固定成 msm-adreno-tz（Scene 基线做法） */
   static const char *gov_n = "/sys/class/kgsl/kgsl-3d0/devfreq/governor";
   static const char *gov_bak = SF_DATADIR "/gpu_gov.orig";
   if (!access(gov_n, F_OK)) {
@@ -3791,10 +3791,10 @@ static void str_restore_all(const char *file, const char *tag) {
 #define UCLAMP_JOURNAL RUN_DIR "/uclamp.saved"
 static const struct {
   const char *path;
-  int sav;    /* 省电风格 = 省电档 */
-  int bal;    /* 均衡风格 = 均衡档 */
+  int sav;    /* 省电风格 = Lucky powersave */
+  int bal;    /* 均衡风格 = Lucky balance */
 } g_sup_umax_nodes[] = {
-    /* 数值照搬 同类实现的公开配置：
+    /* 数值照搬 Lucky V5.1 的 SM8750.json：
           powersave 60/40/20、balance 70/50/30。
        它不分档位，开了压制就一直有效——比我们原来"跟着三档换列"更稳定，
        也躲开了"归零档到底该用哪列"的争论。 */
@@ -3889,7 +3889,7 @@ static void suppress_uclamp_max_apply(void) {
     if (!scale_mem[i]) scale_mem[i] = uclamp_max_scale(p);
     int scale = scale_mem[i];
     if (!scale) continue;
-    /* 按压制风格取，不看档位（同类的做法）：压制开着就一直有软上限。 */
+    /* 按压制风格取，不看档位（Lucky 的做法）：压制开着就一直有软上限。 */
     int pct = (cfg.sup_style == 1) ? g_sup_umax_nodes[i].sav
                                    : g_sup_umax_nodes[i].bal;
     int ovr = i == 0 ? cfg.uclamp_top : i == 1 ? cfg.uclamp_fg
@@ -5327,7 +5327,7 @@ static int gov_write_hispeed_load(long load) {
 static void suppress_gov_apply(void) {
   if (!suppress_on()) return;
   if (sup_light()) return;
-  const long want_load = 90;   /* 省电档 同值：95 太钝，遇到突发要爬很多级 */
+  const long want_load = 90;   /* Lucky powersave 同值：95 太钝，遇到突发要爬很多级 */
   int n = gov_write_hispeed_load(want_load);
   if (!g_gov_have) {
     if (n) log("调速器工作点：hispeed_load 已写 %d 个节点（%ld%%）", n, want_load);
@@ -5787,10 +5787,10 @@ static int same_pids(const long *a, int na, const long *b, int nb) {
   return 1;
 }
 
-/* ── 前台快路径：1:1 Utils::getTopAppFast ──
+/* ── 前台快路径：1:1 Kin Utils::getTopAppFast ──
    top-app cpuset 的 cgroup.procs（优）→ tasks → /proc/<pid>/cmdline，
    剥掉 ":xxx" 子进程后缀；300ms 缓存（空结果也缓存，避免扫描风暴）。
-   不 fork、不 dumpsys，是 在 auto 模式下的标准前台来源。 */
+   不 fork、不 dumpsys，是 Kin 在 auto 模式下的标准前台来源。 */
 static char g_fast_pkg[PKG_LEN];
 static long g_fast_ms;
 static int  g_fast_ready;
@@ -5807,7 +5807,7 @@ static int fg_valid_pkg(const char *p) {
   return 1;
 }
 
-/* 黑名单语义：桌面 / 输入法 / systemui 不算"前台应用" */
+/* Kin 的黑名单语义：桌面 / 输入法 / systemui 不算"前台应用" */
 static int fg_blacklisted(const char *p) {
   if (!p || !*p) return 1;
   static const char *exact[] = {
@@ -5865,7 +5865,7 @@ static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *w
       if (colon) *colon = 0;
       if (!fg_valid_pkg(cmd)) continue;
       if (want && !strcmp(cmd, want) && want_found) *want_found = 1;
-      /* best = cmd（后面的覆盖前面的），黑名单只在选出结果后判 */
+      /* Kin：best = cmd（后面的覆盖前面的），黑名单只在选出结果后判 */
       if (fg_blacklisted(cmd)) {
         if (saw_black) *saw_black = 1;
         continue;
@@ -5952,7 +5952,7 @@ static int foreground_pkg_throttled_ex(char *out, int force) {
     }
     snprintf(g_fg_src, sizeof g_fg_src, "sys");
   }
-  /* 1:1 优先 top-app cpuset 快路径（300ms 缓存、不 fork）；
+  /* 1:1 Kin：优先 top-app cpuset 快路径（300ms 缓存、不 fork）；
      黑名单（桌面/输入法/systemui）→ 用 2s 内的 last_good；都没有才退回 dumpsys。 */
   {
     char fast[PKG_LEN];
@@ -6010,7 +6010,7 @@ static int foreground_pkg_throttled(char *out) {
   return foreground_pkg_throttled_ex(out, 0);
 }
 
-/* 多窗口扫描 TTL（ASB V64 / ProbeCadence）：重载或 GPU/CPU 已起来 8s，
+/* 多窗口扫描 TTL（ASB V64 / Kin ProbeCadence）：重载或 GPU/CPU 已起来 8s，
    中等活动 25s，安静 120s。省掉的是"游戏不是顶层包时才用得上"的那次 fork。 */
 static int multi_window_ttl_s(void) {
   if (!cfg.probe_cadence) return 0;          /* 0 = 每次强制探测（旧行为） */
@@ -6295,7 +6295,7 @@ static int mode_lookup(const char *pkg, int *out, int *out_big, int *out_little,
   return 0;
 }
 
-/* 前台类型码：对齐 Android ApplicationInfo.CATEGORY_*（日志里的「类型=N」）。
+/* 前台类型码：对齐 Android ApplicationInfo.CATEGORY_*（Kin 日志里的「类型=N」）。
    我们没有 PackageManager 类别，用游戏名单 + 自有分类映射：
    0=GAME / 2=VIDEO / 4=SOCIAL / 5=NEWS，其余 -1（未知）。 */
 static int fg_type_code(void) {
@@ -6306,7 +6306,7 @@ static int fg_type_code(void) {
   return -1;
 }
 
-/*  INFO 契约：前台变化 / FSM 切换 / 60s 心跳都打同一行。
+/* Kin 的 INFO 契约：前台变化 / FSM 切换 / 60s 心跳都打同一行。
    详细指标仍由「智能模式：…」与 status 提供。 */
 static void smart_log_fg(void) {
   log("前台: %s 类型=%d FSM=%s", g_fg[0] ? g_fg : "-", fg_type_code(),
@@ -6314,7 +6314,7 @@ static void smart_log_fg(void) {
   g_smart_fg_log_ms = mono_ms();
 }
 
-/* ── 相机保持（camera_hold）：相机前台时 caps 软钳到 hwmax×pct%（默认 80） ── */
+/* ── 相机保持（Kin camera_hold）：相机前台时 caps 软钳到 hwmax×pct%（默认 80） ── */
 static int camera_is(const char *pkg) {
   if (!pkg || !*pkg) return 0;
   static const char *builtin[] = {
@@ -7272,7 +7272,7 @@ static long g_capfloor_log_at = -600;  /* 初值 -600：开机头 10 分钟也�
 /* 厂商 perf/热控每隔几秒把 max 顶回去时，巡检每拍都会写一次 */
 static long g_restore_log_at[MAX_POLICY];
 
-/* 限频模式的跟随下限（跟随式）：
+/* 限频模式的跟随下限（Scene 式）：
    负载落在 [lo, hi) 用低档百分比，≥ hi 用高档；< lo 回硬件最低。
    hi_mode 带迟滞（由 cpu_min_patrol 维护），避免在阈值上抖动。 */
 static int g_capmin_hi_mode;
@@ -7342,17 +7342,17 @@ static void walt_follow_apply(void) {
 
 /* ── 辅助调速器 ─────────────────────────────────────────────
  *
- * 思路来自 第三方调度 的 Limiter：内核自带的调速器在某些场景下要么太激进、要么太钝，
+ * 思路来自 Scene 的 Limiter：内核自带的调速器在某些场景下要么太激进、要么太钝，
  * 这里用用户态按"实际负载 + 固定余量"自己算一个上限，直接写 scaling_max_freq。
  *
  *   next = 当前频率 × 负载 + 余量
  *
  * 余量是固定的（不是百分比），所以低频时余量占比大、高频时占比小，
- * 天然形成"低频敢降、高频收着"的效果，这一点和 第三方调度 的取舍一致。
+ * 天然形成"低频敢降、高频收着"的效果，这一点和 Scene 的取舍一致。
  * 降频侧用近 N 拍的负载做平滑（prefer 决定取平均还是取峰值），避免抖动。
  *
  * 采样用 /proc/stat 按簇累加（perf event 要额外权限，代价不划算），
- * 节奏是 1 秒一拍，比 第三方调度 的 10ms 粗，但我们是压功耗不是追帧。
+ * 节奏是 1 秒一拍，比 Scene 的 10ms 粗，但我们是压功耗不是追帧。
  */
 #define LIM_WIN 16
 static long g_lim_target[MAX_POLICY];
@@ -7391,7 +7391,7 @@ static void lim_build_map(void) {
 }
 
 /* ── 三种负载采集 ─────────────────────────────────────────────
- * 和 第三方调度 一样给三种：perf event（最准，需要内核允许）、/proc/stat（最通用）、
+ * 和 Scene 一样给三种：perf event（最准，需要内核允许）、/proc/stat（最通用）、
  * /proc/schedstat（只统计真正在跑的时长）。选了 perf 但打不开会自动退回 stat，
  * 实际用了哪条写进 status 的 lmsrc。
  */
@@ -7598,7 +7598,7 @@ void limiter_tick(void) {
     g_lim_load[i] = (int)load;
 
     /* 百分比收紧：高载收 STEP、低载放 STEP，绝不低于 floor。
-     * 这是 第三方调度 的实际做法（dore 逆向记录：DYN_HIGH 85 / DYN_LOW 45 /
+     * 这是 Scene 的实际做法（dore 逆向记录：DYN_HIGH 85 / DYN_LOW 45 /
      * STEP 5 / FLOOR 25），比"算一个绝对频率"稳，也不依赖任何具体频点。 */
     /* 方向必须是"负载高 → 放（升上限），负载低 → 收（降上限）"。
        之前写成反的：一降频负载就更高，于是每秒再收 5%，十几秒就收到底，
@@ -7912,7 +7912,7 @@ static void apply_normal(int force) {
   }
 }
 
-/* ── 游戏 cpuset 矫正（correctGameTopAppCpus）──
+/* ── 游戏 cpuset 矫正（Kin correctGameTopAppCpus）──
    厂商/场景可能把 top-app cpuset 收窄；游戏态下发现被收窄就写回全核（1s 节流）。 */
 static long g_csfix_ms;
 static void game_cpuset_fix(void) {
@@ -8196,7 +8196,7 @@ static void cpu_min_patrol(void) {
     long fsm_target = 0;
     if (cfg.strategy == 1) {
       if (cfg.fsm_bounds && g_pol[i].fsm_min_hz > 0 && user_target <= 0) {
-        fsm_target = g_pol[i].fsm_min_hz;   /* 同类实现：下限也来自包络 */
+        fsm_target = g_pol[i].fsm_min_hz;   /* ASB/Kin：下限也来自包络 */
       } else {
         int fm = cfg.fsm_min[g_sm.fsm][grp];
         fsm_target = fm > 0 ? g_pol[i].hw_max * fm / 100 : 0;
@@ -8488,7 +8488,7 @@ static void load_cfg(void) {
   cfg.strategy = 0;
   cfg.suppress = 0;
   cfg.sup_style = 0;
-  cfg.app_switch_tier = 0;   /* 同类实现 无此逻辑，默认关 */
+  cfg.app_switch_tier = 0;   /* ASB/Kin 无此逻辑，默认关 */
   memset(cfg.fsm_cpu, 0, sizeof cfg.fsm_cpu);
   memset(cfg.fsm_min, 0, sizeof cfg.fsm_min);
   memset(cfg.fsm_gpu, 0, sizeof cfg.fsm_gpu);
@@ -9792,7 +9792,7 @@ int main(int argc, char **argv) {
           }
           publish_status();
           long nap = g_deep ? cfg.idle_interval : cfg.soff_interval;
-          /* 夜间静默：学到的夜间窗口里息屏，把巡检拉长（quiet_night） */
+          /* 夜间静默：学到的夜间窗口里息屏，把巡检拉长（Kin quiet_night） */
           if (cfg.quiet_night && night_active((long)time(NULL)) &&
               cfg.quiet_night_s > nap)
             nap = cfg.quiet_night_s;
@@ -9886,7 +9886,7 @@ int main(int argc, char **argv) {
     if (cfg.strategy == 1)
       smart_changed = smart_tick(fg_changed && !game, game && cfg.fsm_game_hint);
     if (smart_changed) cpu_min_refresh();
-    /* 日志契约：前台/类型/状态变化，以及亮屏 60s 心跳，都是同一行 */
+    /* Kin 的日志契约：前台/类型/状态变化，以及亮屏 60s 心跳，都是同一行 */
     int cam_changed = fg[0] ? camera_hold_update(fg) : 0;
     if (cfg.strategy == 1) {
       long nowms = mono_ms();

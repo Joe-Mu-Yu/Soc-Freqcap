@@ -1328,7 +1328,11 @@ html.lg-pause .beat{animation-play-state:paused}
     </div>
     <div class="htxt">
       <h1>Soc智能限频</h1>
+<<<<<<< HEAD
       <div class="sub">梦笙Mess1on · <span id="ver">V2.5 Beta6</span></div>
+=======
+      <div class="sub">梦笙Mess1on &amp; Ktwo · <span id="ver">V2.5 Beta5</span></div>
+>>>>>>> parent of 610ca49 (清除模块内的第三方署名与引用)
     </div>
   </div>
   <!-- 主题开关：太阳=浅色，月亮=深色。点一下就换，选中哪个存到本地。 -->
@@ -1720,7 +1724,7 @@ html.lg-pause .beat{animation-play-state:paused}
       <label class="sw"><input type="checkbox" id="probe_cadence" onchange="pv('probe_cadence')"><i></i></label>
     </div>
     <div class="row">
-      <div class="lbl"><b>跟随下限</b><span>限频模式下限随负载在硬件最低与封顶 45%/75% 之间动（跟随式）。</span></div>
+      <div class="lbl"><b>跟随下限</b><span>限频模式下限随负载在硬件最低与封顶 45%/75% 之间动（Scene 式）。</span></div>
       <label class="sw"><input type="checkbox" id="cap_min_follow" onchange="pv('cap_min_follow')"><i></i></label>
     </div>
     <div class="row">
@@ -5609,7 +5613,7 @@ function monKV(k, v, cls){ return '<div class="kv' + (cls ? ' ' + cls : '') + '"
 function renderMonitor(s){
   const grid = document.getElementById('mon-grid');
   if(!grid) return;
-  /* 前台类别码 → 中文（按「类型=N」：0 游戏 / 2 视频 / 4 社交 / 5 阅读） */
+  /* 前台类别码 → 中文（对齐 Kin 日志的「类型=N」：0 游戏 / 2 视频 / 4 社交 / 5 阅读） */
 function fgTypeTxt(v){
   const t = {0:'游戏', 2:'视频', 4:'社交', 5:'阅读'}[Number(v)];
   return t ? ' · ' + t : '';
