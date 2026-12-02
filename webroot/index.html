@@ -2207,6 +2207,17 @@ function boot() {
       }).catch(function () {});
     })
     .catch(function (e) {
+      if (IS_APP) {
+        // App 内且模块未就绪：用演示数据把界面完整跑起来
+        DEMO = true;
+        seedDemo();
+        store.ready = true;
+        renderAll();
+        var sub = $('#pageSub');
+        if (sub) sub.textContent = '演示模式 · 未安装模块';
+        toast('演示模式：未检测到模块，界面可预览');
+        return;
+      }
       toast(humanize(e), { bad: true });
       $('#pageSub').textContent = '未连接模块';
     });

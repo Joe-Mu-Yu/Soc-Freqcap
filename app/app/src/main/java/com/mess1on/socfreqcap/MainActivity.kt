@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
 
     private var web: WebView? = null
     private var pageLoaded = false
+    @Volatile
+    private var demoMode = false
 
     @Volatile
     private var alive = true
@@ -249,15 +251,12 @@ class MainActivity : ComponentActivity() {
 
             val deployed = withContext(Dispatchers.IO) { Payload.isDeployed(this@MainActivity) }
             if (!deployed) {
-                ui = ui.copy(
-                    loading = false, title = "未检测到模块",
-                    message = "限频由模块提供，App 只是界面。\n\n" +
-                        "请先在 KernelSU / Magisk / APatch 里刷入「Soc智能限频」模块并重启，" +
-                        "然后点下面的按钮。",
-                    button = "重新检测", level = Level.WARN, status = "未安装模块"
-                )
+                // 没刷模块也能进：界面用演示数据，功能动作会提示"未安装模块"。
+                demoMode = true
+                showWeb(demo = true)
                 return@launch
             }
+            demoMode = false
 
             ui = ui.copy(message = "启动守护…")
             withContext(Dispatchers.IO) { Payload.ensureRunning() }
@@ -265,15 +264,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showWeb() {
+    private fun showWeb(demo: Boolean = false) {
         if (!alive) return
-        ui = ui.copy(overlay = false, status = "运行中", level = Level.OK)
+        ui = if (demo) {
+            ui.copy(overlay = false, status = "演示模式 · 未安装模块", level = Level.WARN)
+        } else {
+            ui.copy(overlay = false, status = "运行中", level = Level.OK)
+        }
         web?.visibility = View.VISIBLE
         if (!pageLoaded) {
             web?.loadUrl(AssetClient.HOME)
             pageLoaded = true
         }
-        startPolling()
+        if (!demo) startPolling()
         maybeAskAccOnce()
     }
 
@@ -303,7 +306,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyStatus(snap: String?) {
-        if (!alive) return
+        if (!alive || demoMode) return
         val running = snap != null && snap.contains("ALIVE=1")
         if (running) {
             val state = field(snap, "STATE=")
@@ -326,6 +329,17 @@ class MainActivity : ComponentActivity() {
     /* ── 菜单动作 ─────────────────────────────────────────── */
 
     private fun actRestart() {
+        if (demoMode) {
+            ui = ui.copy(
+                dialog = DialogSpec(
+                    "演示模式",
+                    "当前没有检测到已刷入的模块，所以没有守护可启动。\n\n" +
+                        "界面、场景和开关都可以点，但不会写入任何配置。\n" +
+                        "刷入模块并重启后，重新打开 App 即可连接。"
+                )
+            )
+            return
+        }
         ui = ui.copy(status = "正在启动守护…", level = Level.WARN)
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { Payload.ensureRunning() }
