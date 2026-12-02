@@ -57,6 +57,30 @@ class Bridge(private val webView: WebView) {
         }
     }
 
+    /** 应用图标：模块没装时 WebUI 也能显示真实图标。 */
+    @JavascriptInterface
+    fun iconOf(pkg: String?): String {
+        if (pkg.isNullOrEmpty()) return ""
+        return try {
+            val ctx = webView.context
+            val d = ctx.packageManager.getApplicationIcon(pkg)
+            val w = d.intrinsicWidth.coerceAtLeast(1)
+            val h = d.intrinsicHeight.coerceAtLeast(1)
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp)
+            d.setBounds(0, 0, w, h)
+            d.draw(c)
+            val out = java.io.ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, out)
+            bmp.recycle()
+            "data:image/png;base64," + android.util.Base64.encodeToString(
+                out.toByteArray(), android.util.Base64.NO_WRAP
+            )
+        } catch (e: Throwable) {
+            ""
+        }
+    }
+
     /** 无障碍服务是否已启用（关于页那一行用）。 */
     @JavascriptInterface
     fun accEnabled(): Boolean {

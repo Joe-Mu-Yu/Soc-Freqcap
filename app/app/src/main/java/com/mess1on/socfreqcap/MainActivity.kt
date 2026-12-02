@@ -17,6 +17,14 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -131,6 +139,7 @@ class MainActivity : ComponentActivity() {
 
     private var ui by mutableStateOf(UiState())
     private var dark by mutableStateOf(false)
+    private var selectedTab by mutableStateOf("home")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -138,7 +147,19 @@ class MainActivity : ComponentActivity() {
         edgeToEdge()
         createWebView()
         setContent {
-            AppScreen(ui, dark, web, ::handle)
+            AppScreen(
+                state = ui,
+                dark = dark,
+                webView = web,
+                selectedTab = selectedTab,
+                onSelectTab = { tab ->
+                    selectedTab = tab
+                    web?.evaluateJavascript(
+                        "window.__sfTab && window.__sfTab('" + tab + "')", null
+                    )
+                },
+                onAction = ::handle
+            )
         }
         bootstrap()
     }
@@ -530,22 +551,37 @@ private fun AppScreen(
     state: UiState,
     dark: Boolean,
     webView: WebView?,
+    selectedTab: String,
+    onSelectTab: (String) -> Unit,
     onAction: (Action) -> Unit
 ) {
     val backdrop = rememberLayerBackdrop()
     val topBarHeight = 56.dp
+    val tabBarSpace = 96.dp
     Box(Modifier.fillMaxSize().background(Miuix.bg(dark))) {
         // 采样层只放静态背景：WebView 每帧变化，放进来会让 layer 每帧重录、玻璃闪烁。
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             DecorativeBackground(dark)
         }
-        // 内容层不参与采样
-        Column(Modifier.fillMaxSize().padding(top = topBarHeight)) {
+        // 内容层不参与采样；上下留出原生顶栏与底栏的位置
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = topBarHeight, bottom = tabBarSpace)
+        ) {
             if (webView != null) {
                 AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
             }
         }
         TopBar(state, dark, backdrop, onAction)
+        GlassTabBar(
+            backdrop = backdrop,
+            dark = dark,
+            selected = selectedTab,
+            onSelect = onSelectTab,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
         if (state.overlay) Overlay(state, dark, backdrop, onAction)
         if (state.sheet) MenuSheet(dark, backdrop, onAction)
         state.dialog?.let { DialogHost(it, dark, backdrop) }
@@ -568,7 +604,7 @@ private fun TopBar(
         Level.WARN -> Miuix.warn(dark)
         Level.MUTED -> Miuix.text2(dark)
     }
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .clip(barShape)
@@ -585,23 +621,103 @@ private fun TopBar(
                 }
             )
             .background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))
-            .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        StatusDot(statusColor, 8)
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "Soc智能限频",
-                color = Miuix.text(dark),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(state.status, color = Miuix.text2(dark), fontSize = 11.sp)
+        Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatusDot(statusColor, 8)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Soc智能限频",
+                    color = Miuix.text(dark),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(state.status, color = Miuix.text2(dark), fontSize = 11.sp)
+            }
+            GlassIconButton("↻", dark, backdrop) { onAction(Action.Reload) }
+            Spacer(Modifier.width(8.dp))
+            GlassIconButton("⋯", dark, backdrop) { onAction(Action.OpenMenu) }
         }
-        GlassIconButton("↻", dark, backdrop) { onAction(Action.Reload) }
-        Spacer(Modifier.width(8.dp))
-        GlassIconButton("⋯", dark, backdrop) { onAction(Action.OpenMenu) }
+    }
+}
+
+@Composable
+private fun GlassTabBar(
+    backdrop: Backdrop,
+    dark: Boolean,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(28.dp)
+    val tabs = listOf(
+        Triple("home", "◎", "概览"),
+        Triple("tune", "☰", "调控"),
+        Triple("apps", "▦", "应用"),
+        Triple("me", "◉", "我的")
+    )
+    Column(
+        modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .clip(shape)
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { shape },
+                    effects = {
+                        vibrancy()
+                        blur(8.dp.toPx())
+                        lens(
+                            refractionHeight = 14.dp.toPx(),
+                            refractionAmount = 28.dp.toPx()
+                        )
+                    }
+                )
+                .background(if (dark) Color(0x4D1C1C1E) else Color(0x55FFFFFF))
+                .border(1.dp, Miuix.line(dark), shape),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEach { t ->
+                val on = selected == t.first
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            if (on) Miuix.accent(dark).copy(alpha = 0.14f)
+                            else Color.Transparent
+                        )
+                        .clickable { onSelect(t.first) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        t.second,
+                        color = if (on) Miuix.accent(dark) else Miuix.text2(dark),
+                        fontSize = 18.sp
+                    )
+                    Text(
+                        t.third,
+                        color = if (on) Miuix.accent(dark) else Miuix.text2(dark),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
     }
 }
 

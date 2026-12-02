@@ -431,9 +431,10 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
   .card,.approw{ border:1px solid CanvasText; }
 }
 
-/* APK 内嵌：原生顶栏已显示名称与状态，WebUI 不再重复标题 */
+/* APK 内嵌：原生顶栏与原生玻璃底栏接管，WebUI 隐藏自己的标题与 tabbar */
 [data-embed="app"] .appbar{ display:none; }
-[data-embed="app"] main{ padding-top:12px; }
+[data-embed="app"] .tabbar{ display:none; }
+[data-embed="app"] main{ padding-top:12px; padding-bottom:110px; }
 [data-embed="app"][data-theme="light"]{ --bg:#E9EDF3; }
 [data-embed="app"] #uninstallBtn{ display:none; }
 
@@ -519,6 +520,7 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
              aria-label="性能强度">
       <div class="strength-scale"><span>省电</span><span>均衡</span><span>性能</span></div>
       <div class="strength-preview" id="strPreview">—</div>
+      <p class="seghint">快捷调节：按预设同时写各簇与 GPU；逐簇精调在「高级 → CPU/GPU 封顶细节」。</p>
     </div>
 
     <div class="secttl">开关</div>
@@ -1195,10 +1197,16 @@ function renderStrength() {
 }
 
 function applyStrength(v) {
+  var hz = clusterHzMap(store.status || {});
   var patch = {};
+  var any = false;
   SCENE_KEYS.forEach(function (p) {
-    patch['CPU_PCT_' + p[0]] = strengthPct(v, p[1]);
+    if (hz[p[1]]) { patch['CPU_PCT_' + p[0]] = strengthPct(v, p[1]); any = true; }
   });
+  if (!any) {
+    // 还没连上守护：退回全写，避免一个都不写
+    SCENE_KEYS.forEach(function (p) { patch['CPU_PCT_' + p[0]] = strengthPct(v, p[1]); });
+  }
   patch.GPU_PCT = strengthPct(v, 'gpu');
   commit(patch);
 }
@@ -1343,6 +1351,17 @@ function appName(pkg) {
   return store.labels[pkg] || String(pkg || '').split('.').pop();
 }
 
+function ensureNativeIcon(pkg) {
+  if (!pkg || store.icons[pkg]) return false;
+  if (typeof SOC_APP_NATIVE === 'undefined' || !SOC_APP_NATIVE ||
+      typeof SOC_APP_NATIVE.iconOf !== 'function') return false;
+  try {
+    var u = SOC_APP_NATIVE.iconOf(pkg);
+    if (u && u.indexOf('data:image/') === 0) { store.icons[pkg] = u; return true; }
+  } catch (e) {}
+  return false;
+}
+
 function appIcon(pkg) {
   var d = el('div', 'ico');
   if (store.icons[pkg]) {
@@ -1377,7 +1396,9 @@ function renderApps() {
     var list = appData.games.filter(function (p) { return !appQuery || p.indexOf(appQuery) >= 0; });
     empty.hidden = !!list.length;
     emptyText.textContent = '还没有添加游戏，点下面从已安装应用里挑';
+    var gotIcon = false;
     list.forEach(function (pkg) {
+      if (ensureNativeIcon(pkg)) gotIcon = true;
       var row = el('div', 'approw');
       row.appendChild(appIcon(pkg));
       var info = el('div', 'info');
@@ -1390,6 +1411,7 @@ function renderApps() {
       box.appendChild(row);
     });
     add.textContent = '＋ 添加游戏';
+    if (gotIcon) setTimeout(renderApps, 0);
     return;
   }
 
@@ -1397,7 +1419,9 @@ function renderApps() {
     var ml = appData.modes.filter(function (m) { return !appQuery || m.pkg.indexOf(appQuery) >= 0; });
     empty.hidden = !!ml.length;
     emptyText.textContent = '没有分应用档位，点下面为应用单独设定';
+    var gotIconM = false;
     ml.forEach(function (m) {
+      if (ensureNativeIcon(m.pkg)) gotIconM = true;
       var row = el('div', 'approw');
       row.appendChild(appIcon(m.pkg));
       var info = el('div', 'info');
@@ -1409,6 +1433,7 @@ function renderApps() {
       box.appendChild(row);
     });
     add.textContent = '＋ 添加档位';
+    if (gotIconM) setTimeout(renderApps, 0);
     return;
   }
 
@@ -1465,7 +1490,9 @@ function renderApps() {
   var wl = (d.whitelist || []).filter(function (p) { return !appQuery || p.indexOf(appQuery) >= 0; });
   if (wl.length) {
     var listCard = el('div', 'card list');
+    var gotIconD = false;
     wl.forEach(function (pkg) {
+      if (ensureNativeIcon(pkg)) gotIconD = true;
       var row = el('div', 'row');
       var l = el('div', 'lbl');
       l.appendChild(el('b', null, appName(pkg)));
@@ -1488,6 +1515,7 @@ function renderApps() {
   emptyText.textContent = on ? '白名单为空，点下面添加需要放行的应用' : '深度睡眠未开启';
   add.hidden = !on;
   add.textContent = '＋ 添加白名单';
+  if (gotIconD) setTimeout(renderApps, 0);
 }
 
 function confirmRemoveGame(pkg) {
@@ -1733,6 +1761,11 @@ function renderAdvGroup(id) {
     card.appendChild(makeRow(d.label, d.hint, ctl));
   });
   body.appendChild(card);
+
+  if (id === 'cap') {
+    var tip = el('p', 'seghint', '这里的分簇滑杆与「性能强度」写的是同一组键：性能强度按预设批量插值，这里逐簇微调。');
+    body.appendChild(tip);
+  }
 
   if (id === 'diag') {
     var c2 = el('div', 'card list');
@@ -2098,14 +2131,23 @@ function paintStrengthPreview() {
   var hz = clusterHzMap(s);
   var defs = [['BIG', '超大核', 'big'], ['MID2', '大核', 'mid2'], ['MID', '中核', 'mid'], ['LITTLE', '小核', 'little']];
   box.innerHTML = '';
+  var shown = 0;
   defs.forEach(function (d) {
-    var pct = strengthPct(strVal, d[2]);
     var v = hz[d[2]];
+    if (!v) return;                 // 本机没有这一簇就不显示
+    shown++;
+    var pct = strengthPct(strVal, d[2]);
     var item = el('span', 'pv');
     item.appendChild(el('i', null, d[1]));
-    item.appendChild(el('b', null, v ? (v * pct / 100 / 1e6).toFixed(2) + 'G' : pct + '%'));
+    item.appendChild(el('b', null, (v * pct / 100 / 1e6).toFixed(2) + 'G'));
     box.appendChild(item);
   });
+  if (!shown) {
+    var t = el('span', 'pv');
+    t.appendChild(el('i', null, '本机簇'));
+    t.appendChild(el('b', null, '连接后显示'));
+    box.appendChild(t);
+  }
   var gp = el('span', 'pv');
   gp.appendChild(el('i', null, 'GPU'));
   gp.appendChild(el('b', null, strengthPct(strVal, 'gpu') + '%'));
@@ -2226,6 +2268,8 @@ function boot() {
   setInterval(pollLive, 5000);
   pollLive();
 }
+
+window.__sfTab = function (tab) { go(tab); };
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
 else boot();
