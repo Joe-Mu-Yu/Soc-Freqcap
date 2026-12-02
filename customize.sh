@@ -753,6 +753,23 @@ install_app() {
 }
 install_app
 
+# 安装完立刻把守护拉起来。
+# 以前刷完模块到重启之间是"没人跑"的状态：cleanup_legacy 刚把旧进程停了，
+# 新的要等 service.sh（开机）才启动，用户打开 WebUI / App 就看到"未运行"。
+# modules_update 里的副本还不可用（重启才搬过去），那种情况交给开机脚本。
+case "$MODPATH" in
+  */modules_update/*)
+    ui_print "  已安装到待更新目录，重启后自动接管"
+    ;;
+  *)
+    if [ -x "$MODPATH/socfreqd" ]; then
+      rm -f /data/adb/soc_freqcap/pause 2>/dev/null
+      ( setsid "$MODPATH/socfreqd" start >/dev/null 2>&1 </dev/null & )
+      ui_print "  守护已启动"
+    fi
+    ;;
+esac
+
 # 申请 KernelSU 热安装
 export MODULE_HOT_INSTALL_REQUEST=true
 export MODULE_HOT_RUN_SCRIPT=scripts/hotinstall.sh
