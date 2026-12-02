@@ -515,6 +515,25 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 .tile b{ font-size:14px; font-weight:600; }
 .tile span{ font-size:11.5px; color:var(--text-2); line-height:1.35; }
 
+/* 智能监控：六态档位 + 指标条 */
+.fsmbar{ display:flex; gap:4px; padding:10px 0 12px; }
+.fsmseg{
+  flex:1; text-align:center; font-size:10px; padding:6px 0; border-radius:8px;
+  background:var(--surface-2); color:var(--text-3); transition:background .2s var(--ease);
+}
+.fsmseg.on{ background:var(--accent); color:#fff; font-weight:600; }
+.mrow{ padding:10px 0; border-top:1px solid var(--line); }
+.mhead{ display:flex; justify-content:space-between; align-items:baseline; font-size:12px; color:var(--text-2); margin-bottom:6px; }
+.mhead b{ color:var(--text); font-size:13px; font-variant-numeric:tabular-nums; }
+.mtrack{ height:6px; border-radius:3px; background:var(--surface-2); overflow:hidden; }
+.mfill{
+  height:100%; border-radius:3px;
+  background:linear-gradient(90deg, var(--accent), var(--accent-press));
+  transition:width .3s var(--ease);
+}
+/* 应用列表字母分组标题：贴紧列表 */
+.applist .secttl{ margin:14px 2px 6px; }
+
 </style>
 </head>
 <body>
@@ -1429,24 +1448,42 @@ function renderMonitor() {
   var s = store.status || {};
   var names = ['深睡', '轻载', '中载', '重载', '持续', '游戏'];
   var f = num(s.fsm, -1);
-  var rows = [
-    ['智能档位', f >= 0 && f < names.length ? names[f] : '—'],
-    ['学习 alpha', s.alpha !== undefined && s.alpha !== '' ? s.alpha + ' / 1000' : '—'],
-    ['CPU 温度', num(s.temp, -1) >= 0 ? s.temp + '℃' : '—'],
-    ['PSI 排队', s.psib === '1' ? '偏高' : (s.psi && s.psi !== '-1' ? s.psi : '正常')],
-    ['放电电流', s.cur && s.cur !== '-1' ? s.cur + ' mA' : '—'],
-    ['电量', num(s.batt, -1) >= 0 ? s.batt + '%' : '—'],
-    ['前台', s.fg && s.fg !== '-' ? s.fg : '—']
-  ];
   box.innerHTML = '';
-  rows.forEach(function (r) {
-    var row = el('div', 'row');
-    var l = el('div', 'lbl');
-    l.appendChild(el('b', null, r[0]));
-    row.appendChild(l);
-    row.appendChild(el('span', 'tag', r[1]));
+
+  var bar = el('div', 'fsmbar');
+  names.forEach(function (n, i) {
+    bar.appendChild(el('span', 'fsmseg' + (i === f ? ' on' : ''), n));
+  });
+  box.appendChild(bar);
+
+  var metrics = [
+    ['CPU 温度', num(s.temp, -1), 100, '℃'],
+    ['学习 alpha', num(s.alpha, -1), 1000, ''],
+    ['PSI 排队', s.psib === '1' ? 100 : num(s.psi, 0), 100, '%'],
+    ['放电电流', num(s.cur, -1), 3000, 'mA'],
+    ['电量', num(s.batt, -1), 100, '%']
+  ];
+  metrics.forEach(function (m) {
+    var row = el('div', 'mrow');
+    var head = el('div', 'mhead');
+    head.appendChild(el('span', null, m[0]));
+    head.appendChild(el('b', null, m[1] >= 0 ? m[1] + (m[3] ? ' ' + m[3] : '') : '—'));
+    row.appendChild(head);
+    var track = el('div', 'mtrack');
+    var fill = el('div', 'mfill');
+    var pct = m[1] >= 0 ? Math.max(2, Math.min(100, m[1] / m[2] * 100)) : 0;
+    fill.style.width = pct + '%';
+    track.appendChild(fill);
+    row.appendChild(track);
     box.appendChild(row);
   });
+
+  var fg = el('div', 'mrow');
+  var fh = el('div', 'mhead');
+  fh.appendChild(el('span', null, '前台应用'));
+  fh.appendChild(el('b', null, s.fg && s.fg !== '-' ? s.fg : '—'));
+  fg.appendChild(fh);
+  box.appendChild(fg);
 }
 
 function renderMisc() {
@@ -1718,7 +1755,17 @@ function renderApps() {
     });
     empty.hidden = !!filtered.length;
     emptyText.textContent = '没有匹配的应用';
+    var lastLetter = '';
     filtered.forEach(function (r) {
+      if (!appQuery) {
+        var nm = r.label || r.pkg || '?';
+        var ch = nm.charAt(0).toUpperCase();
+        var letter = /[A-Z]/.test(ch) ? ch : '#';
+        if (letter !== lastLetter) {
+          box.appendChild(el('div', 'secttl', letter));
+          lastLetter = letter;
+        }
+      }
       queueIcon(r.pkg);
       var row = el('div', 'approw');
       row.appendChild(appIcon(r.pkg));
