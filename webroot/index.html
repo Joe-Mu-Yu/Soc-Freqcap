@@ -1985,8 +1985,8 @@ function renderDevice() {
 }
 
 /* ── 高级页 ─────────────────────────────────────────────── */
-function advDef(k, label, hint, type, opt) {
-  return { k: k, label: label, hint: hint || '', type: type || 'num', opt: opt || {} };
+function advDef(k, label, hint, type, opt, def) {
+  return { k: k, label: label, hint: hint || '', type: type || 'num', opt: opt || {}, def: def };
 }
 
 var ADV_GROUPS = {
@@ -2006,18 +2006,40 @@ var ADV_GROUPS = {
     advDef('MIN_WINDOW_STEPS', '最小窗口步数', '压频窗口的最小步进', 'num', { min: 1, max: 100 })
   ],
   fsm: [
-    advDef('STRATEGY', '调度策略', '关掉智能调度即固定封顶', 'seg', { options: [['cap', '限频'], ['smart', '智能']] }),
-    advDef('FSM_BOUNDS', '包络模型', '1 = 电池/均衡两条包络', 'switch'),
-    advDef('FSM_ALPHA', '包络混合', '0 = 均衡，1000 = 省电', 'num', { min: 0, max: 1000 }),
-    advDef('FSM_GAME_HINT', '游戏提示', '命中名单直接判游戏', 'switch'),
-    advDef('FSM_TEMP_IN', '进入高温', '℃', 'num', { min: 0, max: 100 }),
-    advDef('FSM_TEMP_OUT', '退出高温', '℃', 'num', { min: 0, max: 100 }),
-    advDef('FSM_PSI_MOD', 'PSI 中载阈值', '排队压力', 'num', { min: 0, max: 100 }),
-    advDef('FSM_PSI_HI', 'PSI 重载阈值', '排队压力', 'num', { min: 0, max: 100 }),
-    advDef('FSM_UP_S', '升档窗口', '秒', 'num', { min: 0, max: 60 }),
-    advDef('FSM_DOWN_S', '降档窗口', '秒', 'num', { min: 0, max: 60 }),
-    advDef('FSM_DWELL_GAME_S', '游戏驻留', '秒', 'num', { min: 0, max: 120 }),
-    advDef('FSM_LEARN', '负载学习', '记住常用档位', 'switch')
+    advDef('STRATEGY', '调度策略', '固定封顶 / 六态智能', 'seg', { options: [['cap', '限频'], ['smart', '智能']] }, 'cap'),
+    advDef('FSM_BOUNDS', 'ASB/Kin 包络', '1 = 频阶曲线，0 = 百分比查表', 'switch', {}, 1),
+    advDef('FSM_ALPHA', '包络混合', '0 均衡 → 1000 省电', 'num', { min: 0, max: 1000 }, 0),
+    advDef('FSM_JOINT', '热受限联调', '热受限且 GPU≥90% 时削大核', 'switch', {}, 1),
+    advDef('FSM_GAME_HINT', '游戏直接判定', '命中名单不再等 GPU 确认', 'switch', {}, 1),
+    advDef('FSM_LEARN', '会话学习', '按热/掉电信号漂移 alpha', 'switch', {}, 1),
+    advDef('FSM_LEARN_RATE', '学习率', '千分比，100 = 10%', 'num', { min: 1, max: 1000 }, 100),
+    advDef('FSM_CUR_HEAVY', '重载电流闸门', 'mA，放电才生效', 'num', { min: 0, max: 3000 }, 150),
+    advDef('FSM_CUR_MOD', '中载电流闸门', 'mA，放电才生效', 'num', { min: 0, max: 3000 }, 120),
+    advDef('FSM_CPU_HI_IN', '重载进入', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
+    advDef('FSM_CPU_HI_OUT', '重载退出', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
+    advDef('FSM_CPU_MOD_IN', '中载进入', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
+    advDef('FSM_CPU_MOD_OUT', '中载退出', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
+    advDef('FSM_GPU_GAME_IN', '游戏 GPU 进', 'GPU %', 'num', { min: 1, max: 100 }, 0),
+    advDef('FSM_GPU_GAME_OUT', '游戏 GPU 出', 'GPU %', 'num', { min: 1, max: 100 }, 0),
+    advDef('FSM_GPU_HI_IN', '高 GPU 进', 'GPU %', 'num', { min: 1, max: 100 }, 0),
+    advDef('FSM_GPU_HI_OUT', '高 GPU 出', 'GPU %', 'num', { min: 1, max: 100 }, 0),
+    advDef('FSM_UP_S', '升档窗口', '秒', 'num', { min: 2, max: 120 }, 0),
+    advDef('FSM_DOWN_S', '降档窗口', '秒', 'num', { min: 2, max: 300 }, 0),
+    advDef('FSM_PAIR_S', '配对窗口', '秒', 'num', { min: 2, max: 300 }, 0),
+    advDef('FSM_WARMUP_S', '预热窗口', '秒', 'num', { min: 0, max: 600 }, 0),
+    advDef('FSM_DWELL_HEAVY_S', '重载驻留', '秒', 'num', { min: 0, max: 600 }, 0),
+    advDef('FSM_DWELL_GAME_S', '游戏驻留', '秒', 'num', { min: 0, max: 600 }, 0),
+    advDef('FSM_DWELL_SUSTAIN_S', '持续驻留', '秒', 'num', { min: 0, max: 600 }, 0),
+    advDef('FSM_THERMAL_HOLD_S', '热保持', '秒', 'num', { min: 0, max: 1800 }, 0),
+    advDef('FSM_TEMP_IN', '进入高温', '℃', 'num', { min: 40, max: 100 }, 54),
+    advDef('FSM_TEMP_OUT', '退出高温', '℃', 'num', { min: 35, max: 99 }, 48),
+    advDef('FSM_PSI_MOD', 'PSI 中载', '%', 'num', { min: 0, max: 100 }, 30),
+    advDef('FSM_PSI_HI', 'PSI 重载', '%', 'num', { min: 0, max: 100 }, 50),
+    advDef('FSM_SKIN_HI', '皮肤温上限', '℃', 'num', { min: 0, max: 120 }, 0),
+    advDef('FSM_SKIN_LO', '皮肤温回落', '℃', 'num', { min: 0, max: 120 }, 0),
+    advDef('FSM_ADPF_HI', 'ADPF 阈值', '', 'num', { min: 0, max: 100 }, 0),
+    advDef('FSM_HR_SOFT', '帧率软阈值', '%', 'num', { min: 1, max: 100 }, 70),
+    advDef('FSM_HR_HARD', '帧率硬阈值', '%', 'num', { min: 1, max: 100 }, 45)
   ],
   power: [
     advDef('TH_CAP', '主动温控', '到温额外降频', 'switch'),
@@ -2087,6 +2109,7 @@ function renderAdvGroup(id) {
   var card = el('div', 'card list');
   list.forEach(function (d) {
     var v = store.conf[d.k];
+    if (v === undefined || v === '') v = (d.def !== undefined ? String(d.def) : '');
     var ctl;
     if (d.type === 'switch') {
       ctl = makeSwitch(v === '1', function (on) { commitOne(d.k, on ? 1 : 0); });
