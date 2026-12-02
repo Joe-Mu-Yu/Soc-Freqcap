@@ -2044,12 +2044,6 @@ html.lg-pause .beat{animation-play-state:paused}
 
 <!-- 关于 -->
 <div class="pg" id="p-about">
-<div class="card">
-  <h2><svg class="ico" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>卸载</h2>
-  <div class="hint">会先停守护、按账本还原所有被改过的节点（频率上限、调速器、uclamp、cpuset、
-  超大核在线、深睡常量、GPU 限制），再删除模块目录和本 App。数据和名单一起清除。</div>
-  <div class="btns"><button class="dan" onclick="askUninstall()">一键卸载模块</button></div>
-</div>
 
   <div class="card">
     <h2><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>模块信息</h2>
@@ -2085,9 +2079,11 @@ html.lg-pause .beat{animation-play-state:paused}
       <button onclick="ctl('resume')">恢复</button>
       <button onclick="ctl('safemode_off')">退出安全模式</button>
       <button class="dan" id="reset-all" onclick="resetAll()">恢复全部默认</button>
+      <button class="dan" onclick="askUninstall()">一键卸载模块</button>
     </div>
     <div class="hint" style="margin-top:10px">退出安全模式会删除标记并重启守护。</div>
     <div class="hint" style="margin-top:10px">恢复当前版本默认会重置百分比、偏移、深睡、分应用档位和应用分类；游戏名单、词典、主题保留。</div>
+    <div class="hint" style="margin-top:10px">一键卸载会先停守护、按账本还原所有被改过的节点，再删除模块目录和本 App。</div>
   </div>
 
   <div class="card">
