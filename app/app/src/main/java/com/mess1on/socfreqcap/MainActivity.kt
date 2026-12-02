@@ -48,6 +48,8 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -533,14 +535,14 @@ private fun AppScreen(
     val backdrop = rememberLayerBackdrop()
     val topBarHeight = 56.dp
     Box(Modifier.fillMaxSize().background(Miuix.bg(dark))) {
-        // 被采样层只放内容（背景 + WebView）；玻璃元素必须是它的兄弟节点，
-        // 否则 drawBackdrop 会引用自己所在的 layer，RenderNode 自引用直接爆栈。
-        Column(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-            Spacer(Modifier.height(topBarHeight))
-            Box(Modifier.weight(1f)) {
-                if (webView != null) {
-                    AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
-                }
+        // 采样层只放静态背景：WebView 每帧变化，放进来会让 layer 每帧重录、玻璃闪烁。
+        Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+            DecorativeBackground(dark)
+        }
+        // 内容层不参与采样
+        Column(Modifier.fillMaxSize().padding(top = topBarHeight)) {
+            if (webView != null) {
+                AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
             }
         }
         TopBar(state, dark, backdrop, onAction)
@@ -569,11 +571,16 @@ private fun TopBar(
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { RectangleShape },
-                effects = { blur(20.dp.toPx()) },
-                highlight = null,
-                shadow = null
+                effects = {
+                    vibrancy()
+                    blur(6.dp.toPx())
+                    lens(
+                        refractionHeight = 10.dp.toPx(),
+                        refractionAmount = 20.dp.toPx()
+                    )
+                }
             )
-            .background(Miuix.bg(dark).copy(alpha = 0.86f))
+            .background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))
             .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

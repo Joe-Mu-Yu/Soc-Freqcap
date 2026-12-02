@@ -1,5 +1,6 @@
 package com.mess1on.socfreqcap
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -32,6 +35,7 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 
 /**
  * miuix × Liquid Glass 的设计令牌与基础组件。
@@ -81,7 +85,7 @@ fun GlassPanel(
     dark: Boolean,
     modifier: Modifier = Modifier,
     radius: Int = 20,
-    alpha: Float = 0.82f,
+    alpha: Float = 0.42f,
     contentPadding: Int = 16,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -94,13 +98,15 @@ fun GlassPanel(
                 backdrop = backdrop,
                 shape = { shape },
                 effects = {
-                    blur(22.dp.toPx())
-                    lens(refractionHeight = 18f, refractionAmount = 28f)
-                },
-                highlight = null,
-                shadow = null
+                    vibrancy()
+                    blur(6.dp.toPx())
+                    lens(
+                        refractionHeight = 12.dp.toPx(),
+                        refractionAmount = 24.dp.toPx()
+                    )
+                }
             )
-            .background(base.copy(alpha = alpha))
+            .background(base.copy(alpha = if (dark) alpha + 0.12f else alpha))
             .border(1.dp, Miuix.line(dark), shape)
             .padding(contentPadding.dp),
         content = content
@@ -122,12 +128,17 @@ fun GlassIconButton(
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { shape },
-                effects = { blur(18.dp.toPx()) },
-                highlight = null,
-                shadow = null
+                effects = {
+                    vibrancy()
+                    blur(4.dp.toPx())
+                    lens(
+                        refractionHeight = 8.dp.toPx(),
+                        refractionAmount = 16.dp.toPx()
+                    )
+                }
             )
             .background(
-                if (dark) Color(0x33FFFFFF) else Color(0xCCFFFFFF)
+                if (dark) Color(0x40FFFFFF) else Color(0x40FFFFFF)
             )
             .border(1.dp, Miuix.line(dark), shape)
             .clickable(onClick = onClick),
@@ -262,4 +273,46 @@ fun OverlayScrim(dark: Boolean, content: @Composable () -> Unit) {
 @Composable
 fun Gap(w: Int = 0, h: Int = 0) {
     Spacer(Modifier.width(w.dp).height(h.dp))
+}
+
+/**
+ * 静态装饰背景：给玻璃提供可折射的颜色。
+ * 这里不要放任何会动的元素 —— 它被 layerBackdrop 采样，动了玻璃就会跟着重绘。
+ */
+@Composable
+fun DecorativeBackground(dark: Boolean) {
+    Canvas(Modifier.fillMaxSize()) {
+        drawRect(
+            Brush.verticalGradient(
+                listOf(
+                    if (dark) Color(0xFF0B1120) else Color(0xFFF0F5FF),
+                    if (dark) Color(0xFF000000) else Color(0xFFF7F7F9)
+                )
+            )
+        )
+        val base = size.minDimension
+        val c1 = Offset(size.width * 0.18f, size.height * 0.08f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to (if (dark) Color(0x552563EB) else Color(0x6693C5FD)),
+                0.55f to (if (dark) Color(0x332563EB) else Color(0x3393C5FD)),
+                1f to Color.Transparent,
+                center = c1,
+                radius = base * 0.9f
+            ),
+            radius = base * 0.9f,
+            center = c1
+        )
+        val c2 = Offset(size.width * 0.92f, size.height * 0.82f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to (if (dark) Color(0x44A855F7) else Color(0x55C4B5FD)),
+                1f to Color.Transparent,
+                center = c2,
+                radius = base * 0.85f
+            ),
+            radius = base * 0.85f,
+            center = c2
+        )
+    }
 }
