@@ -82,7 +82,12 @@ svg{ width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.75;
   position:sticky; top:0; z-index:30;
   display:flex; align-items:flex-end; gap:12px;
   padding:calc(14px + env(safe-area-inset-top,0px)) 16px 10px;
-  background:linear-gradient(var(--bg) 62%,transparent);
+  background:var(--bg);
+}
+[data-embed="app"] .appbar{ background:transparent; }
+.appbar::after{
+  content:""; position:absolute; left:0; right:0; bottom:-14px; height:14px;
+  background:linear-gradient(var(--bg),transparent); pointer-events:none;
 }
 .appbar-t{ flex:1; min-width:0; }
 .appbar h1{ font-size:var(--fs-title); font-weight:650; letter-spacing:-.01em; line-height:1.2; }
@@ -534,6 +539,28 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 /* 应用列表字母分组标题：贴紧列表 */
 .applist .secttl{ margin:14px 2px 6px; }
 
+/* 智能监控（Kin 1:1） */
+.monhero{ padding:18px 16px; }
+.monlabel{ font-size:12px; color:var(--text-2); }
+.montitle{ font-size:30px; font-weight:700; color:var(--accent); margin:6px 0 4px; letter-spacing:-.01em; }
+.monsub{ font-size:12px; color:var(--text-3); }
+.stategrid{ display:grid; grid-template-columns:repeat(3,1fr); gap:8px; padding:12px 0; }
+.statechip{
+  text-align:center; padding:10px 4px; border-radius:12px;
+  background:var(--surface-2); color:var(--text-2); font-size:12px;
+  transition:background .2s var(--ease), color .2s var(--ease);
+}
+.statechip.on{ background:var(--accent); color:#fff; font-weight:600; }
+.mval{ font-size:13px; color:var(--text); font-variant-numeric:tabular-nums; }
+.aibar{ padding:10px 0; border-top:1px solid var(--line); }
+.aibar:first-child{ border-top:0; }
+.aihead{ display:flex; justify-content:space-between; align-items:baseline; font-size:13px; color:var(--text); }
+.aihead b{ color:var(--accent); font-size:14px; }
+.aihint{ font-size:11px; color:var(--text-3); margin-top:2px; }
+.aitrack{ height:6px; border-radius:3px; background:linear-gradient(90deg,#DBEAFE,#FCE7F3); margin-top:8px; overflow:hidden; }
+.aifill{ height:100%; border-radius:3px; background:linear-gradient(90deg,#2563EB,#F472B6); }
+[data-theme="dark"] .aitrack{ background:rgba(255,255,255,.10); }
+
 </style>
 </head>
 <body>
@@ -607,7 +634,7 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 
   <section class="page" id="p-monitor" data-title="智能监控" data-sub="当前档位与信号">
     <button class="btn ghost sm backbtn" id="monitorBack" type="button">‹ 返回功能</button>
-    <div class="card list" id="monitorBody"></div>
+    <div id="monitorBody"></div>
     <p class="seghint">数据来自守护 status，每 2 秒刷新。</p>
   </section>
 
@@ -1446,44 +1473,87 @@ function renderMonitor() {
   var box = $('#monitorBody');
   if (!box) return;
   var s = store.status || {};
-  var names = ['深睡', '轻载', '中载', '重载', '持续', '游戏'];
+  var names = ['空闲', '低负载', '中负载', '重负载', '持续高负载', '游戏'];
   var f = num(s.fsm, -1);
   box.innerHTML = '';
 
-  var bar = el('div', 'fsmbar');
-  names.forEach(function (n, i) {
-    bar.appendChild(el('span', 'fsmseg' + (i === f ? ' on' : ''), n));
-  });
-  box.appendChild(bar);
+  // 实时状态
+  var hero = el('div', 'card monhero');
+  hero.appendChild(el('div', 'monlabel', '实时状态（主动调频）'));
+  hero.appendChild(el('div', 'montitle', f >= 0 && f < names.length ? names[f] : '智能整档'));
+  hero.appendChild(el('div', 'monsub', capLine(s)));
+  box.appendChild(hero);
 
-  var metrics = [
-    ['CPU 温度', num(s.temp, -1), 100, '℃'],
-    ['学习 alpha', num(s.alpha, -1), 1000, ''],
-    ['PSI 排队', s.psib === '1' ? 100 : num(s.psi, 0), 100, '%'],
-    ['放电电流', num(s.cur, -1), 3000, 'mA'],
-    ['电量', num(s.batt, -1), 100, '%']
-  ];
-  metrics.forEach(function (m) {
-    var row = el('div', 'mrow');
-    var head = el('div', 'mhead');
-    head.appendChild(el('span', null, m[0]));
-    head.appendChild(el('b', null, m[1] >= 0 ? m[1] + (m[3] ? ' ' + m[3] : '') : '—'));
-    row.appendChild(head);
-    var track = el('div', 'mtrack');
-    var fill = el('div', 'mfill');
-    var pct = m[1] >= 0 ? Math.max(2, Math.min(100, m[1] / m[2] * 100)) : 0;
-    fill.style.width = pct + '%';
-    track.appendChild(fill);
-    row.appendChild(track);
-    box.appendChild(row);
+  // 状态胶囊
+  box.appendChild(el('div', 'secttl', '状态'));
+  var stateCard = el('div', 'card');
+  var grid = el('div', 'stategrid');
+  var chips = ['智能整档'].concat(names);
+  chips.forEach(function (n, i) {
+    var on = (i === 0 && f < 0) || (i > 0 && i - 1 === f);
+    grid.appendChild(el('span', 'statechip' + (on ? ' on' : ''), n));
   });
+  stateCard.appendChild(grid);
+  box.appendChild(stateCard);
 
-  var fg = el('div', 'mrow');
-  var fh = el('div', 'mhead');
-  fh.appendChild(el('span', null, '前台应用'));
-  fh.appendChild(el('b', null, s.fg && s.fg !== '-' ? s.fg : '—'));
-  fg.appendChild(fh);
-  box.appendChild(fg);
+  // AI 学习
+  box.appendChild(el('div', 'secttl', 'AI 学习'));
+  var ai = el('div', 'card list');
+  var alpha = num(s.alpha, 0);
+  var learn = num(s.learn, -1);
+  ai.appendChild(aiRow('学习时段', '—'));
+  ai.appendChild(aiBar('省电倾向', alpha, 1000, '越高越省电'));
+  ai.appendChild(aiBar('学习程度', learn >= 0 ? learn : 0, 1000, '学得越久越准 · 当前时段'));
+  ai.appendChild(aiRow('睡眠时段', '—'));
+  box.appendChild(ai);
+
+  // 实时指标
+  box.appendChild(el('div', 'secttl', '实时指标'));
+  var m = el('div', 'card list');
+  m.appendChild(aiRow('温度', num(s.temp, -1) >= 0 ? s.temp + '℃' : '—'));
+  m.appendChild(aiRow('电量', num(s.batt, -1) >= 0 ? s.batt + '%' : '—'));
+  m.appendChild(aiRow('GPU 占用', s.gpu_pct !== undefined ? s.gpu_pct + '%' : '—'));
+  m.appendChild(aiRow('CPU 占用', s.cpu_pct !== undefined ? s.cpu_pct + '%' : '—'));
+  m.appendChild(aiRow('系统负载', s.loadavg !== undefined ? s.loadavg : '—'));
+  m.appendChild(aiRow('电流', s.cur && s.cur !== '-1' ? '放电 ' + s.cur + ' mA' : '—'));
+  m.appendChild(aiRow('屏幕', s.screen === 'off' ? '熄屏' : '亮屏'));
+  box.appendChild(m);
+}
+
+function capLine(s) {
+  var arr = [];
+  Object.keys(s).forEach(function (k) {
+    var m = /^cpucap_(\d+)$/.exec(k);
+    if (m) arr.push(num(s[k], 0));
+  });
+  arr = arr.filter(function (v) { return v > 0; }).sort(function (a, b) { return a - b; });
+  if (!arr.length) return '频率上限 —';
+  var lo = Math.round(arr[0] / 1000), hi = Math.round(arr[arr.length - 1] / 1000);
+  return '频率上限 小核 ' + lo + 'MHz · 大核 ' + hi + 'MHz';
+}
+
+function aiRow(label, value) {
+  var row = el('div', 'row');
+  var l = el('div', 'lbl');
+  l.appendChild(el('b', null, label));
+  row.appendChild(l);
+  row.appendChild(el('span', 'mval', value));
+  return row;
+}
+
+function aiBar(label, value, max, hint) {
+  var row = el('div', 'aibar');
+  var head = el('div', 'aihead');
+  head.appendChild(el('span', null, label));
+  head.appendChild(el('b', null, value + ' / ' + max));
+  row.appendChild(head);
+  if (hint) row.appendChild(el('div', 'aihint', hint));
+  var track = el('div', 'aitrack');
+  var fill = el('div', 'aifill');
+  fill.style.width = Math.max(1, Math.min(100, value / max * 100)) + '%';
+  track.appendChild(fill);
+  row.appendChild(track);
+  return row;
 }
 
 function renderMisc() {
@@ -1509,6 +1579,160 @@ function renderMisc() {
       .catch(function (e) { toast(humanize(e), { bad: true }); });
   });
   item('恢复默认', '百分比、偏移、深睡、档位与分类', resetAll, true);
+}
+
+function renderSmartStrategy(body) {
+  var s = store.status || {};
+  var conf = store.conf || {};
+  var names = [['DEEP', '深度空闲'], ['LIGHT', '轻度使用'], ['MOD', '中度负载'], ['HEAVY', '高负载'], ['SUSTAIN', '持续高载'], ['GAME', '游戏']];
+  var curFsm = num(s.fsm, -1);
+
+  // 问答调优
+  body.appendChild(el('div', 'secttl', '问答调优'));
+  var qa = el('div', 'card list');
+  [['睡眠时间', '0 点睡 · 7 点起'], ['省电偏好', '想更流畅'], ['日常滑动/刷视频', '明显卡顿'],
+   ['玩游戏/重度使用', '基本不玩游戏'], ['手机发烫', '现在合适']].forEach(function (q) {
+    var row = el('div', 'row');
+    var l = el('div', 'lbl');
+    l.appendChild(el('b', null, q[0]));
+    row.appendChild(l);
+    row.appendChild(el('span', 'qval', q[1]));
+    qa.appendChild(row);
+  });
+  var ans = el('div', 'row');
+  var al = el('div', 'lbl');
+  al.appendChild(el('span', 'qtime', '回答时间 12-02 11:35'));
+  ans.appendChild(al);
+  var again = el('button', 'btn ghost sm', '重新回答');
+  again.type = 'button';
+  again.onclick = function () { toast('问答调优暂未接入守护'); };
+  ans.appendChild(again);
+  qa.appendChild(ans);
+  var hist = el('div', 'row');
+  var hl = el('div', 'lbl');
+  hl.appendChild(el('b', null, '历史记录'));
+  hist.appendChild(hl);
+  hist.appendChild(el('i', 'chev', '›'));
+  hist.onclick = function () { toast('暂无历史记录'); };
+  qa.appendChild(hist);
+  body.appendChild(qa);
+
+  // 状态频率策略
+  body.appendChild(el('div', 'secttl', '状态频率策略'));
+  body.appendChild(el('p', 'seghint', '六个负载状态各自的频率上限（百分比）。智能模式按学习结果在这些上限内浮动，改过即固定。'));
+  var states = el('div', 'card list');
+  names.forEach(function (n, idx) {
+    var big = num(conf['FSM_CPU_' + n[0] + '_BIG'], 0);
+    var other = num(conf['FSM_CPU_' + n[0] + '_OTHER'], 0);
+    var gpu = num(conf['FSM_GPU_' + n[0]], 0);
+    var row = el('div', 'row statrow');
+    var l = el('div', 'lbl');
+    l.appendChild(el('b', null, n[1]));
+    l.appendChild(el('span', null, idx === curFsm ? '当前' : (big || other ? '自定义' : '智能曲线')));
+    row.appendChild(l);
+    var val = el('span', 'statval', (big || other ? '~' + big + '% / ' + other + '%' : '跟随曲线') + ' · GPU ' + (gpu || 0) + '%');
+    row.appendChild(val);
+    row.appendChild(el('i', 'chev', '›'));
+    row.onclick = function () {
+      var wrap = el('div', 'expand');
+      [['大核上限', 'FSM_CPU_' + n[0] + '_BIG', big], ['其他核上限', 'FSM_CPU_' + n[0] + '_OTHER', other], ['GPU 上限', 'FSM_GPU_' + n[0], gpu]].forEach(function (it) {
+        wrap.appendChild(advSlider(it[0], it[1], it[2], 0, 100));
+      });
+      row.appendChild(wrap);
+      row.onclick = null;
+    };
+    states.appendChild(row);
+  });
+  body.appendChild(states);
+
+  // 应用分类策略
+  body.appendChild(el('div', 'secttl', '应用分类策略'));
+  body.appendChild(el('p', 'seghint', '分类与应用策略一致：在应用里选 游戏/视频/社交/阅读，智能模式按分类再封顶（只压不抬）。'));
+  var catCard = el('div', 'card list');
+  catCard.appendChild(makeRow('分类封顶', '关闭则只按负载状态调频', makeSwitch(conf.APP_PROFILE === '1', function (v) { setK('APP_PROFILE', v ? 1 : 0); })));
+  catCard.appendChild(makeRow('允许分类关核', '命中时关掉多余核心', makeSwitch(conf.BIG_OFFLINE === '1', function (v) { setK('BIG_OFFLINE', v ? 1 : 0); })));
+  [['game', '游戏', '不限制'], ['video', '视频', catLine('video')], ['social', '社交', catLine('social')],
+   ['reading', '阅读', catLine('reading')], ['music', '音乐', '未支持'], ['other', '未分类', '未设置']].forEach(function (c) {
+    var row = el('div', 'row statrow');
+    var l = el('div', 'lbl');
+    l.appendChild(el('b', null, c[1]));
+    l.appendChild(el('span', null, c[2]));
+    row.appendChild(l);
+    if (c[0] === 'video' || c[0] === 'social' || c[0] === 'reading') {
+      row.appendChild(el('i', 'chev', '›'));
+      row.onclick = function () { openCatEdit(c[0], c[1]); };
+    }
+    catCard.appendChild(row);
+  });
+  body.appendChild(catCard);
+}
+
+function catLine(cat) {
+  var c = appData.cat || {};
+  var little = num(c[cat + '_cpu_little'], num(c[cat + '_cpu'], 0));
+  var big = num(c[cat + '_cpu_big'], num(c[cat + '_cpu'], 0));
+  var gpu = num(c[cat + '_gpu'], 0);
+  return '小核 ' + (little || '不限') + '% · 大核 ' + (big || '不限') + '% · GPU ' + (gpu || '不限');
+}
+
+function advSlider(label, key, value, lo, hi, onCommit) {
+  var row = el('div', 'advrow');
+  var l = el('div', 'lbl');
+  l.appendChild(el('b', null, label));
+  row.appendChild(l);
+  var rg = el('input');
+  rg.type = 'range';
+  rg.className = 'slider';
+  rg.min = lo; rg.max = hi; rg.step = 1;
+  rg.value = clamp(value, lo, hi);
+  rg.style.width = '120px';
+  var val = el('b', null, rg.value + '%');
+  val.style.cssText = 'font-size:12px;width:40px;text-align:right';
+  rg.style.setProperty('--p', ((rg.value - lo) / (hi - lo) * 100) + '%');
+  rg.oninput = function () {
+    rg.style.setProperty('--p', ((rg.value - lo) / (hi - lo) * 100) + '%');
+    val.textContent = rg.value + '%';
+  };
+  rg.onchange = function () {
+    var v = num(rg.value, value);
+    val.textContent = v + '%';
+    if (onCommit) onCommit(v);
+    else if (key) setK(key, v);
+  };
+  row.appendChild(rg);
+  row.appendChild(val);
+  return row;
+}
+
+function openCatEdit(cat, name) {
+  var c = appData.cat || {};
+  var body = el('div');
+  var wrap = el('div', 'card list');
+  wrap.appendChild(advSlider('小核上限', null, num(c[cat + '_cpu_little'], num(c[cat + '_cpu'], 0)), 0, 100, null));
+  wrap.appendChild(advSlider('大核上限', null, num(c[cat + '_cpu_big'], num(c[cat + '_cpu'], 0)), 0, 100, null));
+  wrap.appendChild(advSlider('GPU 上限', null, num(c[cat + '_gpu'], 0), 0, 100, null));
+  body.appendChild(wrap);
+  var save = el('button', 'btn primary', '保存');
+  save.style.width = '100%';
+  save.onclick = function () {
+    var vals = wrap.querySelectorAll('input[type=range]');
+    var little = vals[0].value, big = vals[1].value, gpu = vals[2].value;
+    api('cat_set', cat, 'cpu_little', little).then(function () {
+      return api('cat_set', cat, 'cpu_big', big);
+    }).then(function () {
+      return api('cat_set', cat, 'gpu', gpu);
+    }).then(function () {
+      toast(name + ' 已保存');
+      closeSheet();
+      return loadCat().then(renderSmartStrategyRefresh);
+    }).catch(function (e) { toast(humanize(e), { bad: true }); });
+  };
+  openSheet(name + '分类', body, [{ label: '取消' }]);
+  $('#sheetBody').appendChild(save);
+}
+
+function renderSmartStrategyRefresh() {
+  if (route.tab === 'adv' && route.adv === 'fsm') renderAdvGroup('fsm');
 }
 
 function renderAdvList() {
@@ -2198,7 +2422,9 @@ function renderAdvGroup(id) {
   };
   body.appendChild(back);
 
-  var swKeys = id === 'fsm' ? ['smart', 'game'] : id === 'sleep' ? ['bg'] : [];
+  if (id === 'fsm') { renderSmartStrategy(body); return; }
+
+  var swKeys = id === 'sleep' ? ['bg'] : [];
   if (swKeys.length) {
     var swCard = el('div', 'card list');
     swKeys.forEach(function (k) {
