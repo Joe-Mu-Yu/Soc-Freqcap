@@ -431,10 +431,9 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
   .card,.approw{ border:1px solid CanvasText; }
 }
 
-/* APK 内嵌：原生顶栏已显示名称与状态，WebUI 只保留页面标题 */
-[data-embed="app"] .appbar{ padding-top:calc(8px + env(safe-area-inset-top,0px)); padding-bottom:6px; }
-[data-embed="app"] .appbar h1{ font-size:20px; }
-[data-embed="app"] .appbar-s{ display:none; }
+/* APK 内嵌：原生顶栏已显示名称与状态，WebUI 不再重复标题 */
+[data-embed="app"] .appbar{ display:none; }
+[data-embed="app"] main{ padding-top:12px; }
 [data-embed="app"][data-theme="light"]{ --bg:#E9EDF3; }
 [data-embed="app"] #uninstallBtn{ display:none; }
 
