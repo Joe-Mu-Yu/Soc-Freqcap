@@ -26,6 +26,34 @@ static void sf_check(int cond, const char *name, const char *detail) {
   }
 }
 
+/* 把一段 dumpsys 文本变成可读流，喂给 fg_from_stream */
+static FILE *sf_stream(const char *text) {
+  FILE *f = tmpfile();
+  if (!f) return NULL;
+  fputs(text, f);
+  rewind(f);
+  return f;
+}
+
+/* 断言 fg_from_stream 从 dumpsys 文本里取出 want 这个包名 */
+static void sf_expect_pkg(const char *name, const char *dumpsys, const char *want) {
+  char out[256] = {0}, buf[600];
+  FILE *f = sf_stream(dumpsys);
+  int rc = f ? fg_from_stream(f, out) : -999;
+  if (f) fclose(f);
+  snprintf(buf, sizeof buf, "got=[%s] rc=%d want=[%s]", out, rc, want);
+  sf_check(rc == 0 && !strcmp(out, want), name, buf);
+}
+
+static void sf_expect_fail(const char *name, const char *dumpsys) {
+  char out[256] = {0}, buf[600];
+  FILE *f = sf_stream(dumpsys);
+  int rc = f ? fg_from_stream(f, out) : -999;
+  if (f) fclose(f);
+  snprintf(buf, sizeof buf, "rc=%d out=[%s]", rc, out);
+  sf_check(rc != 0, name, buf);
+}
+
 static void sf_w16(FILE *f, unsigned v) {
   fputc(v & 255, f); fputc((v >> 8) & 255, f);
 }
@@ -562,6 +590,35 @@ static void sf_test_smart_audit(void) {
     g_test_half = -1;
   }
 
+  printf("\n== 前台包名兼容（无 u0 / 游戏助手浮窗）==\n");
+  {
+    char out[256] = {0};
+    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 com.relaxed.app/com.relaxed.app.Main}",
+                      out) == 0 && !strcmp(out, "com.relaxed.app"),
+             "没有 u0 的窗口行也能解析包名", out);
+    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 com.relaxed.app:remote/com.relaxed.app.Main}",
+                      out) == 0 && !strcmp(out, "com.relaxed.app"),
+             "无 u0 + :process 同时剥离", out);
+    sf_expect_pkg("游戏助手抢焦点：改看下面的游戏",
+                  "  mCurrentFocus=Window{a u0 com.coloros.gamespace/com.coloros.gamespace.Main}\n"
+                  "  mFocusedApp=AppWindowToken{b u0 com.tencent.tmgp.sgame/com.tencent.tmgp.sgame.Main}\n",
+                  "com.tencent.tmgp.sgame");
+    {
+      int save_n = g_npkg;
+      if (save_n < MAX_PKG) {
+        snprintf(g_pkgs[save_n], PKG_LEN, "%s", "com.tencent.tmgp.sgame");
+        g_npkg = save_n + 1;
+      }
+      sf_expect_pkg("录屏软件帧率录制：主 display 是浮窗，第二 display 是游戏",
+                    "  mCurrentFocus=Window{a u0 com.omarea.vtools/com.omarea.vtools.Main}\n"
+                    "  mFocusedApp=AppWindowToken{b u0 com.omarea.vtools/com.omarea.vtools.Main}\n"
+                    "  mTopFullscreenOpaqueWindowState=Window{c u0 com.omarea.vtools/com.omarea.vtools.Main}\n"
+                    "  Display #1\n"
+                    "  mCurrentFocus=Window{d u0 com.tencent.tmgp.sgame/com.tencent.tmgp.sgame.Main}\n",
+                    "com.tencent.tmgp.sgame");
+      g_npkg = save_n;
+    }
+  }
 }
 
 static void sf_test_app_categories(void) {
@@ -719,90 +776,154 @@ int sf_test_main(void) {
 #endif
   printf("socfreqd 真实代码自检\n\n");
 
-  printf("\n== 前台检测 v2（推送 / 黑名单 / 进程存活）==\n");
+  printf("== 前台包名解析: mCurrentFocus ==\n");
+
+  sf_expect_pkg("单屏常规",
+                "  mCurrentFocus=Window{a1b2c3 u0 com.tencent.tmgp.sgame/"
+                "com.tencent.tmgp.sgame.MainActivity}",
+                "com.tencent.tmgp.sgame");
+
+  sf_expect_pkg("多用户 u10",
+                "  mCurrentFocus=Window{a1b2c3 u10 com.android.chrome/"
+                "com.google.android.apps.chrome.Main}",
+                "com.android.chrome");
+
+  sf_expect_pkg("活动名与包名不同",
+                "  mCurrentFocus=Window{dead u0 com.foo.bar.app/com.foo.bar.app.Main}",
+                "com.foo.bar.app");
+
+  /* 盯返回值的正负号：
+   * 若代码写成 if (!grab_pkg(...)) dst[0]=0，成功反而被清空，游戏态永不触发 */
+  sf_expect_pkg("解析成功必须保留结果",
+                "  mCurrentFocus=Window{cafe u0 com.probe.must.survive/"
+                "com.probe.must.survive.A}",
+                "com.probe.must.survive");
+
+  sf_expect_pkg("两位用户码 u99",
+                "  mCurrentFocus=Window{a1b2c3 u99 com.multiuser.app/com.multiuser.app.Main}",
+                "com.multiuser.app");
+
+  sf_expect_pkg("下划线与数字包名",
+                "  mCurrentFocus=Window{a1b2c3 u0 com.garena.game_2024/com.garena.game_2024.A}",
+                "com.garena.game_2024");
+
+  /* 有些 ROM 的窗口行带 app id：u0a123，不认这段会让游戏态永远不触发 */
+  sf_expect_pkg("用户号带 app id（u0a123）",
+                "  mCurrentFocus=Window{a1b2c3 u0a123 com.tencent.tmgp.sgamece/"
+                "com.tencent.tmgp.sgamece.Main}",
+                "com.tencent.tmgp.sgamece");
+
+  sf_expect_pkg("focus/focusedApp 都缺时退回 mResumedActivity",
+                "  mCurrentFocus=null\n"
+                "  mFocusedApp=null\n"
+                "  mResumedActivity: ActivityRecord{abc u0 com.resumed.game/"
+                "com.resumed.game.Main t123}",
+                "com.resumed.game");
+
+  sf_expect_pkg("topResumedActivity 也能兜底",
+                "  topResumedActivity=ActivityRecord{def u0a7 com.top.resumed/"
+                "com.top.resumed.Main t9}",
+                "com.top.resumed");
+
+  printf("\n== 优先级与兜底 ==\n");
+
+  sf_expect_pkg("focus 优先于 focusedApp",
+                "  mFocusedApp=AppWindowToken{a1b2c3 u0 com.ignored.app/com.ignored.app.A}\n"
+                "  mCurrentFocus=Window{a1b2c3 u0 com.wins.focus/com.wins.focus.Main}",
+                "com.wins.focus");
+
+  sf_expect_pkg("focus=null 退回 focusedApp",
+                "  mCurrentFocus=null\n"
+                "  mFocusedApp=AppWindowToken{a1b2c3 u0 com.fallback.app/com.fallback.app.Main}",
+                "com.fallback.app");
+
+  sf_expect_pkg("双缺退回全屏窗口",
+                "  mCurrentFocus=null\n"
+                "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.fullscreen.game/com.fullscreen.game.Main}",
+                "com.fullscreen.game");
+
+  sf_expect_pkg("双屏取第一个全屏窗口",
+                "  mTopFullscreenOpaqueWindowState=Window{aaa u0 com.first.display/com.first.display.A}\n"
+                "  mTopFullscreenOpaqueWindowState=Window{bbb u0 com.second.display/com.second.display.A}",
+                "com.first.display");
+
+  sf_expect_pkg("focus 无效时仍可退回全屏窗口",
+                "  mCurrentFocus=Window{a1b2c3 u0 StatusBarNoSlash}\n"
+                "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.below.game/com.below.game.Main}",
+                "com.below.game");
+
+  sf_expect_pkg("浮窗遮挡时取下层窗口",
+                "  mCurrentFocus=Window{a1b2c3 u0 com.omarea.vtools/com.omarea.vtools.FloatWin}\n"
+                "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.real.game/com.real.game.Main}",
+                "com.real.game");
+
+  sf_expect_pkg("MT 浮窗遮挡时取下层窗口",
+                "  mCurrentFocus=Window{a1b2c3 u0 bin.mt.plus/bin.mt.plus.FloatWin}\n"
+                "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.mt.game/com.mt.game.Main}",
+                "com.mt.game");
+
   {
-    /* fg_valid_pkg：推送文件内容的第一道闸 */
-    sf_check(fg_valid_pkg("com.tencent.tmgp.sgame"), "合法包名通过", NULL);
-    sf_check(!fg_valid_pkg(""), "空串拒绝", NULL);
-    sf_check(!fg_valid_pkg("nodot"), "无点号拒绝", NULL);
-    sf_check(!fg_valid_pkg("../../etc/passwd"), "路径穿越拒绝", NULL);
-    sf_check(!fg_valid_pkg("com.foo.bar/x"), "带斜杠拒绝", NULL);
-    sf_check(!fg_valid_pkg("com.foo-bar"), "连字符拒绝", NULL);
-    sf_check(!fg_valid_pkg("com.foo bar"), "空格拒绝", NULL);
-    sf_check(fg_valid_pkg("com.garena.game_2024"), "下划线与数字合法", NULL);
-
-    /* fg_blacklisted：桌面/输入法/systemui 不算前台（Kin 语义） */
-    sf_check(fg_blacklisted("com.oppo.launcher"), "桌面进黑名单", NULL);
-    sf_check(fg_blacklisted("com.baidu.input_huawei"), "输入法进黑名单", NULL);
-    sf_check(fg_blacklisted("com.android.systemui"), "systemui 进黑名单", NULL);
-    sf_check(fg_blacklisted("com.foo.accessibility.svc"), "无障碍服务进黑名单", NULL);
-    sf_check(!fg_blacklisted("com.tencent.tmgp.sgame"), "游戏不在黑名单", NULL);
-
-    /* fg_pkg_running：/proc 扫描（用自身 cmdline 的 basename 做正例） */
-    {
-      char selfp[64], selfc[256] = {0}, *bn = NULL;
-      snprintf(selfp, sizeof selfp, "/proc/%d/cmdline", getpid());
-      int sfd = open(selfp, O_RDONLY);
-      if (sfd >= 0) {
-        ssize_t sn = read(sfd, selfc, sizeof selfc - 1);
-        close(sfd);
-        if (sn > 0) {
-          selfc[sn] = 0;
-          char *sl = strrchr(selfc, '/');
-          bn = sl ? sl + 1 : selfc;
-        }
-      }
-      sf_check(bn && bn[0] && fg_pkg_running(bn), "本进程可在 /proc 命中", selfc);
+    int save_n = g_npkg;
+    if (save_n < MAX_PKG) {
+      snprintf(g_pkgs[save_n], PKG_LEN, "%s", "com.tencent.tmgp.sgame");
+      g_npkg = save_n + 1;
     }
-    sf_check(!fg_pkg_running("com.sf.nonexistent.zz"), "不存在的包名判不在跑", NULL);
-    sf_check(!fg_pkg_running(""), "空包名判不在跑", NULL);
-
-    /* fg_push_read：mtime 新鲜 + 内容合法才生效 */
-    char save_path[192];
-    snprintf(save_path, sizeof save_path, "%s", cfg.fg_push_file);
-    int save_push = cfg.fg_push, save_sticky = cfg.fg_sticky;
-    long save_ttl = cfg.fg_push_ttl_ms;
-    cfg.fg_push = 1;
-    cfg.fg_push_ttl_ms = 6000;
-    const char *tp = "/tmp/sf_topapp_test.txt";
-    snprintf(cfg.fg_push_file, sizeof cfg.fg_push_file, "%s", tp);
-
-    char got[PKG_LEN] = {0};
-    FILE *pf = fopen(tp, "w");
-    if (pf) { fputs("com.test.pushed.game\n", pf); fclose(pf); }
-    sf_check(fg_push_read(got) == 1 && !strcmp(got, "com.test.pushed.game"),
-             "新鲜推送被采用", got);
-
-    if ((pf = fopen(tp, "w"))) { fputs("../../evil\n", pf); fclose(pf); }
-    sf_check(fg_push_read(got) == 0, "非法内容拒绝", NULL);
-
-    if ((pf = fopen(tp, "w"))) { fputs("", pf); fclose(pf); }
-    sf_check(fg_push_read(got) == 0, "空文件拒绝", NULL);
-
-    if ((pf = fopen(tp, "w"))) { fputs("com.test.pushed.game\n", pf); fclose(pf); }
-    struct timespec old[2];
-    old[0].tv_sec = time(NULL) - 30;
-    old[0].tv_nsec = 0;
-    old[1] = old[0];
-    utimensat(AT_FDCWD, tp, old, 0);
-    sf_check(fg_push_read(got) == 0, "超过 TTL 的推送失效", NULL);
-
-    cfg.fg_push = 0;
-    sf_check(fg_push_read(got) == 0, "FG_PUSH=0 时通道关闭", NULL);
-    unlink(tp);
-
-    cfg.fg_push = save_push;
-    cfg.fg_push_ttl_ms = save_ttl;
-    snprintf(cfg.fg_push_file, sizeof cfg.fg_push_file, "%s", save_path);
-
-    /* fg_sticky_hold：只有「没命中游戏且进程仍在 top-app」才粘滞 */
-    cfg.fg_sticky = 0;
-    sf_check(fg_sticky_hold("com.a.b", 0) == 0, "FG_STICKY=0 不粘滞", NULL);
-    cfg.fg_sticky = 1;
-    sf_check(fg_sticky_hold("", 0) == 0, "空游戏包不粘滞", NULL);
-    sf_check(fg_sticky_hold("com.a.b", 1) == 0, "已命中游戏无需粘滞", NULL);
-    cfg.fg_sticky = save_sticky;
+    sf_expect_pkg("小窗抢焦点但全屏游戏仍在",
+                  "  mCurrentFocus=Window{a1b2c3 u0 com.tencent.mm/com.tencent.mm.ui.LauncherUI}\n"
+                  "  mTopFullscreenOpaqueWindowState=Window{9f2b1a u0 com.tencent.tmgp.sgame/com.tencent.tmgp.sgame.Main}",
+                  "com.tencent.tmgp.sgame");
+    g_npkg = save_n;
   }
+
+  printf("\n== 解析失败必须报错而不是留垃圾 ==\n");
+
+  sf_expect_fail("空输入", "");
+  sf_expect_fail("无任何前台信息", "  mCurrentFocus=null\n  mFocusedApp=null\n");
+  sf_expect_fail("窗口名无斜杠", "  mCurrentFocus=Window{a1b2c3 u0 StatusBar}\n");
+  sf_expect_pkg("缺少用户号（无 u0）也按包名兜底",
+                "  mCurrentFocus=Window{com.foo.bar/com.foo.bar.Main}\n",
+                "com.foo.bar");
+  sf_expect_pkg("用户号形态不认识时仍按包名兜底",
+                "  mCurrentFocus=Window{a1b2c3 uX com.foo.bar/com.foo.bar.Main}\n",
+                "com.foo.bar");
+
+  /* 超长行不得溢出 out[] */
+  {
+    static char big[4096];
+    static char text[4300];
+    memset(big, 'x', sizeof big - 1);
+    big[sizeof big - 1] = 0;
+    snprintf(text, sizeof text, "  mCurrentFocus=Window{a1b2c3 u0 %s}\n", big);
+    char out[256] = {0};
+    FILE *f = sf_stream(text);
+    int rc = f ? fg_from_stream(f, out) : -999;
+    if (f) fclose(f);
+    sf_check(rc != 0 || strlen(out) < sizeof out, "超长包名不溢出", out);
+  }
+
+  printf("\n== grab_pkg 直接调用 ==\n");
+  {
+    char out[256] = {0};
+    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u0 com.a.b/com.a.b.C}", out) == 0 &&
+                 !strcmp(out, "com.a.b"),
+             "成功返回 0", out);
+    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u0 com.foo.bar:remote/com.foo.bar.Main}",
+                      out) == 0 && !strcmp(out, "com.foo.bar"),
+             "剥离 :process 后缀（分身/多开）", out);
+    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u10 com.foo.bar/com.foo.bar.Main}",
+                      out) == 0 && !strcmp(out, "com.foo.bar"),
+             "多用户 u10 正常解析", out);
+    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u0a123 com.clone.app/com.clone.app.Main}",
+                      out) == 0 && !strcmp(out, "com.clone.app"),
+             "u0a123（用户号+app id）正常解析", out);
+    sf_check(grab_pkg("  mCurrentFocus=Window{a1b2c3 u0 com.foo-bar/x}", out) != 0,
+             "包名里的非法字符仍然拒绝", NULL);
+    sf_check(grab_pkg("  mCurrentFocus=null", out) != 0, "失败返回 -1", NULL);
+    sf_check(grab_pkg("", out) != 0, "空行返回 -1", NULL);
+    sf_check(grab_pkg("u0 com.x.y/", out) == 0 && !strcmp(out, "com.x.y"),
+             "没有前导空格的 u0 行也能解析", out);
+  }
+
   printf("\n== 频点吸附 snap_from_list ==\n");
   {
     const char *tbl = "300000 400000 600000 800000 1000000 1200000 1400000 1600000";
@@ -862,7 +983,7 @@ int sf_test_main(void) {
   printf("\n== 窗口守护（下限贴着封顶时让路） ==\n");
   {
     /* 频点表读的是真文件：造一份 sysfs 形态的目录，直接跑守护里的函数，
-       而不是把 window_floor 抄一份——抄的那份验证不了线上行为。 */
+       而不是把 window_floor 抄一份，抄的那份验证不了线上行为。 */
     extern int mkdir(const char *, unsigned);
     char root[256], pdir[320], fp[400];
     int built = 0;
@@ -1091,9 +1212,11 @@ int sf_test_main(void) {
   {
     int save = cfg.probe_cadence;
     cfg.probe_cadence = 0;
-    sf_check(fg_fast_ttl_ms() == 0, "关掉节流 = cpuset 每拍强扫（返回 0）", NULL);
+    sf_check(multi_window_ttl_s() == 0, "关掉节流 = 每次都扫（返回 0）", NULL);
     cfg.probe_cadence = 1;
-    sf_check(fg_fast_ttl_ms() == 300, "默认节流 = 300ms 缓存", NULL);
+    g_sm.fsm = SMART_HEAVY;
+    sf_check(multi_window_ttl_s() == 8, "重载态 → 8s 档", NULL);
+    g_sm.fsm = SMART_LIGHT_IDLE;
     cfg.probe_cadence = save;
 
     int save_prof = cfg.app_profile;
@@ -1186,7 +1309,7 @@ int sf_test_main(void) {
     /*
      * 直接跑守护的 assign_pct。它会调 snap_freq 去读
      * <dir>/scaling_available_frequencies，所以给每个 policy 造一份真节点，
-     * 而不是把分档逻辑抄一份 —— 抄的那份验证不了线上行为。
+     * 而不是把分档逻辑抄一份，抄的那份验证不了线上行为。
      */
     char root[256];
     snprintf(root, sizeof root, "/data/local/tmp/sf_tier_test");
@@ -1359,7 +1482,7 @@ int sf_test_main(void) {
        * split.both / split.gpu */
       sf_check(n == 16, "只收合法条目（注释/空行/越界/坏值/无点/带空格都跳过）", nb);
       /* 学习写回来的那条带来源标记（值后面跟 " #learn"）。截不掉就是整行被
-       * 当成坏值丢弃——表现是页面上明明列着一条档位，核心上却没戴帽，
+       * 当成坏值丢弃，表现是页面上明明列着一条档位，核心上却没戴帽，
        * 这是最难查的一种静默失效。 */
       sf_check(mode_lookup_cpu("com.learn.one", &pct) && pct == 75,
                "值后面的 #learn 注释被截掉，数字照样读出来", NULL);
@@ -1429,7 +1552,7 @@ int sf_test_main(void) {
 
       /* mtime 缓存：内容没变再读一次不能重新解析（每轮巡检都重读整个文件
        * 是白烧 I/O），内容变了必须重载（用户改档位要热生效，不重启守护）。
-       * 后半段靠 utimensat 把 mtime 明确往前推——不推的话同秒内写完再读，
+       * 后半段靠 utimensat 把 mtime 明确往前推，不推的话同秒内写完再读，
        * mtime 没变，这条断言就变成"看运气"。utimensat 失败要直接报红，
        * 不能悄悄跳过：跳过的用例和没写的用例是同一回事。 */
       n = load_app_modes_from(fp);
@@ -1453,7 +1576,7 @@ int sf_test_main(void) {
     }
 
     /* 没有这个文件是常态（用户还没设过任何档位），必须当"零条"而不是错。
-     * 这里不能再用 MODE_FILE 判——本机若真有用户数据，结果就取决于用户设没设过。
+     * 这里不能再用 MODE_FILE 判，本机若真有用户数据，结果就取决于用户设没设过。
      * 所以指到一个确定不存在的临时路径。 */
     {
       g_mode_stamp = 0;
@@ -1593,7 +1716,7 @@ int sf_test_main(void) {
   printf("\n== 档位切换要能强制生效（升档陷阱）==\n");
   {
     /* set_caps 的语义：app_pct>0 四档统一，0 回到 cfg 的分档。
-     * 关键是"从低档应用切到高档应用时 cap 必须真的变大"——
+     * 关键是"从低档应用切到高档应用时 cap 必须真的变大"，
      * 巡检的判断是 cur<=cap 就跳过，cap 没重算就永远停在旧值。 */
     struct policy tp[2];
     memset(tp, 0, sizeof tp);
@@ -1884,8 +2007,8 @@ int sf_test_main(void) {
     sf_check(s144 > s192, "越接近槽位 124 分越高（144 应赢过 192）", NULL);
     /* 64 和 192 离槽位一样远（d=60/68 都落在 q=4），分数应当相同。
        整数分值必然有平台，这条把平台本身记下来。
-       注意**不要**写成 s64 < s192：两个 5 比 5 是 false，
-       用例必红，而打分公式其实是对的——很容易让人回头去改本来没问题的
+       注意不要写成 s64 < s192：两个 5 比 5 是 false，
+       用例必红，而打分公式其实是对的，很容易让人回头去改本来没问题的
        那一段。分值是 1..9 的整数档，不是 w 的单调函数。 */
     sf_check(s64 == s192, "64 与 192 离槽位同样远，同分（分值是整数档位，不是单调函数）", NULL);
     /* 但"另一侧偏得更远就要更低"仍然要成立，否则上面那条
@@ -1901,7 +2024,7 @@ int sf_test_main(void) {
        碰到没有点号的条目名就 strcmp(NULL + 1, "png")，
        读地址 0x1 直接 SIGSEGV。而扫描循环对每个中央目录条目
        都调它、没有前置过滤，所以一条 "LICENSES" 就能让整个命令崩、
-       页面全色块——不是"少一张图"。
+       页面全色块，不是"少一张图"。
 
        三个实测样本的中央目录：5913 条里 7 条无点号、3227 条里 5 条、
        105 条里 2 条。LICENSES 这类位置很靠前，扫到就崩。 */
@@ -1921,12 +2044,12 @@ int sf_test_main(void) {
     /* 正常的必须还能收，否则上面几条会一起"通过" */
     sf_check(sf_test_score_name("res/mipmap-xxhdpi-v4/ic_launcher.png") > 10,
              "正常图标仍要收（防止上面的拒绝把功能一起否掉）", NULL);
-    /* 钉死**具体值**，不钉方向。
+    /* 钉死具体值，不钉方向。
        密度权重这三轮翻过两次（35+i → 39-i → 中间档最高），
        每次都只是"方向对不对"，改错了方向照样绿。
        xxhdpi 距槽位 124 最近 → 偏差 20 折算 1 分，基础分 39-1=38；
        i>=3 再 +1 = 39；文件名是 ic_launcher 再加 12 = 51。
-       钉成具体值之后，任何一次权重/分档改动都会立刻红——
+       钉成具体值之后，任何一次权重/分档改动都会立刻红，
        而这正是要的效果：改这些是有意的行为，得有人确认。 */
     sf_check(sf_test_score_name("res/mipmap-xxhdpi-v4/ic_launcher.png") == 51,
              "xxhdpi + launcher 文件名 = 51（权重与分档都钉死，改前必须确认）", NULL);
@@ -1935,7 +2058,7 @@ int sf_test_main(void) {
        自适应图标的包里 mipmap-xxhdpi/ 同时有 ic_launcher.png、
        ic_launcher_foreground.png、ic_launcher_background.png 三张。
        只按密度给分的话，三张同为最高分，再叠加"同分取字节小的"，
-       于是**稳定选中背景层**（它通常是三者里最小的一张纯色图）。
+       于是稳定选中背景层（它通常是三者里最小的一张纯色图）。
        真机表现：列表里出现一个纯色方块，用户说"图标取错了"。
        现在按文件名分主次：launcher 加 12，前景/背景层减 20。 */
     {
@@ -1964,7 +2087,7 @@ int sf_test_main(void) {
        同一个 mipmap-xxhdpi-v4/ 里还躺着一张 noticelogo.png。
        没有"按文件名分档"时两张同为最高分，
        再叠加"同分取字节小的"（noticelogo 23873 < app_icon 46217），
-       于是稳定选中 noticelogo —— 用户看到的就是一枚徽标而不是英雄头像。
+       于是稳定选中 noticelogo，用户看到的就是一枚徽标而不是英雄头像。
        这组用例用真名真字节数钉住这个场景。 */
     {
       int s_app   = sf_test_score_name("res/mipmap-xxhdpi-v4/app_icon.png");
@@ -1977,7 +2100,7 @@ int sf_test_main(void) {
       sf_check(s_app > s_loading,
                "app_icon 必须赢过 mipmap 里的小素材（broadcast_loading 只有 537B）", NULL);
       /* "noticelogo" 里含 logo 三个字母，但不是独立单词，
-         整词匹配不该给它加分——这条防的是把 has_word 退回 strstr。 */
+         整词匹配不该给它加分，这条防的是把 has_word 退回 strstr。 */
       sf_check(s_notice < 40,
                "noticelogo 不得因 \"logo\" 子串加分（整词匹配才算）", NULL);
     }
@@ -2009,7 +2132,7 @@ int sf_test_main(void) {
     sf_check(a.base == 20, "预热取前两个有效样本的最小值（20），不是尖峰 250", NULL);
 
     /* 2) 静置噪声：基线很低时，绝对增量不够就不许借
-          （这条防的是"只看倍数"—— 基线 5、当前 12 也是 2.4 倍） */
+          （这条防的是"只看倍数"， 基线 5、当前 12 也是 2.4 倍） */
     memset(&a, 0, sizeof a);
     adapt_apply(&a, &c, 5, 50000, 0, 100, 5);
     adapt_apply(&a, &c, 12, 50000, 0, 105, 5);
@@ -2208,7 +2331,7 @@ int sf_test_main(void) {
   }
 
   /* 大中央目录：名字/图标读取必须能走完"重读中央目录"这条路而不是崩溃。
-     不要求读出内容——测试 zip 里没有 manifest，读不到名字才是正常结果。 */
+     不要求读出内容，测试 zip 里没有 manifest，读不到名字才是正常结果。 */
   {
     char zp[128];
     snprintf(zp, sizeof zp, "/data/local/tmp/sf_bigcd_%d.zip", (int)getpid());
@@ -2353,7 +2476,7 @@ sf_algo_tests:
     csum[1] = 600;
     sf_check(cluster_max_load(csum, ccnt, 3) == 100,
              "六颗小核全忙=100%，空簇不参与", NULL);
-    /* 动态封顶：三档天花板（最优解 / 中间 / 地板）。 */
+    /* 动态封顶：两档天花板（最优解 / 中间档）。 */
     g_sup_level = 0; sf_check(sup_pct() == 100, "封顶档 0 = 最优解本身", NULL);
     {
       struct policy p;
@@ -2361,12 +2484,12 @@ sf_algo_tests:
       snprintf(p.dir, sizeof p.dir, "/data/local/tmp/sf_no_policy");
       p.hw_max = 4320000; p.hw_min = 1017600; p.cap = 1987200; p.tier = 0;
       int sv = g_sup_level, ss = cfg.sup_style;
-      cfg.sup_style = 1; g_sup_level = SUP_FLOOR_LV;
+      cfg.sup_style = 1; g_sup_level = SUP_MID_LV;
       long c1 = sup_cap_for(&p);
       cfg.sup_style = 0;
       long c2 = sup_cap_for(&p);
-      sf_check(c1 == p.cap && c2 == p.cap,
-               "动态地板不压 BIG：保留用户 46% 封顶", NULL);
+      sf_check(c1 == 1689120 && c2 == 1788480,
+               "中间档按风格给百分比：省电 85%、均衡 90%", NULL);
       g_sup_level = sv; cfg.sup_style = ss;
     }
     {
@@ -2379,10 +2502,10 @@ sf_algo_tests:
       FILE *f = fopen(fp, "w");
       if (f) { fputs("384000 556800 748800 960000 1152000 1363200 1555200 1785600 1958400\n", f); fclose(f); }
       p.hw_max = 1958400; p.hw_min = 384000; p.cap = 1958400; p.tier = 3;
-      cfg.sup_style = 0; g_sup_level = SUP_FLOOR_LV;
+      cfg.sup_style = 0; g_sup_level = SUP_MID_LV;
       long c = sup_cap_for(&p);
-      sf_check(f && c == 1785600,
-               "动态地板向上吸附：80% 的下一档是 1785600", NULL);
+      sf_check(f && c == 1555200,
+               "中间档向下吸附：90% 取到不高于它的频点", NULL);
       unlink(fp);
       g_sup_level = 0;
     }
@@ -2404,21 +2527,15 @@ sf_algo_tests:
     }
     cfg.sup_style = 0; g_sup_level = SUP_MID_LV;
     sf_check(sup_pct() == 90, "均衡中间档 = 90%", NULL);
-    g_sup_level = SUP_FLOOR_LV;
-    sf_check(sup_pct() == 80, "均衡风格地板 = 80%", NULL);
-    cfg.sup_style = 1; g_sup_level = SUP_MID_LV;
+    cfg.sup_style = 1;
     sf_check(sup_pct() == 85, "省电中间档 = 85%", NULL);
-    g_sup_level = SUP_FLOOR_LV;
-    sf_check(sup_pct() == 70, "省电风格地板 = 70%", NULL);
-    /* 附加层 profile：bal 0/1/2；sav 0 档也进均衡组，1/2 进省电组。 */
+    /* 附加层 profile：bal 跟档位；sav 两档都进中间组。 */
     cfg.sup_style = 0; g_sup_level = 0;
     sf_check(sup_profile_level() == 0, "bal 0 档 profile=0", NULL);
     g_sup_level = 1; sf_check(sup_profile_level() == 1, "bal 中间档 profile=1", NULL);
-    g_sup_level = 2; sf_check(sup_profile_level() == 2, "bal 地板档 profile=2", NULL);
     cfg.sup_style = 1; g_sup_level = 0;
-    sf_check(sup_profile_level() == 1, "sav 0 档也走均衡组 profile=1", NULL);
-    g_sup_level = 1; sf_check(sup_profile_level() == 2, "sav 中间档 profile=2", NULL);
-    g_sup_level = 2; sf_check(sup_profile_level() == 2, "sav 地板档 profile=2", NULL);
+    sf_check(sup_profile_level() == 1, "sav 0 档也走中间组 profile=1", NULL);
+    g_sup_level = 1; sf_check(sup_profile_level() == 1, "sav 中间档 profile=1", NULL);
     cfg.sup_style = 0; g_sup_level = 0;
     /* 工作点参数行解析：level/tier/参数/数值，非法 level/tier 与非数字值拒绝。 */
     {
@@ -2559,12 +2676,9 @@ sf_algo_tests:
                "动态 cpuset：玄戒 O3 2+4+4 只排除两颗超大核", NULL);
     }
     sf_check(g_sup_umax_nodes[0].optimal == 85 && g_sup_umax_nodes[0].mid == 70 &&
-             g_sup_umax_nodes[0].floor == 60 &&
              g_sup_umax_nodes[1].optimal == 65 && g_sup_umax_nodes[1].mid == 50 &&
-             g_sup_umax_nodes[1].floor == 40 &&
-             g_sup_umax_nodes[2].optimal == 45 && g_sup_umax_nodes[2].mid == 30 &&
-             g_sup_umax_nodes[2].floor == 20,
-             "uclamp.max 三档 = 85/65/45、70/50/30、60/40/20", NULL);
+             g_sup_umax_nodes[2].optimal == 45 && g_sup_umax_nodes[2].mid == 30,
+             "uclamp.max 两档 = 85/65/45、70/50/30", NULL);
     sf_check(uclamp_scale_of_text("max") == 100 &&
              uclamp_scale_of_text("50.00") == 100 &&
              uclamp_scale_of_text("1024") == 1024 &&

@@ -4,7 +4,7 @@
 #   powershell -File tools/build_daemon.ps1            # 静态（默认）
 #   powershell -File tools/build_daemon.ps1 -dynamic   # 动态
 #
-# 路径一律按 $PSScriptRoot 推导，不含任何绝对路径——
+# 路径一律按 $PSScriptRoot 推导，不含任何绝对路径，
 # 这个脚本随模块分发，换台机器、换个目录都能直接跑。
 
 param([switch]$dynamic)
@@ -93,7 +93,7 @@ if($dynamic){
 # 独立脚本判定，只看 ELF 字节：检查和编译放同一个文件的话，
 # 这里自己出错（比如初值类型不对）就会跟着一起假绿。
 #
-# 用当前进程自己跑，不写死 pwsh —— 系统自带的 Windows PowerShell 5.1
+# 用当前进程自己跑，不写死 pwsh，系统自带的 Windows PowerShell 5.1
 # 也能跑本脚本，写死 pwsh 的话在只装了 5.1 的机器上这里直接找不到命令。
 $linkMode = if($dynamic){ 'dynamic' } else { 'static' }
 & $check $out $linkMode 2>&1 | Out-String
@@ -103,14 +103,14 @@ if($LASTEXITCODE -ne 0){ "构建失败：加载期自检未通过"; exit 1 }
 # test_real.c 是设备上跑的 aarch64 用例，PC 上执行不了；
 # 但它**能不能编译**这件事不用上设备就能查：
 # 改了守护的函数签名、而自检版还按老写法调用的话，
-# 要等到上真机跑自检才发现——那时已经刷完机了。
+# 要等到上真机跑自检才发现，那时已经刷完机了。
 #
 # 两个坑：
 #  - SF_TEST 不编 main()，于是"static 函数没人调"的警告成串，
 #    用 -Wno-unused-function 关掉（不是真问题，关掉才看得见真问题）；
 #  - 这个脚本头上一行是 $ErrorActionPreference='Stop'，而 PowerShell 把
 #    原生命令的任何 stderr 输出都当成错误记录抛出来（NativeCommandError），
-#    于是警告也能把构建打断——成功与否只能看退出码，不能看有没有红字。
+#    于是警告也能把构建打断，成功与否只能看退出码，不能看有没有红字。
 #    所以这一句临时降到 Continue，判 $LASTEXITCODE，判完恢复。
 $ErrorActionPreference = 'Continue'
 # SF_TEST 下主循环整段不编，只在循环里读的几个全局会变成"没用到"

@@ -43,6 +43,7 @@ function sandbox(out) {
     api: () => Promise.resolve(out),
     toast: m => toasts.push(m),
     iconRow: () => '',
+    accRowFn: () => '',   // 无障碍那一行由原生桥接决定，这里给空串
     AUTHOR_URL: 'https://example.invalid',
     String: String, Object: Object, Array: Array,
   };

@@ -12,7 +12,7 @@
 #include <fcntl.h>
 #include <zlib.h>
 
-/* 图标槽位实际占多少**物理**像素：CSS 38px（index.html 的 .pk .ico）
+/* 图标槽位实际占多少物理像素：CSS 38px（index.html 的 .pk .ico）
    × dpr（3168×1440 的屏在 WebView 里 dpr 约 3~3.5，取中值 3.25）≈ 124。
    按名字打分和按像素打分都以它为目标，全文件只此一个目标值。
    必须定义在使用之前（score_pixels 在密度表之前引用它）。 */
@@ -62,7 +62,7 @@ static int under_res(const char *n) {
 }
 
 /* PNG：宽高在 IHDR 里，明文大端，不用 inflate。
- * 偏移 16/20 —— 8 字节签名 + 4 长度 + 4 "IHDR"。 */
+ * 偏移 16/20，8 字节签名 + 4 长度 + 4 "IHDR"。 */
 static int png_dim(const uint8_t *p, size_t len, int *w, int *h) {
   if (len < 24) return 0;
   if (memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return 0;
@@ -135,7 +135,7 @@ int sf_test_score_pixels(const char *name, const uint8_t *head, size_t hlen) {
 #endif
 
 /* 找 w 这个"整词"：前后都不能再接字母或数字。
-   下划线不算字母，是词边界——资源名用下划线分词，
+   下划线不算字母，是词边界，资源名用下划线分词，
    ic_launcher_round 里的 round 要能认出来；
    background、roundabout、playground 里字母紧贴的 round 要挡住。 */
 static int has_word(const char *s, const char *w) {
@@ -151,7 +151,7 @@ static int has_word(const char *s, const char *w) {
 }
 
 /* 密度名按清晰度从低到高。
-   打分是**中间那档最高**，两边递减：xxhdpi(144) > xhdpi(96) > xxxhdpi(192)
+   打分是中间那档最高，两边递减：xxhdpi(144) > xhdpi(96) > xxxhdpi(192)
    > hdpi(72) > mdpi(48)。
    槽位约 124 物理像素（见 ICON_SLOT_PX）：mdpi 的 48px 要塞进槽位
    是放大约 2.4 倍，糊；xxxhdpi 的 192px 清楚但 base64 后一张几十 KB，
@@ -187,7 +187,7 @@ static int score_name(const char *n) {
       && strcmp(dot + 1, "gif")) return -1;
   /* 名字里带 round 的一律让位：ic_launcher_round.png 是很多包自带的
    * 圆形版本，尺寸往往比方形图标小，而同分规则取 csize 小的（见
-   * 末尾的择小规则）——圆图标会稳定赢过真正的方形图标。
+   * 末尾的择小规则），圆图标会稳定赢过真正的方形图标。
    *
    * 做法是第一轮整个不收，不是扣分：扣分要么跨档、要么只在本档垫底，
    * 都挡不住 round 胜出。真的只剩 round 的包也没损失：
@@ -195,7 +195,7 @@ static int score_name(const char *n) {
    *
    * 必须按"整词"匹配（has_word），不能直接 strstr(n, "round")：
    * background、playground、roundabout 都含 "round" 子串，
-   * 写成子串匹配会把 ic_launcher_background 一并否掉——
+   * 写成子串匹配会把 ic_launcher_background 一并否掉，
    * 而那是下面专门要收的兜底类别。 */
   if (has_word(n, "round")) return -1;
   for (i = 0; DENSITY[i]; i++) {
@@ -248,10 +248,10 @@ static int score_name(const char *n) {
    * XML 变体（mipmap-anydpi-v26/ic_launcher.xml）不解析。
    * 前两条路都选不到时退到 background：它至少是图标底色，
    * 不会是启动图/横幅那类无关素材。
-   * 分数 12：压在 drawable(10) 之上、所有 mipmap(35+) 之下——
+   * 分数 12：压在 drawable(10) 之上、所有 mipmap(35+) 之下，
    * 有真 mipmap 就不选 background。 */
   if (strstr(n, "ic_launcher_background.")) return 12;
-  /* 一个 mipmap 都没有的 APK 并不罕见——有些应用（尤其游戏和工具类）
+  /* 一个 mipmap 都没有的 APK 并不罕见，有些应用（尤其游戏和工具类）
      把图标放在 drawable 里。分数给 10，压在所有 mipmap 之下：
      有 mipmap 就不选 drawable；drawable 里多是启动图、横幅、按钮，
      优先级不能高过真图标，要求名字含 ic_/icon/logo。 */
@@ -293,10 +293,10 @@ int icon_score_stdin(void) {
     int sc;
     const char *name = nm, *len = "0";
     /* 输入有两种形态：
-       "名字"              —— 只有名字
-       "字节数<TAB>名字"    —— shell 从 unzip -l 里保留了 Length 列
+       "名字"             ，只有名字
+       "字节数<TAB>名字"   ，shell 从 unzip -l 里保留了 Length 列
        第二种要把字节数原样带回第二列，shell 才能按
-       "分数降序、同分取字节小的" 排——与主路择优同一规则。
+       "分数降序、同分取字节小的" 排，与主路择优同一规则。
        只有第一段全是数字才当长度，否则整行还是名字
        （zip 条目名理论上可以含 TAB，不能拿它当分隔符就误切）。 */
     char *tab = strchr(nm, '\t');
@@ -341,13 +341,13 @@ static int emit(int fd, const struct entry *e) {
   size_t blen = e->csize;
 
   /* APK 里 res 基本都是 store，但有些是 deflate。用之前必须留出解压空间，
-     4MB 的上限给 8MB 输出——zlib 的膨胀上界远小于 2，
+     4MB 的上限给 8MB 输出，zlib 的膨胀上界远小于 2，
      超出就当这张图不合格，换下一张。 */
   static uint8_t out[8u * 1024 * 1024];
   if (e->method == 8) {
     z_stream z;
     memset(&z, 0, sizeof z);
-    /* windowBits 必须是**负数**：-15 = raw deflate。
+    /* windowBits 必须是负数：-15 = raw deflate。
        写成 15 会去找 zlib 的两个魔数字节，32 是 gzip 自动识别（RFC 1952），
        而 zip 里的 deflate 流（RFC 1951）两者都不匹配，一律 Z_DATA_ERROR。 */
     if (inflateInit2(&z, -15) != Z_OK) return 0;
@@ -392,7 +392,7 @@ static int emit(int fd, const struct entry *e) {
 #define ICON_BUDGET (24u * 1024)
 
 /* 按择优规则挑下一张；skip_over_budget 非 0 时先跳过超预算的候选。
-   分两趟：先把装得进预算的挑一遍，一个都没有再放开预算挑——
+   分两趟：先把装得进预算的挑一遍，一个都没有再放开预算挑，
    "预算内没有"就退化成"用最大的那张"，而不是整行没有图标。 */
 static int pick_next(struct entry *ents, int n, int skip_over_budget) {
   int best = -1;
@@ -450,8 +450,8 @@ int icon_from_apk(const char *apk, const char *declared) {
    * 所以分两段读：
    *   1) 先读 4MB 尾部，找 EOCD；
    *   2) 从 EOCD 拿到中央目录的真实大小和偏移，
-   *      不装进当前窗口就**再读一段**把目录本身读进来。
-   * 仍然不读整个文件——图标只需要中央目录，
+   *      不装进当前窗口就再读一段把目录本身读进来。
+   * 仍然不读整个文件，图标只需要中央目录，
    * 图片数据是后面 emit() 按偏移单独 pread 的。 */
   size_t want = 4u * 1024 * 1024;
   if ((size_t)sz < want) want = (size_t)sz;
@@ -497,7 +497,7 @@ int icon_from_apk(const char *apk, const char *declared) {
         if (zl >= 0 && rd32(buf + zl) == 0x07064b50u) {
           uint64_t zoff = (uint64_t)rd32(buf + zl + 8)
                         | ((uint64_t)rd32(buf + zl + 12) << 32);
-          /* zoff 是**整个文件里的绝对偏移**，got 是**当前窗口的长度**，
+          /* zoff 是整个文件里的绝对偏移，got 是当前窗口的长度，
              两者不能直接比：先把绝对偏移减掉窗口起点 base，
              再跟缓冲区长度比。 */
           if (zoff <= (uint64_t)sz && zoff >= base) {
@@ -512,7 +512,7 @@ int icon_from_apk(const char *apk, const char *declared) {
                  每项 8 字节，顺序：cd 大小、cd 偏移。
                  本实现上限就是 4GB（上面 TOOBIG 那条硬边界），
                  cd 偏移一定落在 32 位里，先按 32 位处理；
-                 真超出时不能截断成 0xFFFFFFFF——截断出来的偏移
+                 真超出时不能截断成 0xFFFFFFFF，截断出来的偏移
                  会让后面的范围判断误判成"装得下"。 */
               if (cdsz == 0xFFFFFFFFu || cdoff == 0xFFFFFFFFu) {
                 if (zp + 56 + 16 <= (size_t)got) {
@@ -565,8 +565,8 @@ int icon_from_apk(const char *apk, const char *declared) {
         if (end > (size_t)got) end = (size_t)got;   /* pread 可能短读 */
 
         /* 两轮扫描：
-         *   第一轮只按名字挑。分数高的**挤掉**分数低的，
-         *   不是先到先得——中央目录里可能有几千条，
+         *   第一轮只按名字挑。分数高的挤掉分数低的，
+         *   不是先到先得，中央目录里可能有几千条，
          *   正式包里 res/ 排前面、assets/ 排后面，
          *   谁在前是打包器决定的，跟是不是图标无关。
          *   第二轮只在第一轮一个都没选出来时才跑，
@@ -608,7 +608,7 @@ int icon_from_apk(const char *apk, const char *declared) {
                  * WebP 的 VP8X 画布宽高到 30 字节，都够。
                  * （VP8L 只要到 25，但按最大的那个算，统一 32。）
                  *
-                 * 数据偏移必须用**本地文件头**里的名字长度和扩展长度算，
+                 * 数据偏移必须用本地文件头里的名字长度和扩展长度算，
                  * 不能用中央目录那两个值：zipalign/AAPT 会给 STORED 条目
                  * 的本地扩展字段加对齐填充，两边长度就是不相等，
                  * 用中央目录的值会读到填充字节，图片头解析失败，
@@ -621,13 +621,13 @@ int icon_from_apk(const char *apk, const char *declared) {
                   size_t want2 = csz < sizeof head ? csz : sizeof head;
                   ssize_t g2 = pread(fdpeek, head, want2, (off_t)data);
                   if (g2 > 0) {
-                    /* DEFLATE 条目这里读到的是**压缩流**，不是图片头，
+                    /* DEFLATE 条目这里读到的是压缩流，不是图片头，
                      * PNG 魔数不在，score_pixels 必然 -1，
                      * 不处理的话第二轮只对 STORED 条目有效。
-                     * 就地解头几 KB 就够读 PNG/WebP 的头，代价很小——
+                     * 就地解头几 KB 就够读 PNG/WebP 的头，代价很小，
                      * 第二轮本来就只在一张都没挑出来时才跑。
                      * 判据只能是 meth == 8：不能加"读到的字节比 csz 少"
-                     * 这类条件——pread 拿到的长度恒等于 min(csz,32)，
+                     * 这类条件，pread 拿到的长度恒等于 min(csz,32)，
                      * 那种条件永远为假。 */
                     if (meth == 8) {
                       uint8_t zin[2048];
@@ -692,7 +692,7 @@ int icon_from_apk(const char *apk, const char *declared) {
   if (!saw_cd) { fprintf(stderr, "E/OPEN\n"); return 0; }
   if (!n) { fprintf(stderr, "E/NOENTRY\n"); return 0; }   /* 一张候选都没挑中 */
 
-  /* 分数高的先试。一张不合格再试下一张——
+  /* 分数高的先试。一张不合格再试下一张，
      免得"最想选的那张恰好是损坏的"直接整个功能失效。 */
   for (int tried = 0; tried < n; tried++) {
     int best = pick_next(ents, n, 1);

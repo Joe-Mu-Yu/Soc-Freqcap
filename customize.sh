@@ -702,6 +702,103 @@ else
   ui_print "  自检通过：守护 $CHK"
 fi
 
+# ── 内置 App：模块装完顺手把界面装上（Kin 的做法）──
+# 安装期 pm 不一定可用（recovery 环境）；失败就排队，开机后由 service.sh 重试。
+# ── 清理历史形态残留 ──
+# 从 V2.4 / 单 App 版本升上来的机器，会留着两样东西：
+#   1) /data/adb/soc_freqcap/app/modules —— App 自己部署的那份 payload，自带 service.sh，会开机自启
+#   2) /data/adb/service.d/socfreqcap_app.sh —— 单 App 时代写的开机脚本
+# 它们会和新模块抢同一个单实例锁，表现就是"模块 WebUI 显示在跑、App 显示未运行、
+# 两边 PID 还不一样"。装模块时直接清掉，用户不用手动删任何东西。
+cleanup_legacy() {
+  ui_print "  清理旧版本残留…"
+  for p in $(pidof socfreqd 2>/dev/null); do kill "$p" 2>/dev/null; done
+  sleep 1
+  for p in $(pidof socfreqd 2>/dev/null); do kill -9 "$p" 2>/dev/null; done
+  rm -rf /data/adb/soc_freqcap/app/modules 2>/dev/null
+  rm -f /data/adb/service.d/socfreqcap_app.sh 2>/dev/null
+  # 旧锁文件内容指向已死进程时，新守护会当成"已有实例"直接退出
+  rm -f /data/adb/soc_freqcap/socfreqd.lock 2>/dev/null
+  ui_print "  ✓ 已清理"
+}
+cleanup_legacy
+
+# ── 音量键选择是否安装内置 App ──
+# 装 App 才有界面和无障碍增强；不装则只有模块本体（省空间、不想开无障碍的人用）。
+# 12 秒内没按键 → 默认安装（大多数人要界面）。
+WANT_APP=1
+ask_install_app() {
+  ui_print " "
+  ui_print "  ┌──────────────────────────────┐"
+  ui_print "  │  音量上 = 安装 App（推荐）   │"
+  ui_print "  │  音量下 = 不装 App，只装模块 │"
+  ui_print "  │  12 秒无操作 = 按安装处理    │"
+  ui_print "  └──────────────────────────────┘"
+  command -v getevent >/dev/null 2>&1 || { ui_print "  无 getevent，默认安装 App"; return 0; }
+  _i=0
+  while [ "$_i" -lt 12 ]; do
+    _ev=$(timeout 1 getevent -qlc 1 2>/dev/null | tail -n 1)
+    case "$_ev" in
+      *KEY_VOLUMEUP*DOWN*)   WANT_APP=1; ui_print "  已选择：安装 App"; return 0 ;;
+      *KEY_VOLUMEDOWN*DOWN*) WANT_APP=0; ui_print "  已选择：只装模块"; return 0 ;;
+    esac
+    _i=$((_i + 1))
+  done
+  ui_print "  超时，按默认安装 App"
+}
+ask_install_app
+
+install_app() {
+  APK="$MODPATH/soc_freqcap.apk"
+  [ -f "$APK" ] || { ui_print "  ⚠️ 模块里没有 soc_freqcap.apk，跳过 App 安装"; return 0; }
+  command -v pm >/dev/null 2>&1 || {
+    cp -af "$APK" "$MODPATH/soc_freqcap_pending.apk" 2>/dev/null
+    touch "$MODPATH/.apk_pending"
+    ui_print "  ℹ pm 不可用（recovery），已排队，开机会自动装"
+    return 0
+  }
+  ui_print "  安装内置 App…"
+  SIZE=$(wc -c < "$APK" 2>/dev/null)
+  RES=$(pm install -r -d -S "$SIZE" < "$APK" 2>&1) || RES=$(pm install -r -d "$APK" 2>&1)
+  case "$RES" in
+    *Success*)
+      ui_print "  ✓ App 安装成功"
+      rm -f "$MODPATH/.apk_pending" "$MODPATH/soc_freqcap_pending.apk" 2>/dev/null
+      ;;
+    *SIGNATURE*|*INCONSISTENT_CERTIFICATES*|*UPDATE_INCOMPATIBLE*)
+      ui_print "  ! 签名与已装版本不一致，保留原 App（数据不动）；"
+      ui_print "    要用模块内置版本，请先手动卸载旧 App 再刷一次模块。"
+      ;;
+    *)
+      cp -af "$APK" "$MODPATH/soc_freqcap_pending.apk" 2>/dev/null
+      touch "$MODPATH/.apk_pending"
+      ui_print "  ⚠️ 安装失败，已排队，开机会自动重试"
+      ;;
+  esac
+}
+if [ "$WANT_APP" = "1" ]; then
+  install_app
+else
+  ui_print "  跳过 App 安装（只装模块，没有界面）"
+fi
+
+# 安装完立刻把守护拉起来。
+# 以前刷完模块到重启之间是"没人跑"的状态：cleanup_legacy 刚把旧进程停了，
+# 新的要等 service.sh（开机）才启动，用户打开 WebUI / App 就看到"未运行"。
+# modules_update 里的副本还不可用（重启才搬过去），那种情况交给开机脚本。
+case "$MODPATH" in
+  */modules_update/*)
+    ui_print "  已安装到待更新目录，重启后自动接管"
+    ;;
+  *)
+    if [ -x "$MODPATH/socfreqd" ]; then
+      rm -f /data/adb/soc_freqcap/pause 2>/dev/null
+      ( setsid "$MODPATH/socfreqd" start >/dev/null 2>&1 </dev/null & )
+      ui_print "  守护已启动"
+    fi
+    ;;
+esac
+
 # 申请 KernelSU 热安装
 export MODULE_HOT_INSTALL_REQUEST=true
 export MODULE_HOT_RUN_SCRIPT=scripts/hotinstall.sh

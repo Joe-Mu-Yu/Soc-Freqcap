@@ -2,7 +2,7 @@
 
 Android 的 CPU / GPU 频率封顶模块：平时按百分比限频，进游戏自动交还系统；附带 WebUI 与深度睡眠。
 
-作者：梦笙Mess1on & Ktwo　　版本：V2.5 Beta1　　适用：KernelSU / Magisk / APatch · arm64-v8a
+作者：梦笙Mess1on & Ktwo　　版本：V2.5 Beta6　　适用：KernelSU / Magisk / APatch · arm64-v8a
 
 ## 核心特性
 
@@ -15,6 +15,7 @@ Android 的 CPU / GPU 频率封顶模块：平时按百分比限频，进游戏�
 | 应用分类 | 视频 / 社交 / 阅读自动分类，可手动调整；默认按本机芯片的三场景参数落档，每类可按 BIG / MID2 / MID / LITTLE 分别设 CPU 上限，GPU 0 = 跟随当前封顶百分比；分类按场景覆盖当前封顶，滑条只改草稿，点保存并确认后才写入 |
 | 智能调度 | 首页可在「限频 / 智能」间切换；智能按六态动态给目标，PSI/皮肤温/ADPF 只作辅助输入；页面可逐状态调 BIG/其他 CPU 上限、下限和 GPU，阈值/窗口/驻留可调；`CPU_PCT_*` 只当天花板 |
 | 游戏与分应用放开 | `games.txt` 认包名，进游戏解除封顶并把节点权限交还系统（只撤模块自己的帽，厂商已压低的游戏/热控上限保留）；`app_modes.conf` 支持 `full` / `keep` / 单独数值 |
+| 辅助调速器 | 按实测负载给每簇算上限（当前频率 × 负载 + 固定余量），绕开内核调速器过冲/过钝；低载自动交还，游戏/满血/熄屏不参与 |
 | GPU 多后端 | 高通 KGSL、MTK Mali devfreq、天玑 `gpufreqv2 limit_table`，以及老 MTK 的 `gpufreq_opp_dump` + GED `custom_upbound_gpu_freq` |
 | WebUI + 深度睡眠 | 页面调参 / 名单 / 建议；熄屏后 Doze 收口（force-idle + 白名单），可配豁免与唤醒榜 |
 | 参数导入 / 导出 | 维护页一键导出 `socfreq.conf`，粘贴导入；逐项校验、原子替换，失败不留半份配置 |
@@ -42,10 +43,10 @@ Android 的 CPU / GPU 频率封顶模块：平时按百分比限频，进游戏�
 管理器（Magisk / KernelSU / APatch）通过 `module.prop` 里的 `updateJson`
 读 [update.json](update.json)，线上 `versionCode` 更大时在模块卡片标出新版。
 
-模块**只负责报版本号，不下载、不安装**——新版统一放网盘，地址写在
+模块**只负责报版本号，不下载、不安装**，新版统一放网盘，地址写在
 `update.json` 的 `zipUrl`，并同步置顶在 [CHANGELOG.md](CHANGELOG.md)。
 
-当前下载地址：[https://pan.quark.cn/s/9efff9bed2cf](https://pan.quark.cn/s/9efff9bed2cf)。
+当前下载地址：[https://pan.quark.cn/s/ee8cc937ae5e](https://pan.quark.cn/s/ee8cc937ae5e)。
 点管理器里的「更新」会下载失败，这是预期行为：GitHub 只放版本号，安装包在夸克网盘，
 复制上面的地址下载 zip 后再手动安装。
 

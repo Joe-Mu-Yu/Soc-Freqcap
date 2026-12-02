@@ -21,7 +21,9 @@ LOG=$CONF_DIR/dsleep.log
 PIDFILE=$CONF_DIR/run/dsleep.pid
 
 SCREEN_OFF_DELAY=20
-POLL_INTERVAL=2
+# 未进入深睡时的巡检间隔。以前 2 秒一轮，闹钟守卫/充电等待时会长期每 2 秒
+# 唤醒一次 CPU；改为 10 秒，深睡激活后仍走 screen_toggled 事件立即响应。
+POLL_INTERVAL=10
 # 深睡激活后不再 2 秒轮询：阻塞等 screen_toggled 事件（亮屏立即醒），
 # 最多 DS_ACTIVE_TICK 秒醒一次做维护（充电/复查/名单）；事件源不可用时退 30 秒轮询。
 # 亮屏是事件驱动（logcat 一有 screen_toggled 立刻回），所以这个值只影响
@@ -32,7 +34,7 @@ DS_ACTIVE_FALLBACK=30
 # Doze 时序：熄屏满 60 秒收口，之后按 1/5/30/60 分钟复查，掉出即重收口。
 # 3 分钟内分批冻结，之后不再新增，减少冻结组里 D 状态进程把整组卡住的机会。
 # 冻结（墓碑）已从深睡里移除：本模块不再冻结任何进程，只保留 Doze。
-# 这里保留一个恒为 0 的开关，是为了让下面"解冻清理"的代码还能跑 ——
+# 这里保留一个恒为 0 的开关，是为了让下面"解冻清理"的代码还能跑 ，
 # 升级上来的机器可能有旧版本留下的冻结账本/冻结组，必须照样解开。
 DS_FREEZE_ENABLED=0
 # 冻结移除之后，深睡只剩 Doze 这一件事，所以不再单设 Doze 开关：
@@ -40,7 +42,7 @@ DS_FREEZE_ENABLED=0
 DS_DOZE_ENABLED=1
 DS_FREEZE_WINDOW=180
 DS_FREEZE_RESCAN=60
-# Doze 时序（对齐 LSPDoze 的 DeepDoze）：
+# Doze 时序（对齐 AOSP DeepDoze）：
 #   息屏满 DS_DOZE_AT 秒 → force-idle；
 #   之后按 DS_DOZE_CHECK_MIN 里的分钟数复查，掉出 IDLE 就立刻重新收口，
 #   走完最后一项以后每 60 分钟一次。时间单位：延迟是秒，复查是分钟。
@@ -128,12 +130,12 @@ ds_cur_base=""
 now() { date +%s; }
 # dsleep.log 以前是全模块唯一没人裁的日志：service.log 有 tail -c 131072，
 # socfreqd.log 有 log_trim，这份是裸追加。正常一天一百来行（约 10KB）不要紧，
-# 但任何一条路径开始刷屏就再也收不住 —— 这台机上出现过 5692 行重复日志、
+# 但任何一条路径开始刷屏就再也收不住，这台机上出现过 5692 行重复日志、
 # 一天涨 430KB，而且永不回收。口径和 service.sh 保持一致：超 256KB 只留最近
 # 128KB，留下的必须是**新**的那一半（tail，不是 head）。
 # 每 64 条才量一次大小，别在每条日志上都多跑一次 wc。
 #
-# shortcut: 不加锁。只有拿到运行锁的那个实例能把计数累加到 64 的倍数——
+# shortcut: 不加锁。只有拿到运行锁的那个实例能把计数累加到 64 的倍数，
 # 抢锁失败的进程只写一行就退出（api.sh source 本文件时也只写零星几条），
 # 所以实际不存在两个进程同时裁剪、争同一个 $LOG.tmp。
 ds_log_trim() {
@@ -168,7 +170,7 @@ atomic_write() {
 # 主判据是背光/blank 节点：一次 cat，不进 system_server。以前每 2 秒跑一遍
 # dumpsys power + dumpsys display，熄屏后这一路等于让 CPU 永远停不下来，
 # 而且 dumpsys 一旦卡住（display 在 system_server 忙时会被挂住），整轮巡检
-# 就再也不返回 —— 亮屏了也没人解 force-idle。
+# 就再也不返回，亮屏了也没人解 force-idle。
 #   - 节点说亮：直接信，不跑 dumpsys；
 #   - 节点说灭：最多每 60 秒让 dumpsys 复核一次，防个别 ROM 亮度节点假归零；
 #   - 节点连续 3 次和系统对不上：停用它，之后都问系统。
@@ -240,7 +242,7 @@ ds_screen_on() {
 
 # 扫描所有电源节点：type 非 Battery 且 online=1 即充电中。
 # 有些 ROM 的充电节点没有 online（或只有 battery/status），只看 online 会把
-# "插着电"误判成"没充电" —— 那样深睡会在充电时照样压进 Doze。两个信号都看。
+# "插着电"误判成"没充电"，那样深睡会在充电时照样压进 Doze。两个信号都看。
 # DS_POWER_DIR 只给台架替换路径用；线上就是 /sys/class/power_supply。
 DS_POWER_DIR=${DS_POWER_DIR:-/sys/class/power_supply}
 ds_charging() {
@@ -338,7 +340,7 @@ DS_WHITE=""
 ds_conf_raw=""
 # 读一个 0/1 的标量键；缺省或值不合法就退回默认值。
 # 有了它，冻结和唤醒锁这两项可以在不动代码、不改环境变量的前提下单独关掉，
-# 用来做"开/关"对照 —— 待机耗电这种问题，只有对照才说得清是谁的账。
+# 用来做"开/关"对照，待机耗电这种问题，只有对照才说得清是谁的账。
 ds_conf_opt() {
     local k="$1" d="$2" v
     [ -f "$DSLEEP_CONF" ] || { echo "$d"; return 0; }
@@ -426,7 +428,7 @@ ds_push_pkg_list() {
 # 只收像包名的行，滤掉 dumpsys 的段头。
 # 两种格式都要认：AOSP 老格式是裸包名，ColorOS/新 AOSP 是 "类型,包名,uid"，
 # 例：user,com.android.contacts,10107。只认 $1 的话后者一个都匹配不上，
-# 整个快照恒为空 —— 模块就分不清"这个包本来就在白名单里"，
+# 整个快照恒为空，模块就分不清"这个包本来就在白名单里"，
 # 每次进入都重新加一遍，退出时再按自己的账本删，
 # 连用户自己手动加的白名单也会被当成"我们加的"撤掉。
 ds_white_snapshot() {
@@ -640,7 +642,7 @@ ds_proc_start() {
 # 选冻结后端：优先 v2（每进程原地冻结），其次 v1（独立 freezer 层级），最后 SIGSTOP。
 #
 # 为什么 v2 优先：cgroup v2 里冻结是**核心功能**（cgroup.freeze），它不会出现在
-# cgroup.controllers 里 —— 拿 controllers 去找 'freezer' 在任何 v2 系统上都不成立，
+# cgroup.controllers 里，拿 controllers 去找 'freezer' 在任何 v2 系统上都不成立，
 # 老代码就是这么一路掉到 SIGSTOP 的。判据改成"某个真实 cgroup 的 cgroup.freeze 可写"。
 #
 # 为什么 v2 上不另建顶层组：Android 已经按 uid / 进程分好了组，把进程搬出自己的
@@ -673,7 +675,7 @@ ds_freeze_probe() {
     # 两套 cgroup 都用不了就干脆不冻结。
     # 以前的兜底是 SIGSTOP：它能把任意进程按死在原地，一旦按到系统正在
     # 同步调用的进程（content provider / bound service），system_server 会
-    # 卡在 binder 上，watchdog 60 秒后直接把整机重启 —— 那正是"用着用着
+    # 卡在 binder 上，watchdog 60 秒后直接把整机重启，那正是"用着用着
     # 突然强制重启"最像的一条路径。宁可这次不冻，也不冒这个险。
     ds_freeze_backend="none"
     return 0
@@ -691,7 +693,7 @@ ds_v2_file_of() {
 }
 # 「现在是否真的冻住了」看 cgroup.events 的 frozen，而不是看 cgroup.freeze：
 # 后者只是我们写下去的请求值；前者才是内核回报的实际状态。
-# 也不能看 /proc 的进程状态 —— 本来就在睡眠的进程被冻住后仍然是 S。
+# 也不能看 /proc 的进程状态，本来就在睡眠的进程被冻住后仍然是 S。
 ds_v2_is_frozen() {
     local cg="$1" f
     case "$cg" in ''|/) return 1 ;; esac
@@ -731,7 +733,7 @@ ds_freeze_move_root() {
 # 解冻不能只看账本：ColorOS 自带的冻结器（HANS）在同一个 /dev/freezer 层级上
 # 运转，会把进程在 frozen/thaw/根组之间搬。账本记着"这个 pid 是我冻的"，
 # 它其实早被系统搬走了；这时再按账本搬一次，等于把系统刚冻上的进程解开，
-# 系统下一轮又冻回去 —— 两边对着搬，待机时反复进出冻结最费电。
+# 系统下一轮又冻回去，两边对着搬，待机时反复进出冻结最费电。
 ds_pid_in_group() {
     local pid="$1" g="$2"
     [ -n "$pid" ] && [ -n "$g" ] && [ -f "$g/cgroup.procs" ] || return 1
@@ -1193,7 +1195,7 @@ ds_enter() {
     if [ "$DS_DOZE_ENABLED" = "1" ]; then
         # push= 的包要进 Doze 白名单：现在已经不冻进程了，Doze 是唯一会压后台的
         # 机制，不把它放进白名单，熄屏后消息会被压到维护窗口才进来。
-        # 代价是这台机上那个应用不受 Doze 限制 —— 和"只留 Doze"的取舍就是这个。
+        # 代价是这台机上那个应用不受 Doze 限制，和"只留 Doze"的取舍就是这个。
         for pkg in $(ds_push_pkg_list | tr ',' ' '); do
             [ -n "$pkg" ] || continue
             case " $ds_added " in *" $pkg "*) continue ;; esac
@@ -1267,7 +1269,7 @@ ds_exit() {
     [ -f "$DS_OPS_LEDGER" ] && ds_ops_restore_all
     ds_appops_restore_if_any
     # 只撤销我们自己发起的 Doze。没 force 过还去 unforce 的话，
-    # 会把系统正在进行的深度空闲打断，下一轮它又从头进 —— 来回收口最耗电。
+    # 会把系统正在进行的深度空闲打断，下一轮它又从头进，来回收口最耗电。
     [ "$ds_doze_sent" = "1" ] && timeout 2 dumpsys deviceidle unforce >/dev/null 2>&1
     for pkg in $ds_added; do ds_white_del "$pkg"; done
     ds_wakes_update
@@ -1707,7 +1709,7 @@ ds_main() {
     ds_snap_restore_if_any
     # 启动时先量一次大小。光靠 log_ds 里那个"每 64 条"不够：_ds_logn 是
     # 每进程计数器，而守护会因为「退出（停止）」、看门狗重拉而重启，重启就
-    # 从 0 数起。文件一旦在重启前就已经超标，可能永远凑不满 64 条 ——
+    # 从 0 数起。文件一旦在重启前就已经超标，可能永远凑不满 64 条 ，
     # 这台机上 520KB 就是这样挂了两小时没掉（两个生命周期分别只攒到 59 和 25 条）。
     ds_log_trim
     ds_wait_pid=""

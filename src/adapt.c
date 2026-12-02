@@ -239,7 +239,7 @@ static void step_psi(struct adapt *a, const struct adapt_cfg *c, int stall, int 
     a->lend_until = a->now + c->psi_hold;
   } else if (a->now >= a->lend_until) {
     /* 不卡了才收，而且一次只收一档：正在掉帧的时候别把额度抽干。
-       收回的节律记在结构体里（不是文件级全局）——
+       收回的节律记在结构体里（不是文件级全局），
        否则调用方 memset 或 adapt_reset 之后，上一轮的节律还会漏进来。 */
     if (a->psi_steps > 0 && a->now - a->back_until >= c->psi_back) {
       a->back_until = a->now;
@@ -262,7 +262,7 @@ static void step_thermal(struct adapt *a, const struct adapt_cfg *c, int temp_m)
     a->th_steps = 0;
     return;
   }
-  /* 阈值填的是℃，内核给的是毫摄氏度 —— 少乘一个 1000 会让静置 43℃
+  /* 阈值填的是℃，内核给的是毫摄氏度，少乘一个 1000 会让静置 43℃
      就被判成超阈值（真机上第一版就是这么错的，单测喂同一套错单位没拦住） */
   int hi = c->th_high * 1000, lo = c->th_low * 1000;
 
@@ -277,7 +277,7 @@ static void step_thermal(struct adapt *a, const struct adapt_cfg *c, int temp_m)
   }
   /* 低于恢复线，或这一拍读不到温度（thermal zone 热插拔/驱动重建/
      部分机型熄屏后目录消失）：按 TH_BACK 逐档还，不能把上一次热到的
-     档位永久冻住 —— 那会变成永久 -25 且温控优先永远禁止 PSI 放宽。 */
+     档位永久冻住，那会变成永久 -25 且温控优先永远禁止 PSI 放宽。 */
   if (!a->cool_until) a->cool_until = a->now + c->th_back;
   if (a->now >= a->cool_until) {
     if (a->th_steps > 0) { a->th_steps--; a->cool_until = a->now + c->th_back; }
@@ -334,7 +334,7 @@ void adapt_apply(struct adapt *a, const struct adapt_cfg *c, int stall, int temp
 /* ---- 采数与对外接口 -------------------------------------------------- */
 
 /* 采一轮。返回 1 表示"生效封顶和上一轮不一样了"，调用处据此重算并 force 写。
- * 签名只取 delta 与充电地板两项 —— 偏移没变、步数变了（比如 PSI 从 1 档换到
+ * 签名只取 delta 与充电地板两项，偏移没变、步数变了（比如 PSI 从 1 档换到
  * 2 档同时温控补回 1 档）时封顶其实没动，没必要重写一遍节点。 */
 int adapt_tick_ex(const struct adapt_cfg *c, int dt, int allow_base, int advance) {
   long now = adapt_mono();

@@ -8,7 +8,7 @@
 #define SOC_ADAPT_H
 
 /* PSI 基线的时间常数（秒）：拿这台机自己最近 10 分钟的 stall 率当参照，
- * 而不是拿一个写死的绝对阈值 —— 各家的 PSI 读数差着量级。 */
+ * 而不是拿一个写死的绝对阈值，各家的 PSI 读数差着量级。 */
 #define PSI_TAU 600
 
 struct adapt_cfg {

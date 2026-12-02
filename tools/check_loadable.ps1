@@ -1,4 +1,4 @@
-﻿# 加载期自检：断言这个 aarch64 ELF 能不能被 Bionic linker 接受。
+# 加载期自检：断言这个 aarch64 ELF 能不能被 Bionic linker 接受。
 #
 # 为什么单独成一个脚本、且不信任任何"构建成功"的报告：
 # 拒载发生在 exec 之前，守护一个字节都没执行，没有 logcat、没有 stderr、
@@ -21,7 +21,7 @@
 
 param(
   [Parameter(Mandatory=$true)][string]$elf,
-  [ValidateSet('static','dynamic','auto')][string]$mode='auto'
+  [ValidateSet('static','dynamic','musl','auto')][string]$mode='auto'
 )
 
 $ErrorActionPreference='Stop'
@@ -50,7 +50,7 @@ if($bytes[4] -ne 2 -or $bytes[5] -ne 1){ "  FAIL 不是 ELF64 little-endian"; ex
 if([BitConverter]::ToUInt16($bytes,0x12) -ne 183){ "  FAIL e_machine 不是 AArch64"; exit 1 }
 $eType=[BitConverter]::ToUInt16($bytes,0x10)
 # e_type：静态非 PIE 是 ET_EXEC(2)，动态默认产出 ET_DYN(3)。
-# ET_DYN 本身不算错，但静态模式下出现它就不对——某些 loader 会按共享库
+# ET_DYN 本身不算错，但静态模式下出现它就不对，某些 loader 会按共享库
 # 处理而走错分支，表现为 "cannot execute binary file"。
 # 所以这条留到下面按链接方式判定，这里只挡非 2/3 的怪值。
 if($eType -ne 2 -and $eType -ne 3){ "  FAIL e_type = $eType，不是 ET_EXEC(2) 或 ET_DYN(3)"; exit 1 }
@@ -86,7 +86,7 @@ if($mode -eq 'auto'){
 $bad=0
 "  · 链接方式 $($mode.ToString())（PT_INTERP=$hasInterp, PT_TLS=$hasTls, LOAD=$($loadAligns.Count) 段）"
 
-if($mode -eq 'static'){
+if($mode -eq 'static' -or $mode -eq 'musl'){
   # 静态非 PIE：没有 PT_INTERP
   if($hasInterp){
     "  FAIL 声明为静态，但产物有 PT_INTERP（动态链接了）"; $bad++
@@ -99,8 +99,15 @@ if($mode -eq 'static'){
   } else {
     "  FAIL 静态模式下 e_type = ET_DYN(3)，应为 ET_EXEC(2)"; $bad++
   }
-  # 静态 libc 带 .tdata 就会产生 TLS 段，Bionic 要求 p_align >= 64
-  if(-not $hasTls){
+  # musl 静态没有 .tdata（TLS 由 __init_tls 运行时分配），有 PT_TLS 反而异常；
+  # Bionic 静态则相反：必须有 PT_TLS 且 p_align >= 64。
+  if($mode -eq 'musl'){
+    if($hasTls){
+      "  FAIL musl 静态产物带 PT_TLS（align=0x$($tlsAlign.ToString('x'))），不该出现"; $bad++
+    } else {
+      "  ok   无 PT_TLS（musl 静态：TLS 运行时分配）"
+    }
+  } elseif(-not $hasTls){
     "  FAIL 没有 PT_TLS —— 静态 libc 通常带 .tdata，读不出 TLS 段说明产物异常"; $bad++
   } elseif($tlsAlign -lt 64){
     "  FAIL PT_TLS p_align = 0x$($tlsAlign.ToString('x')) < 64，Bionic 会拒载"; $bad++

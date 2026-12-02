@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
+#include <sys/syscall.h>
 
 /* icon.c：取应用图标，与限频逻辑无关，只在 icon 子命令里调用。 */
 int icon_from_apk(const char *apk, const char *want);
@@ -36,12 +37,12 @@ int sf_test_pool_str(const uint8_t *p, size_t n, uint32_t idx,
 #ifndef SF_MODDIR
 #define SF_MODDIR "/data/adb/modules/soc_freqcap"
 #endif
-/* 可变状态的家。**不能放在模块目录里**：管理器升级模块会重建 */
+/* 可变状态的家。不能放在模块目录里：管理器升级模块会重建 */
 #ifndef SF_DATADIR
 #define SF_DATADIR "/data/adb/soc_freqcap"
 #endif
 #ifndef SF_VERSION
-#define SF_VERSION "2.5 Beta1"
+#define SF_VERSION "2.5 Beta6"
 #endif
 
 /* policy 的容器目录。里面只有 policyN/ 子目录，没有 cpuN/。 */
@@ -121,14 +122,39 @@ struct cfg {
   /* 调度策略：0=限频（固定百分比），1=智能（按负载状态给目标）。 */
   int strategy;
   int grace;           /* 游戏退出宽限秒 */
-  /* 动态封顶（「Boost 与压制」页，默认关）：一个开关 = 完整压制—— */
+  /* 动态封顶（「Boost 与压制」页，默认关）：一个开关 = 完整压制， */
   int suppress;        /* 1 = 动态封顶（1s 快拍动态天花板） */
-  int sup_style;       /* 0 = 均衡（地板 80%），1 = 省电（地板 70%、降档更快） */
+  int sup_style;       /* 0 = 均衡（地板 80%），1 = 省电（地板 70%、降档更快），
+                          2 = 轻量（封顶和静置档同省电，但不碰调速器/uclamp/cpuset） */
+  /* 辅助调速器（参照 Scene 的 Limiter 思路，默认关）：
+     按实测负载给每簇算一个"够用 + 固定余量"的频率上限，自己写 scaling_max_freq。
+     和动态封顶互斥：开了它就不再跑动态封顶（两个都在写 max 会互相打架）。 */
+  int limiter;          /* 1 = 开 */
+  int limiter_apps;     /* 普通应用里启用（默认 1） */
+  int limiter_games;    /* 游戏里也启用（默认 0，交还系统） */
+  int limiter_sample;   /* 1 = /proc/stat，2 = /proc/schedstat，3 = perf event（对齐 Scene） */
+  int limiter_hi;       /* 负载 >= 它收 STEP（默认 85） */
+  int limiter_lo;       /* 负载 <= 它放 STEP（默认 45） */
+  int limiter_step;     /* 每次收/放几个百分点（默认 5） */
+  int limiter_floor;    /* 收紧下限（默认 25） */
+  int limiter_dyn_min;  /* 1 = 下限跟着目标走 */
+  int limiter_ratio_prime, limiter_ratio_mid, limiter_ratio_little;
+  int limiter_ramp_up, limiter_ramp_down;   /* MHz/s */
+  int limiter_margin;   /* 手动余量 kHz；0 = 自动（按簇上限的 8%，高频段减半） */
+  int limiter_smooth;   /* 平滑窗口样本数（1~16，默认 8） */
+  int limiter_prefer;   /* 1 省电 / 2 平衡 / 3 性能（默认 2） */
   int gov_up_us[3];    /* 升频限速 µs：0=BIG 1=MID 2=LITTLE（100~50000） */
+  /* uclamp.max 覆盖（0 = 用内置表）。不同 SoC 的"最舒服"值不一样，
+     有些机型 top-app 压到 55 就卡、压到 80 又没用，交给用户调。 */
+  int uclamp_top, uclamp_fg, uclamp_dex;
   int gov_down_us[3];  /* 降频限速 µs，同上（0=不限速） */
   /* WALT 频率节点跟随封顶：1 = rtg_boost_freq/hispeed_cond_freq 按
      min(原值, 当前封顶) 收；0 = 不碰（默认）。见 walt_follow_apply()。 */
   int gov_walt_follow;
+  /* 前台包名从 App 的无障碍服务取（1=允许，默认）。有些 ROM 的 top-app
+     cpuset / dumpsys 拿不到真正的游戏包（实测一直报 com.android.incallui），
+     游戏里也照常限频；无障碍的 windowStateChanged 是系统直接给的，最可靠。 */
+  int fg_acc;
   /* 智能模式切前台首拍预热档：0=关，1=轻载(65%)，2=中载(85%)，3=重载(100%)。 */
   int app_switch_tier;
   /* FSM 六态参数；0 = 用内置默认。group 0=BIG 1=其他核。 */
@@ -188,15 +214,8 @@ struct cfg {
   /* 智能模式会话学习：1 = 按 ASB 的会话信号漂移 alpha */
   int fsm_learn;
   int fsm_learn_rate;   /* 千分比，默认 100 = 每次只动信号的 10% */
-  /* 前台探测节流：0 = cpuset 每拍强扫，1 = 300ms 缓存（旧 ProbeCadence） */
+  /* 前台/多窗口探测节流档位（ASB V64 ProbeCadence）：8s/25s/120s */
   int probe_cadence;
-  /* 前台检测 v2（对齐 Kin v1.1b）：推送文件 + top-app cpuset + 进程存活；
-     不再执行 dumpsys（游戏全屏时 binder D 态会永久堵住调用线程）。 */
-  int fg_push;              /* 1 = 启用推送文件通道（默认开；文件不存在无副作用） */
-  int fg_push_ttl_ms;       /* 推送有效期毫秒（默认 6000） */
-  char fg_push_file[192];   /* 空 = SF_DATADIR/topapp.txt */
-  int fg_lastgood_s;        /* last_good 存活兜底窗口秒（实际至少覆盖一拍） */
-  int fg_sticky;            /* 1 = 游戏进程仍在 top-app 时维持游戏态 */
   /* 夜间静默轮询：夜间息屏时把巡检间隔拉长到 quiet_night_s */
   int quiet_night, quiet_night_s;
   /* DEEP_IDLE 背景 uclamp 上限（%，0/>=100 = 关） */
@@ -219,6 +238,14 @@ struct cfg {
 };
 
 static struct cfg cfg;
+
+/* 压制风格：0=均衡 1=省电 2=轻量。
+   轻量和省电共用同一套封顶策略（地板 70% / 静置档），区别只在
+   "动不动调速器、uclamp、cpuset"，轻量一个都不碰，频率怎么走由厂商 governor 决定。
+   两个判定放在这里（而不是函数区），是因为调速器、uclamp、cpuset 三处都要用，
+   分散定义会变成隐式声明。 */
+static int sup_light(void) { return cfg.sup_style == 2; }
+static int sup_power(void) { return cfg.sup_style != 0; }
 /* 智能模式独占封顶：FSM 开了就不再叠动态封顶。 */
 static int suppress_on(void) {
   return cfg.suppress && cfg.strategy != 1;
@@ -297,6 +324,7 @@ static void log_open(void) {
 }
 
 /* 每 64 次才量一次大小，超 256KB 就砍掉旧的一半，避免长跑撑爆存储。 */
+static int g_log_ino_n;
 static void log_trim(void) {
   if (++g_logcount % 64) return;
   struct stat st;
@@ -330,14 +358,34 @@ static void logf_(const char *fmt, ...) {
   localtime_r(&t, &tm);
   int n = snprintf(buf, sizeof buf, "[%02d:%02d:%02d] ", tm.tm_hour, tm.tm_min,
                    tm.tm_sec);
+  if (n < 0) n = 0;
   va_list ap;
   va_start(ap, fmt);
-  n += vsnprintf(buf + n, sizeof buf - n, fmt, ap);
+  int r = vsnprintf(buf + n, sizeof buf - n, fmt, ap);
   va_end(ap);
+  /* vsnprintf 可能返回负数或"本应写入的长度"，直接累加再加裁剪会把 n 算成
+     负数或溢出，buf[n] 越界写、write 的长度被当成巨大的 size_t——往日志里
+     灌一大片 0 字节，正是"日志文件里出现 NUL、tail 只显示到某一刻"的来源。 */
+  if (r > 0) n += r;
   if (n > (int)sizeof buf - 2) n = sizeof buf - 2;
+  if (n < 1) return;
   buf[n++] = '\n';
-  ssize_t w = write(g_logfd, buf, n);
+  ssize_t w = write(g_logfd, buf, (size_t)n);
   (void)w;
+  /* 日志文件可能被外部换掉（App 看日志、清理脚本、手动清空都会 rename/truncate）。
+     换掉之后 g_logfd 还指着那个已经 unlink 的 inode，之后所有写入都进黑洞——
+     表现就是"日志停在某一刻再也不动"。每 32 行核对一次 inode，不一致就重开。 */
+  if (++g_log_ino_n >= 32) {
+    g_log_ino_n = 0;
+    struct stat a, b;
+    if (!fstat(g_logfd, &a) && !stat(LOG_FILE, &b) &&
+        (a.st_ino != b.st_ino || a.st_dev != b.st_dev)) {
+      close(g_logfd);
+      g_logfd = -1;
+      log_open();
+      if (g_logfd >= 0) write(g_logfd, "[log] 文件被替换，已重新接管\n", 46);
+    }
+  }
   log_trim();
 }
 
@@ -419,7 +467,7 @@ static int core_exists(int c) {
 /* 这颗核的 cpufreq 是不是符号链接。内核会建 */
 static int core_policy_of(int c) {
   char b[96], link[160];
-  /* 路径**不能带尾斜杠**。 */
+  /* 路径不能带尾斜杠。 */
   snprintf(b, sizeof b, CPUBASE "/cpu%d/cpufreq", c);
   ssize_t k = readlink(b, link, sizeof link - 1);
   if (k <= 0) return -1;
@@ -905,17 +953,78 @@ static long cap_base(const struct policy *p) {
   return p->hw_max;
 }
 
+/* 厂商上限的高水位：只升不降。
+ *
+ * 为什么不能直接采信 scaling_max_freq：ColorOS 会按瞬时场景（省电模式、
+ * 温控预判、后台切换）把这个节点临时压低，采信一次就把"厂商上限"永久
+ * 记成那个低值，之后所有百分比都按它算，封顶再也回不来。
+ * 瞬时压低一定比真实上限低，所以取"历史最大观测值"就不会被污染；
+ * 厂商真的放宽上限时，高水位也会跟着涨。
+ * 落盘在 run/vendor_max，重启后接着用，避免每次开机重新赌一次采样时机。 */
+#define VMAX_FILE RUN_DIR "/vendor_max"
+
+static long vmax_load(const char *name) {
+  FILE *f = fopen(VMAX_FILE, "r");
+  if (!f) return 0;
+  char n[64];
+  long v;
+  long got = 0;
+  while (fscanf(f, "%63s %ld", n, &v) == 2)
+    if (!strcmp(n, name) && v > 0) got = v;
+  fclose(f);
+  return got;
+}
+
+static void vmax_save(const char *name, long v) {
+  char tmp[280];
+  snprintf(tmp, sizeof tmp, "%s.tmp", VMAX_FILE);
+  FILE *out = fopen(tmp, "w");
+  if (!out) return;
+  FILE *in = fopen(VMAX_FILE, "r");
+  if (in) {
+    char n[64];
+    long x;
+    while (fscanf(in, "%63s %ld", n, &x) == 2)
+      if (strcmp(n, name)) fprintf(out, "%s %ld\n", n, x);
+    fclose(in);
+  }
+  if (v > 0) fprintf(out, "%s %ld\n", name, v);
+  fclose(out);
+  rename(tmp, VMAX_FILE);
+}
+
+/* 观测到一次 scaling_max_freq：只往上抬，不往下改。 */
+static void vendor_max_observe(struct policy *p, long cur) {
+  if (cur <= 0) return;
+  if (p->hw_max > 0 && cur > p->hw_max) cur = p->hw_max;
+  if (cur <= p->vendor_max) return;
+  /* 一次性跳变太多也无所谓：高水位只会往上，最坏是记成硬件上限 */
+  p->vendor_max = cur;
+  vmax_save(p->name, cur);
+}
+
 static void policy_vendor_max_init(struct policy *p) {
   char path[256];
   snprintf(path, sizeof path, "%s/scaling_max_freq", p->dir);
   long v = 0;
-  if (journal_value(NODES_JOURNAL, path, &v) && v > 0) {
-    p->vendor_max = v;
-  } else {
-    p->vendor_max = read_num(path);
-  }
+  long persisted = vmax_load(p->name);
+  long cur = read_num(path);
+  long jv = 0;
+  if (journal_value(NODES_JOURNAL, path, &jv) && jv > 0 && jv > v) v = jv;
+  if (cur > v) v = cur;
+  if (persisted > v) v = persisted;
+
+  p->vendor_max = v;
   if (p->vendor_max <= 0) p->vendor_max = p->hw_max;
   if (p->hw_max > 0 && p->vendor_max > p->hw_max) p->vendor_max = p->hw_max;
+
+  /* 从来没有可信样本（全新安装、或账本丢了）：按硬件上限起步，
+     之后由 vendor_max_observe 逐步收敛到真实上限。 */
+  if (p->hw_max > 0 && p->vendor_max * 4 < p->hw_max * 3) {
+    log("%s 厂商上限样本不可信（%ld，硬件 %ld），先按硬件上限，随后按高水位收敛",
+        p->name, p->vendor_max, p->hw_max);
+    p->vendor_max = p->hw_max;
+  }
 }
 
 /* 从频点表文本里挑出 <= want 的最高频点。 */
@@ -954,38 +1063,6 @@ static long snap_freq(const struct policy *p, long want) {
   return best > 0 ? best : want;
 }
 
-/* 只返回 >= want 的最小真实频点；没有就在调用处回退。 */
-static long snap_up_best_from_list(const char *list, long want) {
-  char b[4096];
-  snprintf(b, sizeof b, "%s", list);
-  long best = 0;
-  char *save = NULL;
-  for (char *t = strtok_r(b, " \t\n", &save); t; t = strtok_r(NULL, " \t\n", &save)) {
-    if (!isdigit((unsigned char)*t)) continue;
-    long f = strtol(t, NULL, 10);
-    if (f >= want && (best == 0 || f < best)) best = f;
-  }
-  return best;
-}
-
-/* 静置上限要“向上对齐”真实频点：960MHz 不一定每颗芯片都有 */
-static long snap_up_freq(const struct policy *p, long want) {
-  if (want <= 0) return 0;
-  if (p->hw_max > 0 && want > p->hw_max) want = p->hw_max;
-  char b[4096], path[224];
-  long best = 0;
-  snprintf(path, sizeof path, "%s/scaling_available_frequencies", p->dir);
-  if (!read_file(path, b, sizeof b)) best = snap_up_best_from_list(b, want);
-  snprintf(path, sizeof path, "%s/scaling_boost_frequencies", p->dir);
-  if (!read_file(path, b, sizeof b)) {
-    long v = snap_up_best_from_list(b, want);
-    if (v > 0 && (best == 0 || v < best)) best = v;
-  }
-  if (!best) best = p->hw_max > 0 ? p->hw_max : want;
-  if (p->cap > 0 && best > p->cap) best = snap_freq(p, p->cap);
-  return best;
-}
-
 /* M 簇封顶下限：只作用于最低频档（2 簇机的 LITTLE/M 簇）。 */
 static long cap_floor_m_for(const struct policy *p) {
   if (cfg.cap_floor_m <= 0 || (p->tier & 3) != 3) return 0;
@@ -1001,12 +1078,12 @@ static long cap_floor_apply(const struct policy *p, long cap) {
 
 /* 窗口守护：下限不能贴着封顶。
  *
- * min == max 时 governor 没有任何下降空间，空载也只能跑在那个频点上——用户
+ * min == max 时 governor 没有任何下降空间，空载也只能跑在那个频点上，用户
  * 看到的就是"CPU 空转"；更糟的是这时温控/自适应想把封顶压下来也压不动：
  * 旧代码遇到"封顶目标 < 当前下限"直接把封顶抬回下限，封顶等于失效。
  *
  * 冲突时一律让下限让路：落到"封顶往下 N 个频点"（MIN_WINDOW_STEPS，默认 3）。
- * 封顶离硬件最低不足 N 档时落到硬件最低——那种情况下"落最低"和"落几档"
+ * 封顶离硬件最低不足 N 档时落到硬件最低，那种情况下"落最低"和"落几档"
  * 是同一件事，没必要把频率锁在半空中。
  */
 
@@ -1051,7 +1128,7 @@ static long window_floor(const struct policy *p, long cap) {
   return f;
 }
 
-/* 收集全部 policy 目录，**不去重**，并记下 policy 号。 */
+/* 收集全部 policy 目录，不去重，并记下 policy 号。 */
 /* 芯片适配覆盖（override.conf） */
 #define OVR_FILE SF_DATADIR "/override.conf"
 
@@ -1784,7 +1861,7 @@ static int mem_pressure_shift(void) {
 
 /* ── 皮肤锚定决策温 + 双热源争议（Kin ThermalDecision）──
    皮肤 5<skin<70 时按 skin+(veto-skinLimit) 对齐到结温刻度；结温≥硬顶则强制到 veto。
-   争议 = 皮肤侧认为没到 veto，但结温已到硬顶把它硬抬上来 —— 此时负载迁移多要一拍确认。 */
+   争议 = 皮肤侧认为没到 veto，但结温已到硬顶把它硬抬上来，此时负载迁移多要一拍确认。 */
 #define TD_VETO        60
 #define TD_SKIN_LIMIT  47
 #define TD_JUNCTION_HW 100
@@ -3415,6 +3492,38 @@ static const char *g_boost_nodes[] = {
 #define KGSL_IDLE_TIMER "/sys/class/kgsl/kgsl-3d0/idle_timer"
 #define KGSL_IDLE_MS   48
 
+/* Scene 的 GPU 省电基线（vtools powercfg-utils.sh）还做两件事：
+ *   set_input_boost_freq 0 0 0 0   —— 关 GPU 的输入抬频
+ *   def_pwrlevel = 最低档          —— 别让 GPU 空闲时回弹到高档位
+ * 节点不存在就跳过，所以换任何 SoC 都不会写错。 */
+static void kgsl_pwr_extras(void) {
+  /* 调速器固定成 msm-adreno-tz（Scene 基线做法） */
+  static const char *gov_n = "/sys/class/kgsl/kgsl-3d0/devfreq/governor";
+  static const char *gov_bak = SF_DATADIR "/gpu_gov.orig";
+  if (!access(gov_n, F_OK)) {
+    char g[64] = {0};
+    if (!read_file(gov_n, g, sizeof g) && !strstr(g, "msm-adreno-tz")) {
+      /* 第一次改之前把原调速器存下来，交还/暂停时写回去。
+         只写不还会让用户"关了功能也回不到原厂调速器"。 */
+      if (access(gov_bak, F_OK) != 0)     /* 还没存过才存 */
+        write_str(gov_bak, g);
+      write_str(gov_n, "msm-adreno-tz");
+    }
+  }
+  static const char *boost_n = "/sys/class/kgsl/kgsl-3d0/input_boost_freq";
+  if (!access(boost_n, F_OK)) {
+    long cur = read_num(boost_n);
+    if (cur != 0) write_journaled(NODES_JOURNAL, boost_n, 0);   /* 0 0 0 0 的等价写法 */
+  }
+  static const char *num_n = "/sys/class/kgsl/kgsl-3d0/num_pwrlevels";
+  static const char *def_n = "/sys/class/kgsl/kgsl-3d0/def_pwrlevel";
+  long num = read_num(num_n);
+  if (num > 0 && !access(def_n, F_OK)) {
+    long low = num - 1;                     /* kgsl：数字越大频率越低 */
+    if (read_num(def_n) != low) write_journaled(NODES_JOURNAL, def_n, low);
+  }
+}
+
 static void kgsl_idle_trim(void) {
   if (!cfg.gpu_boost_off) return;
   if (access(KGSL_IDLE_TIMER, F_OK)) return;
@@ -3494,6 +3603,7 @@ static void boost_off_apply(void) {
     }
   }
   kgsl_idle_trim();
+  kgsl_pwr_extras();
   if (n) log("GPU Boost 已关闭（%d 个节点）", n);
 }
 
@@ -3522,6 +3632,14 @@ static void boost_off_restore(void) {
     boost_restore_path(g_boost_nodes[i]);
   boost_restore_path(MTK_BOOST_NODE);
   boost_restore_path(KGSL_IDLE_TIMER);
+  /* 调速器还原成原厂的（见 kgsl_pwr_extras 里的存盘） */
+  static const char *gov_n = "/sys/class/kgsl/kgsl-3d0/devfreq/governor";
+  static const char *gov_bak = SF_DATADIR "/gpu_gov.orig";
+  char o[64] = {0};
+  if (!access(gov_bak, F_OK) && !read_file(gov_bak, o, sizeof o) && o[0]) {
+    write_str(gov_n, o);
+    unlink(gov_bak);
+  }
 }
 
 /* CPU Boost 中和（walt 输入/调度拉频源） */
@@ -3532,6 +3650,11 @@ static const char *g_cpu_boost_nodes[] = {
     "/proc/sys/walt/input_boost_ms",
     "/proc/sys/walt/sched_per_task_boost",
     "/proc/sys/walt/sched_boost",
+    /* 这三个"豁免天花板"开关是滑动掉帧式的耗电大户：开着时输入 boost
+       不仅能拉高频率，还能突破我们写的上限，滑一下就是一次 3W 尖峰。 */
+    "/proc/sys/walt/input_boost/ceiling_free_enable",
+    "/proc/sys/walt/input_boost/cb_ceiling_free_enable",
+    "/proc/sys/walt/input_boost/omrg_ceiling_free_enable",
 };
 
 static long g_boost_log_at = -600;
@@ -3558,11 +3681,11 @@ static void suppress_boost_restore(void) {
     boost_restore_path(g_cpu_boost_nodes[i]);
 }
 
-/* 动态封顶的三档：0=最优解，1=风格中间档，2=风格地板。 */
+/* 动态封顶的两档：0=最优解，1=风格中间档。 */
 #define SUP_OPT     0
 #define SUP_MID_LV  1
-#define SUP_FLOOR_LV 2
-static int g_sup_level;     /* 0=最优解，1=风格中间档，2=风格地板 */
+#define SUP_FLOOR_LV 2   /* 静置档：低载再降一档（V2.2 有，V2.5 删了） */
+static int g_sup_level;     /* 0=最优解，1=风格中间档 */
 static int sup_profile_level(void);
 
 /* 任务组的 uclamp.min：把前台/系统的"最低性能请求"压到 0。 */
@@ -3668,13 +3791,16 @@ static void str_restore_all(const char *file, const char *tag) {
 #define UCLAMP_JOURNAL RUN_DIR "/uclamp.saved"
 static const struct {
   const char *path;
-  int optimal;
-  int mid;
-  int floor;
+  int sav;    /* 省电风格 = Lucky powersave */
+  int bal;    /* 均衡风格 = Lucky balance */
 } g_sup_umax_nodes[] = {
-    { "/dev/cpuctl/top-app/cpu.uclamp.max", 85, 70, 60 },
-    { "/dev/cpuctl/foreground/cpu.uclamp.max", 65, 50, 40 },
-    { "/dev/cpuctl/dex2oat/cpu.uclamp.max", 45, 30, 20 },
+    /* 数值照搬 Lucky V5.1 的 SM8750.json：
+          powersave 60/40/20、balance 70/50/30。
+       它不分档位，开了压制就一直有效——比我们原来"跟着三档换列"更稳定，
+       也躲开了"归零档到底该用哪列"的争论。 */
+    { "/dev/cpuctl/top-app/cpu.uclamp.max", 60, 70 },
+    { "/dev/cpuctl/foreground/cpu.uclamp.max", 40, 50 },
+    { "/dev/cpuctl/dex2oat/cpu.uclamp.max", 20, 30 },
     /* background / system-background 已拆成常驻项（BG_LIGHT） */
 };
 
@@ -3716,20 +3842,59 @@ static int uclamp_max_write(const char *path, const char *val) {
   return write_str(path, val);
 }
 
+/* uclamp 的挂载点各 ROM 不一样：cgroup v1 在 /dev/cpuctl/<组>/cpu.uclamp.max，
+ * 少数内核是 <组>/uclamp.max；Android 12+ 有些机型已经挪到 /sys/fs/cgroup。
+ * 按顺序挑第一条存在的，缓存下来，避免每拍四次 access。 */
+static const char *uclamp_pick(const char *primary) {
+  static char cache[8][96];
+  static const char *memo[8];
+  static int n;
+  for (int i = 0; i < n; i++) if (memo[i] == primary) return cache[i];
+  if (n >= 8) return primary;
+  /* primary 形如 /dev/cpuctl/top-app/cpu.uclamp.max */
+  const char *grp = strstr(primary, "/cpuctl/");
+  if (!grp) return primary;
+  grp += 8;
+  const char *slash = strchr(grp, '/');
+  if (!slash) return primary;
+  char g[32];
+  size_t len = (size_t)(slash - grp);
+  if (len >= sizeof g) return primary;
+  memcpy(g, grp, len);
+  g[len] = 0;
+  static const char *tmpl[] = {
+      "/dev/cpuctl/%s/cpu.uclamp.max", "/dev/cpuctl/%s/uclamp.max",
+      "/sys/fs/cgroup/%s/cpu.uclamp.max", "/sys/fs/cgroup/%s/uclamp.max",
+  };
+  for (size_t k = 0; k < sizeof tmpl / sizeof *tmpl; k++) {
+    char buf[96];
+    snprintf(buf, sizeof buf, tmpl[k], g);
+    if (!access(buf, F_OK)) {
+      snprintf(cache[n], sizeof cache[n], "%s", buf);
+      memo[n] = primary;
+      n++;
+      return cache[n - 1];
+    }
+  }
+  return primary;
+}
+
 static void suppress_uclamp_max_apply(void) {
   static int scale_mem[sizeof g_sup_umax_nodes / sizeof *g_sup_umax_nodes];
   static long log_at = -600;
   int n = 0;
   for (size_t i = 0; i < sizeof g_sup_umax_nodes / sizeof *g_sup_umax_nodes; i++) {
-    const char *p = g_sup_umax_nodes[i].path;
-    if (access(p, F_OK)) continue;
+    const char *p = uclamp_pick(g_sup_umax_nodes[i].path);
+    if (!p || access(p, F_OK)) continue;
     if (!scale_mem[i]) scale_mem[i] = uclamp_max_scale(p);
     int scale = scale_mem[i];
     if (!scale) continue;
-    int prof = sup_profile_level();
-    int pct = prof == SUP_FLOOR_LV ? g_sup_umax_nodes[i].floor
-            : prof == SUP_MID_LV   ? g_sup_umax_nodes[i].mid
-                                   : g_sup_umax_nodes[i].optimal;
+    /* 按压制风格取，不看档位（Lucky 的做法）：压制开着就一直有软上限。 */
+    int pct = (cfg.sup_style == 1) ? g_sup_umax_nodes[i].sav
+                                   : g_sup_umax_nodes[i].bal;
+    int ovr = i == 0 ? cfg.uclamp_top : i == 1 ? cfg.uclamp_fg
+              : i == 2 ? cfg.uclamp_dex : 0;
+    if (ovr > 0) pct = ovr;
     char want[24];
     if (scale == 100) snprintf(want, sizeof want, "%d", pct);
     else snprintf(want, sizeof want, "%ld", (pct * 1024L + 50) / 100);
@@ -4913,16 +5078,21 @@ static void gov_rate_for(int ri, int *up, int *down) {
   static const int old_dn[3] = {1000, 1500, 2000};
   static const int bal_up[3] = {500, 500, 500};
   static const int bal_dn[3] = {0, 0, 0};
-  static const int sav_up[3] = {3000, 3000, 3000};
-  static const int sav_dn[3] = {500, 500, 500};
+  /* 省电风格的升频限速按簇分档：大核最窄（1000µs），小核最宽（2000µs），
+     降频一律不限速——降得慢才是耗电的来源，不是降得快。
+     这三个值就是"省电风格"的定义，别处不要再写第二份。 */
+  static const int sav_up[3] = {1000, 1500, 2000};
+  static const int sav_dn[3] = {0, 0, 0};
   int u = cfg.gov_up_us[ri], d = cfg.gov_down_us[ri];
   int auto_u = (u == old_up[ri] || u == bal_up[ri]);
   int auto_d = (d == old_dn[ri] || d == bal_dn[ri]);
-  *up = auto_u ? (cfg.sup_style ? sav_up[ri] : bal_up[ri]) : u;
-  *down = auto_d ? (cfg.sup_style ? sav_dn[ri] : bal_dn[ri]) : d;
+  *up = auto_u ? (sup_power() ? sav_up[ri] : bal_up[ri]) : u;
+  *down = auto_d ? (sup_power() ? sav_dn[ri] : bal_dn[ri]) : d;
 }
 
 static void suppress_smooth_apply(void) {
+  /* 轻量风格不碰调速器：升/降频限速都交回厂商默认值。 */
+  if (sup_light()) return;
   int n = 0;
   for (int i = 0; i < g_npol; i++) {
     char path[320];
@@ -4943,7 +5113,7 @@ static void suppress_smooth_apply(void) {
     gov_rate_for(1, &u1, &d1);
     gov_rate_for(2, &u2, &d2);
     log("调速器限速已应用（%d 个节点；超/大/小 %d-%d/%d-%d/%d-%dµs，%s）", n,
-        u0, d0, u1, d1, u2, d2, cfg.sup_style ? "省电" : "均衡");
+        u0, d0, u1, d1, u2, d2, sup_power() ? "省电" : "均衡");
   }
 }
 
@@ -5124,21 +5294,48 @@ static void suppress_gov_load(void) {
 
 static long sup_cap_for(const struct policy *p);
 
-/* hispeed_ratio = 千分比：把对位 JSON 的 hispeed/该模式上限 */
-static long hispeed_from_ratio(long cap, long ratio) {
-  if (ratio <= 0) return 0;
-  if (cap <= 0) return -1;
-  return cap * ratio / 1000;
+/* hispeed_freq / hispeed_ratio 都指向"负载到了要跳到哪个频率"，一律不写：
+   各厂商 governor 自己有一份按机型调好的频点，我们按"封顶 × 比例"重算一个
+   写进去，经常比原厂还高（4.32G 的簇能被写到 3.2GHz），日常滑动、切屏都会
+   先冲到那个点再回落，功耗就是这么上去的。改成只抬 hispeed_load（均衡 90、
+   省电 95），等于告诉 governor"没到这么高的负载别急着跳"。
+   轻量风格连这一步都不做，调速器参数全部留原厂值。 */
+static int is_hispeed_param(const char *param) {
+  return !strcmp(param, "hispeed_freq") || !strcmp(param, "hispeed_ratio")
+      || !strcmp(param, "hispeed_load");
+}
+
+/* hispeed_load 不依赖适配表：只要该簇 governor 暴露这个节点就写，
+   换芯片/换 ROM 也能生效。频点参数一个都不碰。 */
+static int gov_write_hispeed_load(long load) {
+  int n = 0;
+  for (int i = 0; i < g_npol; i++) {
+    char path[320];
+    if (!gov_param_path(i, "hispeed_load", path, sizeof path)) continue;
+    if (read_num(path) == load) continue;
+    if (!write_journaled(NODES_JOURNAL, path, load)) {
+      n++;
+      if (g_gov_applied_n < 128) {
+        snprintf(g_gov_applied[g_gov_applied_n], 128, "%s", path);
+        g_gov_applied_n++;
+      }
+    }
+  }
+  return n;
 }
 
 static void suppress_gov_apply(void) {
-  if (!suppress_on() || !g_gov_have) return;
+  if (!suppress_on()) return;
+  if (sup_light()) return;
+  const long want_load = 90;   /* Lucky powersave 同值：95 太钝，遇到突发要爬很多级 */
+  int n = gov_write_hispeed_load(want_load);
+  if (!g_gov_have) {
+    if (n) log("调速器工作点：hispeed_load 已写 %d 个节点（%ld%%）", n, want_load);
+    return;
+  }
   int lv = sup_profile_level();
   if (lv < 0) lv = 0;
   if (lv >= GOV_LEVELS) lv = GOV_LEVELS - 1;
-  /* 省电静态低功耗档：hispeed 交给缩放封顶，保持 0 */
-  int static_floor = cfg.sup_style && g_sup_level == SUP_FLOOR_LV;
-  int n = 0;
   for (int i = 0; i < g_npol; i++) {
     int tier = g_pol[i].tier;
     if (tier < 0 || tier >= GOV_TIER_N) continue;
@@ -5148,24 +5345,11 @@ static void suppress_gov_apply(void) {
     if (read_file(gp, gov, sizeof gov)) continue;
     trim(gov);
     if (!gov[0] || is_vendor_gov(gov)) continue;
-    /* hispeed 高于本档封顶等于没写：跳过整簇，避免把无效工作点 */
-    long cur_cap = cap_with_cat(&g_pol[i], sup_cap_for(&g_pol[i]));
-    int skip_tier = 0;
-    if (!static_floor) {
-      for (int k = 0; k < g_govkn[lv][tier]; k++) {
-        if (!strcmp(g_govkv[lv][tier][k].param, "hispeed_freq") &&
-            cur_cap > 0 && g_govkv[lv][tier][k].val >= cur_cap) {
-          skip_tier = 1;
-          break;
-        }
-      }
-    }
-    if (skip_tier) continue;
     for (int k = 0; k < g_govkn[lv][tier]; k++) {
       char path[320];
       const char *param = g_govkv[lv][tier][k].param;
       long val = g_govkv[lv][tier][k].val;
-      if (static_floor && !strcmp(param, "hispeed_freq")) val = 0;
+      if (is_hispeed_param(param)) continue;   /* hispeed 统一在上面处理 */
       snprintf(path, sizeof path, "%s/%s/%s", g_pol[i].dir, gov, param);
       if (access(path, F_OK))
         snprintf(path, sizeof path, "%s/%s", g_pol[i].dir, param);
@@ -5190,58 +5374,13 @@ static void suppress_gov_apply(void) {
     if (read_file(gp, gov, sizeof gov)) continue;
     trim(gov);
     if (!gov[0] || is_vendor_gov(gov)) continue;
-    struct policy *rep = NULL;
-    long cur_cap = 0;
-    for (int j = 0; j < g_npol; j++)
-      if (g_pol[j].hw_max == rp->hw_max) {
-        rep = &g_pol[j];
-        cur_cap = sup_cap_for(rep);
-        break;
-      }
-    char sp[320];
-    long cur_max = 0, cur_min = 0;
-    snprintf(sp, sizeof sp, "%s/scaling_max_freq", rp->dir);
-    cur_max = read_num(sp);
-    snprintf(sp, sizeof sp, "%s/scaling_min_freq", rp->dir);
-    cur_min = read_num(sp);
-    int skip = 0;
-    if (!static_floor) {
-      for (int k = 0; k < g_govcln[lv][i]; k++) {
-        const char *param = g_govcl[lv][i][k].param;
-        long val = g_govcl[lv][i][k].val;
-        if (!strcmp(param, "hispeed_freq") &&
-            ((cur_cap > 0 && val >= cur_cap) ||
-             (cur_min > 0 && val < cur_min))) {
-          skip = 1;
-          break;
-        }
-      }
-    }
-    if (skip) continue;
     for (int k = 0; k < g_govcln[lv][i]; k++) {
       char path[320];
       const char *param = g_govcl[lv][i][k].param;
       long val = g_govcl[lv][i][k].val;
-      const char *node = param;
-      if (static_floor &&
-          (!strcmp(param, "hispeed_freq") || !strcmp(param, "hispeed_ratio"))) {
-        node = "hispeed_freq";
-        val = 0;
-      } else if (!strcmp(param, "hispeed_ratio")) {
-        node = "hispeed_freq";
-        long base = cur_max > 0 ? cur_max : cur_cap;
-        long r = hispeed_from_ratio(base, val);
-        if (r < 0) continue;
-        if (val > 0) {
-          if (!rep) continue;
-          r = snap_freq(rep, r);
-          if (r <= rep->hw_min) continue;  /* 落到硬件最低以下：跳过 */
-          if (cur_min > 0 && r < cur_min) continue; /* 低于当前下限：跳过 */
-        }
-        val = r;
-      }
-      snprintf(path, sizeof path, "%s/%s/%s", rp->dir, gov, node);
-      if (access(path, F_OK)) snprintf(path, sizeof path, "%s/%s", rp->dir, node);
+      if (is_hispeed_param(param)) continue;
+      snprintf(path, sizeof path, "%s/%s/%s", rp->dir, gov, param);
+      if (access(path, F_OK)) snprintf(path, sizeof path, "%s/%s", rp->dir, param);
       if (access(path, F_OK)) continue;
       if (read_num(path) == val) continue;
       if (!write_journaled(NODES_JOURNAL, path, val)) {
@@ -5254,11 +5393,11 @@ static void suppress_gov_apply(void) {
     }
   }
   if (n) {
-    /* 有的 ROM/perfd 会周期性重置 hispeed 等工作点；写入必须继续做 */
+    /* 有的 ROM/perfd 会周期性重置工作点；写入必须继续做 */
     long now = mono_sec();
     if (now - g_gov_log_at >= 60) {
       g_gov_log_at = now;
-      log("调速器工作点已应用（%d 个节点）", n);
+      log("调速器工作点已应用（%d 个节点；hispeed_load=%ld%%）", n, want_load);
     }
   }
 }
@@ -5270,19 +5409,26 @@ static void suppress_gov_restore(void) {
 
 /* 档位附加层：uclamp.max + cpuset + 分级 hispeed 一起随 g_sup_level 换。 */
 static int g_sup_extra_level = -1;
+/* 上次生效的风格：从省电/均衡切到轻量（或反向）时，要先把上一套附加层还原，
+   否则用户会看到"切成轻量了，但 uclamp/cpuset 还是省电那套"。 */
+static int g_sup_extra_style = -1;
 
 static void suppress_extra_restore(void) {
   suppress_uclamp_max_restore();
   cpuset_restore_all();
   suppress_gov_restore();
   g_sup_extra_level = -1;
+  g_sup_extra_style = -1;
 }
 
 static void suppress_extra_apply(void) {
   if (!suppress_on()) {
-    if (g_sup_extra_level >= 0) suppress_extra_restore();
+    if (g_sup_extra_level >= 0 || g_sup_extra_style >= 0) suppress_extra_restore();
     return;
   }
+  if (g_sup_extra_style >= 0 && g_sup_extra_style != cfg.sup_style)
+    suppress_extra_restore();
+  g_sup_extra_style = cfg.sup_style;
   int prof = sup_profile_level();
   if (g_sup_extra_level != prof) {
     suppress_uclamp_max_restore();
@@ -5291,6 +5437,9 @@ static void suppress_extra_apply(void) {
     suppress_gov_restore();
     g_sup_extra_level = prof;
   }
+  /* 轻量风格只保留"压封顶 + 静置档"这一层：uclamp / cpuset / 调速器
+     全部不写，等同于在厂商调度上面加了个天花板，不去改它的调参。 */
+  if (sup_light()) return;
   suppress_uclamp_max_apply();
   cpuset_apply_level(prof);
   suppress_gov_apply();
@@ -5446,31 +5595,208 @@ static void load_game_pkgs(void) {
   log("游戏名单已加载: %d 个包名", g_npkg);
 }
 
-/* ── 前台检测 v2（对齐 Kin v1.1b / 261129）──────────────────────────
- * Kin 的结论：守护进程内禁止执行 dumpsys。游戏全屏时 WindowManager 的
- * binder 会进 D 态，timeout 打不断、pclose 也回收不了，会把调用线程永久
- * 堵死。旧版这里的 `timeout 2 dumpsys window` 兜底正是这个隐患。
- * 现在前台只有三层来源，全部零 fork：
- *   ① 推送文件（App / 自动化脚本写入，默认 SF_DATADIR/topapp.txt）：
- *      mtime 在 FG_PUSH_TTL_MS 内即新鲜。新鲜推送绝对信任 —— 开小窗时
- *      top-app cpuset 会换成浮窗应用，拿 cpuset 二次校验反而判错。
- *   ② top-app cpuset 快路径：300ms 缓存，黑名单过滤。
- *   ③ last_good + 进程存活：扫 /proc/<pid>/cmdline，2s 缓存。
- */
+/* 抓一行里的前台包名。 */
+/* 没有 " u0" 的 ROM（部分 realme / ColorOS）也抓一次 */
+static int grab_pkg_relaxed(const char *line, char *out) {
+  const char *p = line;
+  while ((p = strchr(p, '/'))) {
+    const char *s = p;
+    while (s > line) {
+      char c = s[-1];
+      if (!(isalnum((unsigned char)c) || c == '.' || c == '_' || c == ':')) break;
+      s--;
+    }
+    size_t l = (size_t)(p - s);
+    if (l) {
+      for (size_t i = 0; i < l; i++)
+        if (s[i] == ':') { l = i; break; }   /* 分身/多开：剥掉 :process */
+      int dot = 0, ok = 1;
+      for (size_t i = 0; i < l; i++) {
+        char c = s[i];
+        if (c == '.') dot = 1;
+        if (!(isalnum((unsigned char)c) || c == '.' || c == '_')) { ok = 0; break; }
+      }
+      if (ok && dot && l >= 4 && l < PKG_LEN) {
+        memcpy(out, s, l);
+        out[l] = 0;
+        return 0;
+      }
+    }
+    p++;
+  }
+  return -1;
+}
 
-#define FG_PUSH_DEFAULT SF_DATADIR "/topapp.txt"
+static int grab_pkg(const char *line, char *out) {
+  const char *p = strstr(line, " u");
+  if (!p) return grab_pkg_relaxed(line, out);
+  p += 2; /* 越过 " u"，落在用户号上 */
+  if (!isdigit((unsigned char)*p)) return grab_pkg_relaxed(line, out);
+  while (isdigit((unsigned char)*p)) p++;
+  /* 有些 ROM 的窗口行是 u0a123（用户号 + app id），不是 u0。 */
+  if (*p == 'a') {
+    p++;
+    if (!isdigit((unsigned char)*p)) return grab_pkg_relaxed(line, out);
+    while (isdigit((unsigned char)*p)) p++;
+  }
+  if (*p != ' ') return grab_pkg_relaxed(line, out);
+  p++;
+  
+  size_t l = 0;
+  while (p[l] && p[l] != '/' && p[l] != ':') l++;
+  if (!p[l] || l >= PKG_LEN) return grab_pkg_relaxed(line, out);
+  /* 只接受包名允许的字符，杜绝把 Activity 路径或异常内容当成包名 */
+  for (size_t i = 0; i < l; i++) {
+    char c = p[i];
+    if (!(isalnum((unsigned char)c) || c == '.' || c == '_'))
+      return grab_pkg_relaxed(line, out);
+  }
+  memcpy(out, p, l);
+  out[l] = 0;
+  return 0;
+}
 
-/* ── 快路径缓存（top-app cpuset）── */
+/* 游戏助手/浮窗：ColorOS/realme 的风驰、游戏空间、游戏助手会把焦点抢到 */
+static int is_game_overlay(const char *p) {
+  return p && (strstr(p, "gamespace") || strstr(p, "gameassist") ||
+               strstr(p, "gameopt") || strstr(p, "gamecenter") ||
+               strstr(p, "oplus.games") || strstr(p, "coloros.games"));
+}
+
+static int is_game(const char *pkg);
+
+/* 从 dumpsys 输出流里取前台包名。 */
+static int fg_from_stream(FILE *f, char *out) {
+  char line[2048];
+  char focus[PKG_LEN] = {0}, app[PKG_LEN] = {0};
+  char resumed[PKG_LEN] = {0}, top[PKG_LEN] = {0};
+  char game[PKG_LEN] = {0};
+  int game_kind = 0;        /* 1 焦点 2 mFocusedApp 3 resumed 4 全屏栈顶 */
+  while (fgets(line, sizeof line, f)) {
+    int kind = 0;
+    if (strstr(line, "mCurrentFocus")) kind = 1;
+    else if (strstr(line, "mFocusedApp")) kind = 2;
+    else if (strstr(line, "mResumedActivity") ||
+             strstr(line, "topResumedActivity")) kind = 3;
+    else if (strstr(line, "mTopFullscreenOpaqueWindowState")) kind = 4;
+    if (!kind) continue;
+    char tmp[PKG_LEN] = {0};
+    if (grab_pkg(line, tmp)) continue;
+    /* 每一条窗口行都参与“游戏候选”判断：录屏/虚拟显示会把游戏放到 */
+    if (!game[0] && is_game(tmp) && !is_game_overlay(tmp)) {
+      snprintf(game, sizeof game, "%s", tmp);
+      game_kind = kind;
+    }
+    if (kind == 1 && !focus[0]) snprintf(focus, sizeof focus, "%s", tmp);
+    else if (kind == 2 && !app[0]) snprintf(app, sizeof app, "%s", tmp);
+    else if (kind == 3 && !resumed[0]) snprintf(resumed, sizeof resumed, "%s", tmp);
+    else if (kind == 4 && !top[0]) snprintf(top, sizeof top, "%s", tmp);
+  }
+
+  const char *pick = focus[0] ? focus
+                   : (app[0] ? app
+                   : (resumed[0] ? resumed : top));
+  /* 游戏白名单优先：任一窗口行命中游戏就认它作前台。
+     小窗、游戏助手、输入法浮窗抢焦点时，只看 pick 会判成"不在游戏"，
+     表现就是人在游戏里却还在限频。
+     例外：只从 mFocusedApp 认出来的游戏不改判——它记的是"最后一个被聚焦的
+     应用"，退回桌面后仍停在那款游戏上，单凭它改判会变成"没玩也在游戏"。 */
+  if (game[0] && (game_kind != 2 || !focus[0]))
+    pick = game;
+  else if (pick && game[0] && top[0] && is_game(top) && !is_game(pick))
+    pick = top;
+  /* 工具类浮窗在上面挡着时，优先用它下面真正的游戏，其次才是全屏窗口 */
+  if (pick && (!strcmp(pick, "com.omarea.vtools") ||
+               !strcmp(pick, "bin.mt.plus") ||
+               !strcmp(pick, "bin.mt.plus.canary"))) {
+    if (game[0]) pick = game;
+    else if (top[0]) pick = top;
+  }
+  /* 厂商游戏助手/风驰浮窗抢焦点时，改看它下面的游戏进程 */
+  if (pick && is_game_overlay(pick)) {
+    if (game[0]) pick = game;
+    else if (app[0] && !is_game_overlay(app)) pick = app;
+    else if (top[0] && !is_game_overlay(top)) pick = top;
+    else if (resumed[0] && !is_game_overlay(resumed)) pick = resumed;
+  }
+  if (!pick || !pick[0]) return -1;
+  snprintf(out, PKG_LEN, "%s", pick);
+  return 0;
+}
+
+/* 取前台包名。dumpsys 会卡，套 timeout，否则 pclose 一直等。 */
+static int foreground_pkg(char *out) {
+  FILE *f = popen("timeout 2 dumpsys window 2>/dev/null", "r");
+  if (!f) return -1;
+  int rc = fg_from_stream(f, out);
+  pclose(f);
+  return rc;
+}
+
+/* 前台探测节流 */
+#define FG_PIDS_MAX 64
+#define FG_FORCE_S  60   /* 集合一直不变也每 60 秒强探一次（防同进程内切焦点） */
+#define FG_FAIL_S   10   /* 探失败后 10 秒内不重复砸 dumpsys */
+
+/* 可观测性：每拍一次 tick，只有真的跑了 dumpsys 才 +1。 */
+static long g_tick_n;
+static long g_fg_probe_n;
+static long g_fg_pids[FG_PIDS_MAX];
+static int  g_fg_npid;
+static char g_fg_cache[PKG_LEN];
+static int  g_fg_cache_ok;
+static long g_fg_probed_at;
+
+/* 纯函数：空格/换行分隔的 PID 列表 → 升序数组。返回个数。单测直接喂字符串。 */
+static int parse_pid_list(char *b, long *out, int max) {
+  int c = 0;
+  for (char *p = b; *p && c < max; ) {
+    while (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') p++;
+    if (!*p) break;
+    char *end = NULL;
+    long v = strtol(p, &end, 10);
+    if (end == p) break;
+    if (v > 0) out[c++] = v;
+    p = end;
+  }
+  for (int i = 1; i < c; i++) {
+    long k = out[i];
+    int j = i - 1;
+    while (j >= 0 && out[j] > k) { out[j + 1] = out[j]; j--; }
+    out[j + 1] = k;
+  }
+  return c;
+}
+
+/* 读 top-app 的 PID 集合。返回个数；-1 = 读不到（调用处回落到每拍探测）。 */
+static int topapp_pids(long *out, int max) {
+  int fd = open("/dev/cpuset/top-app/cgroup.procs", O_RDONLY);
+  if (fd < 0) return -1;
+  static char b[2048];
+  ssize_t n = read(fd, b, sizeof b - 1);
+  close(fd);
+  if (n <= 0) return -1;
+  b[n] = 0;
+  return parse_pid_list(b, out, max);
+}
+
+static int same_pids(const long *a, int na, const long *b, int nb) {
+  if (na != nb) return 0;
+  for (int i = 0; i < na; i++)
+    if (a[i] != b[i]) return 0;
+  return 1;
+}
+
+/* ── 前台快路径：1:1 Kin Utils::getTopAppFast ──
+   top-app cpuset 的 cgroup.procs（优）→ tasks → /proc/<pid>/cmdline，
+   剥掉 ":xxx" 子进程后缀；300ms 缓存（空结果也缓存，避免扫描风暴）。
+   不 fork、不 dumpsys，是 Kin 在 auto 模式下的标准前台来源。 */
 static char g_fast_pkg[PKG_LEN];
 static long g_fast_ms;
 static int  g_fast_ready;
 static char g_last_good[PKG_LEN];
+static int  g_fast_black;
 static long g_last_good_ms;
-/* 可观测性：tick 计数与前台探测次数（status 的 tick=/fgprobe=） */
-static long g_tick_n;
-static long g_fg_probe_n;
-/* 本拍前台的来源：push / push_black / cpuset / last_good / none */
-static const char *g_fg_src = "none";
 
 static int fg_valid_pkg(const char *p) {
   if (!p || !*p || strlen(p) > 255) return 0;
@@ -5491,24 +5817,29 @@ static int fg_blacklisted(const char *p) {
     "com.google.android.apps.nexuslauncher", "com.bbk.launcher2",
     "com.huawei.android.launcher", "com.sec.android.app.launcher",
     "com.coloros.launcher", "com.realme.launcher",
+    /* OPPO 的"内容直达"等系统服务会挂一个窗口抢焦点，它不是前台应用，
+       认它会让我们以为用户还停在那个服务上，分应用档位全失效。 */
+    "com.coloros.colordirectservice", "com.coloros.assistantscreen",
+    "com.oplus.eyeprotect", "com.coloros.safecenter",
   };
   for (size_t i = 0; i < sizeof exact / sizeof *exact; i++)
     if (!strcmp(p, exact[i])) return 1;
   if (strstr(p, "launcher")) return 1;      /* 各种桌面 */
   if (strstr(p, "inputmethod")) return 1;
-  if (strstr(p, "input_")) return 1;        /* com.baidu.input_huawei 这类 */
   if (strstr(p, "accessibility")) return 1; /* 无障碍服务常驻 top-app，不是前台 */
   if (strstr(p, "ttsengine")) return 1;
   return 0;
 }
 
 /* 扫一遍 top-app，返回最像前台的包；want != NULL 时额外报告它是否还在 top-app。 */
-static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *want) {
+static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *want,
+                           int *saw_black) {
   static const char *paths[] = {
     "/dev/cpuset/top-app/cgroup.procs",
     "/dev/cpuset/top-app/tasks",
   };
   if (want_found) *want_found = 0;
+  if (saw_black) *saw_black = 0;
   if (best && bn) best[0] = 0;
   for (size_t pi = 0; pi < sizeof paths / sizeof *paths; pi++) {
     int fd = open(paths[pi], O_RDONLY);
@@ -5535,7 +5866,10 @@ static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *w
       if (!fg_valid_pkg(cmd)) continue;
       if (want && !strcmp(cmd, want) && want_found) *want_found = 1;
       /* Kin：best = cmd（后面的覆盖前面的），黑名单只在选出结果后判 */
-      if (fg_blacklisted(cmd)) continue;
+      if (fg_blacklisted(cmd)) {
+        if (saw_black) *saw_black = 1;
+        continue;
+      }
       if (best && bn) snprintf(best, bn, "%s", cmd);
     }
     if (best && best[0]) return 0;
@@ -5543,206 +5877,149 @@ static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *w
   return best && best[0] ? 0 : -1;
 }
 
-/* PROBE_CADENCE=0 时 cpuset 也每拍强扫（旧语义）；1 = 300ms 节流 */
-static long fg_fast_ttl_ms(void) {
-  return cfg.probe_cadence ? 300 : 0;
-}
-
-/* 300ms 缓存的 cpuset 快路径；拿不到返回 -1（并缓存空结果）。 */
+/* 300ms 缓存的快路径；拿不到返回 -1（并缓存空结果）。 */
 static int fg_top_app_fast(char *out, size_t n) {
   long now = mono_ms();
-  if (g_fast_ready && now - g_fast_ms < fg_fast_ttl_ms()) {
+  if (g_fast_ready && now - g_fast_ms < 300) {
     if (!g_fast_pkg[0]) return -1;
     snprintf(out, n, "%s", g_fast_pkg);
     return 0;
   }
   g_fast_ready = 1;
   g_fast_ms = now;
-  if (fg_scan_top_app(g_fast_pkg, sizeof g_fast_pkg, NULL, NULL)) {
+  int black = 0;
+  if (fg_scan_top_app(g_fast_pkg, sizeof g_fast_pkg, NULL, NULL, &black)) {
     g_fast_pkg[0] = 0;
+    g_fast_black = black;      /* 只有桌面/输入法：别再去 dumpsys */
     return -1;
   }
+  g_fast_black = 0;
   snprintf(out, n, "%s", g_fast_pkg);
   return 0;
 }
 
-/* ── 进程存活（对齐 Kin PresenceCache，2s 缓存）──
- * 扫 /proc/<pid>/cmdline，主进程或 :子进程任一命中即算在跑。
- * 游戏粘滞与 last_good 兜底都靠它，全程不 fork。 */
-#define FG_RUN_TTL_MS 2000
-static char g_run_pkg[PKG_LEN];
-static int  g_run_val, g_run_ok;
-static long g_run_ms;
+/* 无障碍服务写进来的前台包名（App 侧 GameWatchService）。
+ *
+ * 为什么需要这条路：厂商 ROM 上 top-app cpuset 和 dumpsys 都可能拿不到真正的
+ * 前台包。实测某台机器在游戏里一直报 com.android.incallui（通话界面的包名），
+ * 于是"游戏在前台"永远不成立，游戏里也照常封顶。
+ * 无障碍的 TYPE_WINDOW_STATE_CHANGED 带的就是系统认的窗口包名，最可靠。
+ *
+ * 协议：App 把包名写成一行，每次切窗口重写；服务在连上时每 20 秒刷一次 mtime
+ * 当心跳。守护只读、不写；超过 TTL 没更新就认为服务被关了，回退原有探测。
+ */
+#define FG_ACC_FILE "/data/user/0/com.mess1on.socfreqcap/files/fg_acc"
+#define FG_ACC_TTL_S 90
+static char g_fg_src[8] = "sys";
 
-static int fg_pkg_running_scan(const char *pkg) {
-  DIR *d = opendir("/proc");
-  if (!d) return 0;
-  struct dirent *e;
-  char cmd[256];
-  int found = 0;
-  while (!found && (e = readdir(d)) != NULL) {
-    if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-    int numeric = 1;
-    for (const char *p = e->d_name; *p; p++)
-      if (*p < '0' || *p > '9') { numeric = 0; break; }
-    if (!numeric) continue;
-    char cp[80];
-    snprintf(cp, sizeof cp, "/proc/%s/cmdline", e->d_name);
-    int fd = open(cp, O_RDONLY);
-    if (fd < 0) continue;
-    ssize_t n = read(fd, cmd, sizeof cmd - 1);
-    close(fd);
-    if (n <= 0) continue;
-    cmd[n] = 0;
-    /* 自检/脚本进程的 cmdline 可能是 "./x" 或绝对路径：剥到 basename 再比。
-       真机应用进程就是裸包名，这一步对线上无影响。 */
-    char *base = strrchr(cmd, '/');
-    if (base && base[1]) memmove(cmd, base + 1, strlen(base + 1) + 1);
-    char *colon = strchr(cmd, ':');
-    if (colon) *colon = 0;
-    if (!strcmp(cmd, pkg)) found = 1;
-  }
-  closedir(d);
-  return found;
-}
-
-static int fg_pkg_running(const char *pkg) {
-  if (!pkg || !*pkg) return 0;
-  long now = mono_ms();
-  if (g_run_ok && !strcmp(g_run_pkg, pkg) && now - g_run_ms < FG_RUN_TTL_MS)
-    return g_run_val;
-  int v = fg_pkg_running_scan(pkg);
-  snprintf(g_run_pkg, sizeof g_run_pkg, "%s", pkg);
-  g_run_val = v;
-  g_run_ms = now;
-  g_run_ok = 1;
-  return v;
-}
-
-/* 包名是否仍在 top-app cpuset：小窗/分屏/浮窗盖住游戏时，前台包名已经
-   换成浮窗应用，但游戏进程通常仍留在 top-app —— 游戏粘滞用它兜底。 */
-static int fg_pkg_in_top_app(const char *pkg) {
-  if (!pkg || !*pkg) return 0;
-  char tmp[PKG_LEN];
-  int found = 0;
-  fg_scan_top_app(tmp, sizeof tmp, &found, pkg);
-  return found;
-}
-
-/* ── 推送文件通道 ──
- * 用 mtime 判新鲜：写入端（App / 脚本）每次写都会刷新 mtime，心跳写也传
- * 保鲜；停止推送后超过 FG_PUSH_TTL_MS 自动失效，不需要 inotify。
- * 内容不变也保鲜（对齐 Kin「同值重推只保鲜不唤醒」）。 */
-static char g_push_last[PKG_LEN];
-
-static int fg_push_read(char *out) {
-  if (!cfg.fg_push) return 0;
-  const char *path = cfg.fg_push_file[0] ? cfg.fg_push_file : FG_PUSH_DEFAULT;
+static int fg_from_app(char *out, size_t n) {
+  if (!cfg.fg_acc) return -1;
   struct stat st;
-  if (stat(path, &st) || !S_ISREG(st.st_mode)) return 0;
-  struct timespec nowts;
-  if (clock_gettime(CLOCK_REALTIME, &nowts)) return 0;
-  long age_ms = (long)(nowts.tv_sec - st.st_mtim.tv_sec) * 1000L +
-                (long)(nowts.tv_nsec - st.st_mtim.tv_nsec) / 1000000L;
-  if (age_ms < 0) age_ms = 0;
-  if (age_ms > cfg.fg_push_ttl_ms) return 0;
-  char buf[PKG_LEN];
-  FILE *f = fopen(path, "r");
-  if (!f) return 0;
-  char *r = fgets(buf, sizeof buf, f);
+  if (stat(FG_ACC_FILE, &st) != 0) return -1;
+  long now = (long)time(NULL);
+  if (st.st_mtime <= 0 || now - (long)st.st_mtime > FG_ACC_TTL_S) return -1;
+  FILE *f = fopen(FG_ACC_FILE, "r");
+  if (!f) return -1;
+  char buf[128] = {0};
+  size_t r = fread(buf, 1, sizeof buf - 1, f);
   fclose(f);
-  if (!r) return 0;
-  trim(buf);
-  /* 行内只允许出现一个包名：多行/带参数一律当非法 */
-  if (!fg_valid_pkg(buf)) return 0;
-  if (strcmp(buf, g_push_last)) {
-    snprintf(g_push_last, sizeof g_push_last, "%s", buf);
-    log("前台推送: %s", buf);
-  }
-  snprintf(out, PKG_LEN, "%s", buf);
-  return 1;
+  if (!r) return -1;
+  char *nl = strchr(buf, '\n');
+  if (nl) *nl = 0;
+  if (!fg_valid_pkg(buf)) return -1;
+  snprintf(out, n, "%s", buf);
+  return 0;
 }
 
-/* last_good 兜底窗口：至少覆盖一个巡检周期（常态 INTERVAL / 智能 2s），
-   否则 cpuset 偶发读空时下一拍就接不上。0 = 关。 */
-static int fg_lastgood_ms(void) {
-  if (cfg.fg_lastgood_s <= 0) return 0;
-  int tick = cfg.strategy == 1 ? kSmartTickSec
-                               : (cfg.interval > 0 ? cfg.interval : 5);
-  int need = tick + 1;
-  if (cfg.fg_lastgood_s > need) need = cfg.fg_lastgood_s;
-  return need * 1000;
-}
-
-static void fg_note_good(const char *pkg) {
-  if (!pkg || !*pkg) return;
-  snprintf(g_last_good, sizeof g_last_good, "%s", pkg);
-  g_last_good_ms = mono_ms();
-}
-
-/* 带节流的前台探测。0 = 拿到包名，-1 = 没有（桌面 / 熄屏 / 读不到）。
-   全程不 fork：只有 /proc 与 /dev/cpuset 的读写。 */
+/* 带节流的前台探测。语义与 foreground_pkg 相同：0 = 拿到包名，-1 = 没拿到。 */
 static int foreground_pkg_throttled_ex(char *out, int force) {
-  (void)force;   /* 旧版事件驱动强探 dumpsys 的语义已无对象，保留形参兼容调用 */
-  out[0] = 0;
-  g_fg_src = "none";
-
-  /* ① 推送文件 = 绝对最高优先级 */
-  char pushed[PKG_LEN];
-  if (fg_push_read(pushed)) {
-    if (!fg_blacklisted(pushed)) {
-      snprintf(out, PKG_LEN, "%s", pushed);
-      fg_note_good(pushed);
-      g_fg_src = "push";
+  /* 0) 无障碍给的前台包名优先：它是系统直接给的窗口包名，
+        比 top-app cpuset 更接近"用户看到的那个界面"。300ms 缓存，
+        避免每个快拍都 fopen 一次。 */
+  {
+    static char c_pkg[PKG_LEN];
+    static long c_ms;
+    static int c_ok = -1;
+    long t = mono_ms();
+    if (c_ok < 0 || t - c_ms >= 300) {
+      c_ok = (fg_from_app(c_pkg, sizeof c_pkg) == 0) ? 1 : 0;
+      c_ms = t;
+    }
+    if (c_ok) {
+      snprintf(out, PKG_LEN, "%s", c_pkg);
+      snprintf(g_fg_src, sizeof g_fg_src, "acc");
       return 0;
     }
-    /* 推送是黑名单（桌面 / 输入法）：游戏全屏时推送端可能误写 launcher。
-       只有「游戏进程仍在 top-app」才把它顶回来，否则按真桌面处理。
-       这里【不】回退到普通 cpuset 扫描 —— 否则会捞到小窗/后台残留，
-       游戏一退就来回跳。 */
-    if (g_game[0] && cfg.fg_sticky && fg_pkg_in_top_app(g_game)) {
-      snprintf(out, PKG_LEN, "%s", g_game);
-      g_fg_src = "push_black_game";
-      return 0;
-    }
-    g_fg_src = "push_black";
-    return -1;
+    snprintf(g_fg_src, sizeof g_fg_src, "sys");
   }
-
-  /* ② top-app cpuset 快路径 */
-  char fast[PKG_LEN];
-  if (fg_top_app_fast(fast, sizeof fast) == 0 && fast[0]) {
-    snprintf(out, PKG_LEN, "%s", fast);
-    fg_note_good(fast);
-    g_fg_src = "cpuset";
+  /* 1:1 Kin：优先 top-app cpuset 快路径（300ms 缓存、不 fork）；
+     黑名单（桌面/输入法/systemui）→ 用 2s 内的 last_good；都没有才退回 dumpsys。 */
+  {
+    char fast[PKG_LEN];
+    int fr = fg_top_app_fast(fast, sizeof fast);
+    if (fr != 0 && g_fast_black) {
+      out[0] = 0;
+      return -1;                     /* 前台是桌面/输入法：按"没有前台应用"处理 */
+    }
+    if (fr == 0 && fast[0]) {
+      snprintf(out, PKG_LEN, "%s", fast);
+      snprintf(g_last_good, sizeof g_last_good, "%s", fast);
+      g_last_good_ms = mono_ms();
+      return 0;
+    }
+    long now = mono_ms();
+    if (g_last_good[0] && g_last_good_ms > 0 && now - g_last_good_ms < 2000) {
+      int in_top = 0;
+      char tmp[PKG_LEN];
+      fg_scan_top_app(tmp, sizeof tmp, &in_top, g_last_good, NULL);
+      if (in_top) {                       /* 小窗盖住游戏时游戏仍在 top-app */
+        snprintf(out, PKG_LEN, "%s", g_last_good);
+        return 0;
+      }
+    }
+  }
+  long pids[FG_PIDS_MAX];
+  int np = topapp_pids(pids, FG_PIDS_MAX);
+  long now = mono_sec();
+  int changed = 1;
+  if (np >= 0) {
+    changed = !same_pids(pids, np, g_fg_pids, g_fg_npid);
+    for (int i = 0; i < np; i++) g_fg_pids[i] = pids[i];
+    g_fg_npid = np;
+  }
+  long ttl = g_fg_cache_ok ? FG_FORCE_S : FG_FAIL_S;
+  if (!force && !changed && g_fg_probed_at > 0 && now - g_fg_probed_at < ttl) {
+    if (!g_fg_cache_ok) return -1;      /* 上一拍也没探到：别每拍都砸一次 */
+    snprintf(out, PKG_LEN, "%s", g_fg_cache);
     return 0;
   }
+  int rc = foreground_pkg(out);
   g_fg_probe_n++;
-
-  /* ③ last_good + 进程存活：cpuset 偶发读空或被黑名单占满时，上一拍的
-        前台进程还活着就继续用，避免状态机在两拍之间抖动。 */
-  int lg = fg_lastgood_ms();
-  if (lg > 0 && g_last_good[0] && mono_ms() - g_last_good_ms < lg &&
-      fg_pkg_running(g_last_good)) {
-    snprintf(out, PKG_LEN, "%s", g_last_good);
-    g_fg_src = "last_good";
-    return 0;
+  g_fg_probed_at = now ? now : 1;
+  if (rc == 0) {
+    snprintf(g_fg_cache, sizeof g_fg_cache, "%s", out);
+    g_fg_cache_ok = 1;
+  } else {
+    g_fg_cache[0] = 0;
+    g_fg_cache_ok = 0;
   }
-  return -1;
+  return rc;
 }
 
 static int foreground_pkg_throttled(char *out) {
   return foreground_pkg_throttled_ex(out, 0);
 }
 
-/* 游戏粘滞判定（Kin v1.1b 思路，收敛到 top-app）：
-   小窗/分屏盖住游戏时 cpuset 的前台包名已经不是游戏，但游戏进程仍在
-   top-app —— 此时维持游戏态，避免小窗一开就收回交权。
-   进程退出或真回桌面（被移出 top-app）才交还，防止游戏后台挂着永不解锁。 */
-static int fg_sticky_hold(const char *game_pkg, int game_seen) {
-  if (game_seen) return 0;
-  if (!cfg.fg_sticky || !game_pkg || !*game_pkg) return 0;
-  return fg_pkg_in_top_app(game_pkg);
+/* 多窗口扫描 TTL（ASB V64 / Kin ProbeCadence）：重载或 GPU/CPU 已起来 8s，
+   中等活动 25s，安静 120s。省掉的是"游戏不是顶层包时才用得上"的那次 fork。 */
+static int multi_window_ttl_s(void) {
+  if (!cfg.probe_cadence) return 0;          /* 0 = 每次强制探测（旧行为） */
+  int gpu = gpu_busy_pct();
+  int cpu = g_cpu_overall;
+  if (g_sm.fsm >= SMART_HEAVY) return 8;
+  if ((gpu >= 50) || (cpu >= 50)) return 8;
+  if ((gpu >= 25) || (cpu >= 30)) return 25;
+  return 120;
 }
 
 /* 包名比较：忽略进程后缀（:xxx）。部分游戏的前台窗口报的是 */
@@ -6168,22 +6445,17 @@ static void gpu_patrol(void) {
 
 /* 动态封顶（持续负载驱动的三档天花板） */
 #define SUP_FALL       20    /* busy<20：计入降档 */
-#define SUP_MIN_TICKS  5     /* 到地板且低载，连续这么多拍才压下限 */
-#define SUP_RELEASE_FLOOR 60 /* 地板→中间：busy 连续过线才放 */
 #define SUP_RELEASE_MID   75 /* 中间→最优解：要求更高，避免两级连跳 */
-#define SUP_STATIC_TICKS   3
-#define SUP_LEVEL_HOLD_S   6 /* 换档后先稳这么久，再允许继续升/降 */
-#define SUP_STATIC_HZ  960000L /* 省电风格静置上限：对齐到真实频点 */
-/* 风格参数（SUP_STYLE）：均衡 = 地板 80%、中间 90%；省电 = 地板 960MHz */
-static int sup_floor(void)      { return cfg.sup_style ? 70 : 80; }
-static int sup_mid(void)        { return cfg.sup_style ? 85 : 90; }
-static int sup_fall_ticks(void) { return cfg.sup_style ? 2 : 3; }
+#define SUP_LEVEL_HOLD_S  20 /* 换档后先稳这么久，再允许继续升/降。
+                                  * 6 秒会让档位在阈值附近来回跳，每跳一次重写 max，
+                                  * walt 一被写就顶到帽上——表现就是 cpu 一直贴在封顶值。 */
+/* 风格参数（SUP_STYLE）：均衡中间档 90%，省电 85% */
+static int sup_mid(void)        { return sup_power() ? 85 : 90; }
+static int sup_fall_ticks(void) { return sup_power() ? 2 : 3; }
 
 static int g_sup_fall_n;    /* 连续低载计数 */
 static int g_sup_up_n;      /* 连续高载计数：2 拍才放一档，滤掉滑动抖动 */
-static int g_sup_min_n;     /* 到底后连续空闲计数 */
-static int g_sup_min_on;    /* 下限已压 */
-static int g_sup_floor_busy_n; /* 连续高载计数（地板要求更久） */
+static int g_sup_release_n; /* 连续高载计数：连续过线才放档 */
 static long g_sup_level_at; /* 当前档位进入时刻，换档后先稳住 */
 static int g_sup_last_busy = -1; /* 最近一次压制负载样本，仅 status 诊断用 */
 static int g_sup_chg_pause; /* 插电暂停中（插电不封顶策略） */
@@ -6191,6 +6463,8 @@ static long g_sup_reapply_at; /* 上次补写 boost/uclamp 的时刻 */
 /* 内核钳制记忆：写 max 被夹回（目标低于该簇实际下限）时记住回读值 */
 static long g_sup_stuck[MAX_POLICY];
 static long g_sup_stuck_at[MAX_POLICY];
+
+static int sup_floor(void) { return sup_power() ? 70 : 75; }
 
 static int sup_pct(void) {
   if (g_sup_level == SUP_FLOOR_LV) return sup_floor();
@@ -6200,32 +6474,26 @@ static int sup_pct(void) {
 
 /* 附加层（uclamp.max / cpuset / hispeed）用哪一档 */
 static int sup_profile_level(void) {
-  if (!cfg.sup_style) return g_sup_level;
-  return g_sup_level <= SUP_OPT ? SUP_MID_LV : SUP_FLOOR_LV;
-}
-
-/* 省电风格的“静置地板”：不是 cap 的 70%，而是绝对 960MHz 起步 */
-static long sup_static_floor_for(const struct policy *p) {
-  long f = SUP_STATIC_HZ;
-  if (p->hw_min > f) f = p->hw_min;
-  if (p->cap > 0 && f > p->cap) f = p->cap;
-  f = snap_up_freq(p, f);
-  if (f <= 0) f = p->cap;
-  return cap_floor_apply(p, f);
+  /* 省电风格连最优解也用中间档的 uclamp，避免一开就顶满 */
+  if (sup_power()) return SUP_MID_LV;
+  return g_sup_level == SUP_MID_LV ? SUP_MID_LV : SUP_OPT;
 }
 
 static long sup_cap_for(const struct policy *p) {
   if (g_sup_level <= SUP_OPT) return p->cap;
-  /* BIG 不跟动态地板：降到下一档后常常正好等于内核下限，
-     min/max 一起钉死，反而既卡又费电。 */
-  if (g_sup_level == SUP_FLOOR_LV && (p->tier & 3) == 0) return p->cap;
-  if (cfg.sup_style && g_sup_level == SUP_FLOOR_LV)
-    return sup_static_floor_for(p);
+  /* 静置档：超大核压到硬件最低。V2.2 只对 SM8750/8850 这么做，
+     但这套逻辑对任何 SoC 都成立——静置时没有前台重活，超大核留着也是空转。
+     中间档不动超大核，避免所有机型一开压制就掉爆发。 */
+  /* 静置档给超大核压到上限的 35%：压到 hw_min 会和下限重合（min==max），
+     表现就是"cpumax 锁死在最低"，又卡又费电。留出活动区间。 */
+  if (g_sup_level == SUP_FLOOR_LV && (p->tier & 3) == 0) {
+    long w = p->cap * 35 / 100;
+    if (p->hw_min > 0 && w < p->hw_min * 2) w = p->hw_min * 2;
+    return cap_floor_apply(p, snap_freq(p, w));
+  }
   long want = p->cap * sup_pct() / 100;
   if (p->hw_min > 0 && want < p->hw_min) want = p->hw_min;
-  /* 地板是“不低于”的下限，吸附要向上；向下取会把 80% 白丢一整档。 */
-  return cap_floor_apply(p, g_sup_level == SUP_FLOOR_LV
-                                ? snap_up_freq(p, want) : snap_freq(p, want));
+  return cap_floor_apply(p, snap_freq(p, want));
 }
 
 /* 用户设的进阶最低频；0 = 没设，返回 0。目标夹在 hw_min 与当前封顶之间 */
@@ -6399,51 +6667,14 @@ static void cpu_min_restore_user(void) {
 
 static void floor_commit(int i, long target, int soft, long now);
 
-static void sup_min_clamp(int on) {
-  for (int i = 0; i < g_npol; i++) {
-    if (g_pol[i].hw_min <= 0) continue;
-    char path[256];
-    /* 用户设了最低频就用用户的；没有再跟随硬件最低。 */
-    long target = min_floor_for(&g_pol[i]);
-    if (target <= 0) continue;
-    snprintf(path, sizeof path, "%s/scaling_min_freq", g_pol[i].dir);
-    if (on) {
-      /* 静置帽可能低于用户最低频或平台下限；下限先让路，
-         否则 min > max 会让封顶写入被内核直接拒绝。 */
-      long cap = cap_with_cat(&g_pol[i], sup_cap_for(&g_pol[i]));
-      if (cap > 0) {
-        long wf = window_floor(&g_pol[i], cap);
-        if (wf > 0 && target > wf) target = wf;
-        if (target > cap) target = cap;
-      }
-      /* 压制期间只保留这一条下限请求，避免旧 USER/FSM 请求把下限再抬上去 */
-      floor_req_clear(i);
-      floor_req_set(i, FLOOR_SUP, target);
-      long pick = floor_pick(&g_pol[i], i);
-      long cur = read_num(path);
-      if (cur <= 0) continue;
-      if (cur != pick) floor_commit(i, pick, 0, mono_sec());
-      if (read_num(path) == pick) g_sup_min_on = 1;
-      /* 下限已放松，因 min>max 留下的"写不进"退避要立刻作废。 */
-      g_sup_stuck[i] = 0;
-    } else if (g_sup_min_on) {
-      floor_req_set(i, FLOOR_SUP, 0);
-      boost_restore_path(path);
-    }
-  }
-  if (!on) g_sup_min_on = 0;
-}
-
-/* 退出压制——只清标志与还原下限，不动天花板 */
+/* 退出压制，只清标志与还原下限，不动天花板 */
 static void sup_cancel(void) {
   g_sup_level = 0;
   g_sup_fall_n = 0;
   g_sup_up_n = 0;
-  g_sup_min_n = 0;
-  g_sup_floor_busy_n = 0;
+  g_sup_release_n = 0;
   g_sup_level_at = 0;
   g_sup_reapply_at = 0;
-  if (g_sup_min_on) sup_min_clamp(0);
 }
 
 /* 退出压制并回到生效封顶：留在常态的暂停点（熄屏、配置关闭）用。 */
@@ -6452,8 +6683,12 @@ static void sup_exit(void) {
   suppress_boost_restore();
   suppress_smooth_restore();
   suppress_gov_restore();
-  suppress_uclamp_restore();
-  suppress_extra_restore();
+  /* 归零档（最优解）仍然在压制态里，只是没有硬封顶：这时把 uclamp 还原成 max
+     等于白设。真正的退出（游戏/充电/暂停/卸载）才还原。 */
+  if (!(suppress_on() && g_sup_level == SUP_OPT)) {
+    suppress_uclamp_restore();
+    suppress_extra_restore();
+  }
   for (int i = 0; i < g_npol; i++) {
     char path[256];
     long want = cap_with_cat(&g_pol[i], g_pol[i].cap);
@@ -6489,18 +6724,15 @@ static void suppress_tick(void) {
   int i;
   if (g_sup_level_at == 0) g_sup_level_at = nows;
   int stable = nows - g_sup_level_at >= SUP_LEVEL_HOLD_S;
-  int static_floor = cfg.sup_style && g_sup_level == SUP_FLOOR_LV;
   if (g_sup_level >= SUP_MID_LV) {
-    int release_busy = static_floor ? SUP_RELEASE_FLOOR : SUP_RELEASE_MID;
-    if (stable && busy >= release_busy) {
-      if (g_sup_floor_busy_n < 5) g_sup_floor_busy_n++;
+    if (stable && busy >= SUP_RELEASE_MID) {
+      if (g_sup_release_n < 5) g_sup_release_n++;
     } else {
-      g_sup_floor_busy_n = 0;
+      g_sup_release_n = 0;
     }
-    hungry = g_sup_floor_busy_n >=
-             (static_floor ? SUP_STATIC_TICKS : 2);
+    hungry = g_sup_release_n >= 2;
   } else {
-    g_sup_floor_busy_n = 0;
+    g_sup_release_n = 0;
   }
   if (hungry) {
     /* 连续高载才放一档：单次滑动/切屏的瞬时顶帽不把天花板拉回满频。 */
@@ -6510,48 +6742,31 @@ static void suppress_tick(void) {
       if (g_sup_level == SUP_FLOOR_LV) {
         g_sup_level = SUP_MID_LV;
         g_sup_level_at = nows;
-        g_sup_floor_busy_n = 0;
-        log("动态封顶：持续高载，先放到 %d%%", sup_pct());
+        g_sup_release_n = 0;
+        log("动态封顶：活动恢复，回到 %d%%", sup_pct());
       } else if (g_sup_level == SUP_MID_LV) {
         g_sup_level = SUP_OPT;
         g_sup_level_at = nows;
-        g_sup_floor_busy_n = 0;
+        g_sup_release_n = 0;
         log("动态封顶：持续高载，放开到最优解");
       }
       g_sup_up_n = 0;
     }
     g_sup_fall_n = 0;
-    g_sup_min_n = 0;
-    if (g_sup_min_on) {
-      sup_min_clamp(0);
-      log("动态封顶：活动恢复，下限还原");
-    }
   } else if (busy < SUP_FALL) {
     g_sup_up_n = 0;
-    /* 无饥饿且占用低：先连续 N 拍降到中间档，再连续 N 拍降到地板。 */
+    /* 无饥饿且占用低：连续 N 拍收到中间档 */
     if (g_sup_fall_n < sup_fall_ticks()) g_sup_fall_n++;
-    else if (g_sup_level == SUP_OPT) {
+    else if (g_sup_level == SUP_OPT && stable) {
       g_sup_level = SUP_MID_LV;
       g_sup_level_at = nows;
       g_sup_fall_n = 0;
-      log("动态封顶：持续低载，先收到 %d%%", sup_pct());
-    } else if (g_sup_level == SUP_MID_LV) {
+      log("动态封顶：持续低载，收到 %d%%", sup_pct());
+    } else if (g_sup_level == SUP_MID_LV && stable) {
       g_sup_level = SUP_FLOOR_LV;
       g_sup_level_at = nows;
-      g_sup_floor_busy_n = 0;
       g_sup_fall_n = 0;
-      if (cfg.sup_style)
-        log("动态封顶：持续低载，收到静置档 960MHz");
-      else
-        log("动态封顶：持续低载，收到地板 %d%%", sup_pct());
-    }
-    /* 到地板且低载：压下限（抖音这类静置场景的空闲大头）。 */
-    if (g_sup_level == SUP_FLOOR_LV) {
-      if (g_sup_min_n < SUP_MIN_TICKS) g_sup_min_n++;
-      else if (!g_sup_min_on) {
-        sup_min_clamp(1);
-        log("动态封顶：静置空闲，下限压到硬件最低");
-      }
+      log("动态封顶：仍然低载，收到静置档 %d%%", sup_pct());
     }
   } else {
     /* 负载在释放线以下：保持当前档不升不降 */
@@ -6650,7 +6865,7 @@ static long uptime_sec(void) {
   return u <= 0 ? -1 : (long)u;
 }
 
-/* 屏幕是否亮着。只在 SCREEN_UNCAP=1 时才被调用 —— */
+/* 屏幕是否亮着。只在 SCREEN_UNCAP=1 时才被调用，*/
 static int screen_awake(void) {
   FILE *f = popen("timeout 2 dumpsys power 2>/dev/null | grep -m1 mWakefulness", "r");
   if (!f) return 1;
@@ -7125,12 +7340,358 @@ static void walt_follow_apply(void) {
   }
 }
 
+/* ── 辅助调速器 ─────────────────────────────────────────────
+ *
+ * 思路来自 Scene 的 Limiter：内核自带的调速器在某些场景下要么太激进、要么太钝，
+ * 这里用用户态按"实际负载 + 固定余量"自己算一个上限，直接写 scaling_max_freq。
+ *
+ *   next = 当前频率 × 负载 + 余量
+ *
+ * 余量是固定的（不是百分比），所以低频时余量占比大、高频时占比小，
+ * 天然形成"低频敢降、高频收着"的效果，这一点和 Scene 的取舍一致。
+ * 降频侧用近 N 拍的负载做平滑（prefer 决定取平均还是取峰值），避免抖动。
+ *
+ * 采样用 /proc/stat 按簇累加（perf event 要额外权限，代价不划算），
+ * 节奏是 1 秒一拍，比 Scene 的 10ms 粗，但我们是压功耗不是追帧。
+ */
+#define LIM_WIN 16
+static long g_lim_target[MAX_POLICY];
+static int  g_lim_pct[MAX_POLICY];        /* 当前收紧百分比（100 = 不限制） */
+static long g_lim_applied[MAX_POLICY];    /* 速率限制后的实际目标 */
+static int  g_lim_low_n[MAX_POLICY];      /* 连续低载计数 */
+static int  g_lim_high_n[MAX_POLICY];     /* 连续高载计数 */
+static int  g_lim_load[MAX_POLICY];
+static int  g_lim_map[MAX_POLICY][16], g_lim_mapn[MAX_POLICY];
+static int  g_lim_ready;
+
+static int limiter_active(void) {
+  if (!cfg.limiter) return 0;
+  if (g_screen_off) return 0;
+  if (!strcmp(g_state, "normal")) return cfg.limiter_apps;
+  /* 游戏里也开：只有"真游戏"这一支，满血应用仍然交还 */
+  if (!strcmp(g_state, "game") && !strcmp(g_reason, "game")) return cfg.limiter_games;
+  return 0;
+}
+
+/* 每簇管哪几颗核：affected_cpus 是现成的，比按 tier 猜可靠 */
+static void lim_build_map(void) {
+  for (int i = 0; i < g_npol; i++) {
+    char path[256], b[256];
+    g_lim_mapn[i] = 0;
+    snprintf(path, sizeof path, "%s/affected_cpus", g_pol[i].dir);
+    if (read_file(path, b, sizeof b)) continue;
+    char *save = NULL;
+    for (char *t = strtok_r(b, " \n", &save); t && g_lim_mapn[i] < 16;
+         t = strtok_r(NULL, " \n", &save)) {
+      int c = atoi(t);
+      if (c >= 0 && c < 32) g_lim_map[i][g_lim_mapn[i]++] = c;
+    }
+  }
+  g_lim_ready = 1;
+}
+
+/* ── 三种负载采集 ─────────────────────────────────────────────
+ * 和 Scene 一样给三种：perf event（最准，需要内核允许）、/proc/stat（最通用）、
+ * /proc/schedstat（只统计真正在跑的时长）。选了 perf 但打不开会自动退回 stat，
+ * 实际用了哪条写进 status 的 lmsrc。
+ */
+static int g_lim_src;          /* 1 = perf, 2 = stat, 3 = schedstat */
+
+static int lim_map_cpu(int c) {
+  for (int i = 0; i < g_npol; i++)
+    for (int k = 0; k < g_lim_mapn[i]; k++)
+      if (g_lim_map[i][k] == c) return i;
+  return -1;
+}
+
+/* /proc/stat：jiffies 口径 */
+static int lim_sample_stat(unsigned long long *busy, unsigned long long *total) {
+  FILE *f = fopen("/proc/stat", "r");
+  if (!f) return -1;
+  memset(busy, 0, sizeof(unsigned long long) * MAX_POLICY);
+  memset(total, 0, sizeof(unsigned long long) * MAX_POLICY);
+  char line[256];
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, "cpu", 3) || line[3] < '0' || line[3] > '9') continue;
+    int c = atoi(line + 3);
+    int i = lim_map_cpu(c);
+    if (i < 0) continue;
+    unsigned long long v[8] = {0};
+    if (sscanf(line + 3, "%*d %llu %llu %llu %llu %llu %llu %llu %llu",
+               &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) < 4)
+      continue;
+    unsigned long long sum = 0;
+    for (int k = 0; k < 8; k++) sum += v[k];
+    busy[i] += sum - (v[3] + v[4]);
+    total[i] += sum;
+  }
+  fclose(f);
+  return 0;
+}
+
+/* /proc/schedstat：每 CPU 一行，倒数第三个字段是 rq_cpu_time（ns，真正跑任务的时间） */
+static int lim_sample_sched(unsigned long long *busy, unsigned long long *total) {
+  FILE *f = fopen("/proc/schedstat", "r");
+  if (!f) return -1;
+  memset(busy, 0, sizeof(unsigned long long) * MAX_POLICY);
+  memset(total, 0, sizeof(unsigned long long) * MAX_POLICY);
+  char line[512];
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, "cpu", 3) || line[3] < '0' || line[3] > '9') continue;
+    int c = atoi(line + 3);
+    int i = lim_map_cpu(c);
+    if (i < 0) continue;
+    unsigned long long fld[32];
+    int n = 0;
+    char *save = NULL;
+    for (char *t = strtok_r(line, " \n", &save); t && n < 32;
+         t = strtok_r(NULL, " \n", &save)) {
+      if (t == line) continue;                 /* 跳过 "cpuN" */
+      fld[n++] = strtoull(t, NULL, 10);
+    }
+    if (n < 3) continue;
+    busy[i] += fld[n - 3];                     /* rq_cpu_time */
+    total[i] += fld[n - 3] + fld[n - 2];       /* + run_delay */
+  }
+  fclose(f);
+  return 0;
+}
+
+/* perf event：每颗核一个 CPU_CYCLES 计数器，读增量就是"这段时间跑了多少周期"。
+ * 打不开（perf_event_paranoid 太严 / 厂商禁用）就退回 /proc/stat。 */
+#ifndef SYS_perf_event_open
+#define SYS_perf_event_open 241            /* arm64 */
+#endif
+static int g_perf_fd[32];
+static int g_perf_tried;
+static int g_perf_src_ok;
+static int lim_perf_open(void) {
+  if (g_perf_tried) return g_perf_src_ok;
+  g_perf_tried = 1;
+  g_perf_src_ok = 1;
+  for (int c = 0; c < 32; c++) {
+    g_perf_fd[c] = -1;
+    if (lim_map_cpu(c) < 0) continue;
+    /* 不引 <linux/perf_event.h>（musl sysroot 里不一定有）：
+       PERF_ATTR_SIZE_VER0 = 64，前 64 字节的布局是固定的：
+         type(u32) size(u32) config(u64) sample_period(u64) sample_type(u64)
+         read_format(u64) flags(u64 位域) …
+       flags: bit0 disabled, bit5 exclude_kernel, bit6 exclude_hv。 */
+    unsigned char attr[64];
+    memset(attr, 0, sizeof attr);
+    *(uint32_t *)(attr + 0) = 0;               /* PERF_TYPE_HARDWARE */
+    *(uint32_t *)(attr + 4) = sizeof attr;     /* size */
+    *(uint64_t *)(attr + 8) = 0;               /* PERF_COUNT_HW_CPU_CYCLES */
+    *(uint64_t *)(attr + 40) = (1ULL << 5) | (1ULL << 6);
+    int fd = (int)syscall(SYS_perf_event_open, attr, -1, c, -1, 0);
+    if (fd < 0) {
+      log("辅助调速器：perf event 打不开（cpu%d errno=%d），改用 /proc/stat", c, errno);
+      g_perf_src_ok = 0;
+      break;
+    }
+    g_perf_fd[c] = fd;
+  }
+  if (!g_perf_src_ok) {
+    for (int c = 0; c < 32; c++)
+      if (g_perf_fd[c] >= 0) { close(g_perf_fd[c]); g_perf_fd[c] = -1; }
+  }
+  return g_perf_src_ok;
+}
+
+/* 读周期数（kHz 口径：周期/毫秒 ≈ kHz），按簇累加 */
+static int lim_sample_perf(long *khz_out) {
+  static unsigned long long prev[32];
+  static long long prev_ns;
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  long long now = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+  long long dns = now - prev_ns;
+  if (dns <= 0) return -1;
+  for (int i = 0; i < MAX_POLICY; i++) khz_out[i] = 0;
+  for (int c = 0; c < 32; c++) {
+    if (g_perf_fd[c] < 0) continue;
+    unsigned long long v = 0;
+    if (read(g_perf_fd[c], &v, sizeof v) != (ssize_t)sizeof v) continue;
+    unsigned long long d = v - prev[c];
+    prev[c] = v;
+    int i = lim_map_cpu(c);
+    if (i < 0) continue;
+    /* 周期 / 毫秒 = kHz */
+    khz_out[i] += (long)((double)d * 1e6 / (double)dns);
+  }
+  prev_ns = now;
+  return 0;
+}
+
+void limiter_tick(void) {
+  if (!cfg.limiter) return;
+  if (!g_lim_ready) lim_build_map();
+  static int was_active;
+  if (!limiter_active()) {
+    if (was_active) {
+      /* 交还时必须主动把上限写回常态封顶。靠后面的巡检"自己发现要抬高"不可靠：
+         它只认自己写过的值，调速器写下去的低值会被当成厂商值留着，
+         结果整个簇被钉在最低频上跑一整天——又卡又费电。 */
+      for (int i = 0; i < g_npol; i++) {
+        g_lim_target[i] = 0;
+        g_lim_pct[i] = 100;
+        g_lim_applied[i] = 0;
+        long want = cap_with_cat(&g_pol[i], g_pol[i].cap);
+        if (want <= 0) continue;
+        char path[256];
+        snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
+        if (read_num(path) != want)
+          write_journaled(NODES_JOURNAL, path, want);
+      }
+      log("辅助调速器：已交还，上限恢复常态封顶");
+      was_active = 0;
+    }
+    return;
+  }
+  was_active = 1;
+
+  /* 选采样源：perf 打不开就退 stat */
+  if (cfg.limiter_sample == 3 && lim_perf_open()) g_lim_src = 1;
+  else if (cfg.limiter_sample == 2) g_lim_src = 3;
+  else g_lim_src = 2;
+
+  static unsigned long long pb[MAX_POLICY], pt[MAX_POLICY];
+  unsigned long long nb[MAX_POLICY] = {0}, nt[MAX_POLICY] = {0};
+  long perf_khz[MAX_POLICY] = {0};
+
+  if (g_lim_src == 1) {
+    if (lim_sample_perf(perf_khz)) return;
+  } else {
+    if (g_lim_src == 3) { if (lim_sample_sched(nb, nt)) return; }
+    else { if (lim_sample_stat(nb, nt)) return; }
+  }
+
+  for (int i = 0; i < g_npol && i < MAX_POLICY; i++) {
+    char path[256];
+    snprintf(path, sizeof path, "%s/scaling_cur_freq", g_pol[i].dir);
+    long cur = read_num(path);
+    snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
+    long now_max = read_num(path);
+    if (cur <= 0 || now_max <= 0) continue;
+
+    /* 本拍负载（0~100） */
+    /* 负载按"占本簇最大能力的比例"算，不是"当前频率的占用率"。
+       按当前频率算会自我追逐：压上限 → 占用率升高 → 继续压 → 卡死。
+       按本簇上限算就是一个稳定的需求信号：
+         stat/schedstat: 忙时比例 × 当前频率 / 本簇上限
+         perf:           周期/毫秒 ÷ 本簇上限(kHz) */
+    long load = 0;
+    if (g_lim_src == 1) {
+      long d = perf_khz[i];
+      long hk = g_pol[i].hw_max / 1000;
+      load = hk > 0 ? d * 100 / hk : 0;
+    } else {
+      unsigned long long dt = nt[i] - pt[i];
+      if (!dt) continue;
+      unsigned long long db = nb[i] - pb[i];
+      long busy = (long)(db * 100 / dt);
+      long hk = g_pol[i].hw_max;
+      load = hk > 0 ? busy * cur / hk : busy;
+    }
+    if (load < 0) load = 0;
+    if (load > 100) load = 100;
+    g_lim_load[i] = (int)load;
+
+    /* 百分比收紧：高载收 STEP、低载放 STEP，绝不低于 floor。
+     * 这是 Scene 的实际做法（dore 逆向记录：DYN_HIGH 85 / DYN_LOW 45 /
+     * STEP 5 / FLOOR 25），比"算一个绝对频率"稳，也不依赖任何具体频点。 */
+    /* 方向必须是"负载高 → 放（升上限），负载低 → 收（降上限）"。
+       之前写成反的：一降频负载就更高，于是每秒再收 5%，十几秒就收到底，
+       所有簇卡在最低频——这是死循环，不是省电。 */
+    int pct = g_lim_pct[i] > 0 ? g_lim_pct[i] : 100;
+    if (load >= cfg.limiter_hi && pct < 100) {
+      if (++g_lim_high_n[i] >= 2) {          /* 连续 2 拍高载才放一步 */
+        pct += cfg.limiter_step;
+        if (pct > 100) pct = 100;
+        g_lim_high_n[i] = 0;
+      }
+    } else if (load <= cfg.limiter_lo && pct > cfg.limiter_floor) {
+      if (++g_lim_low_n[i] >= 3) {          /* 连续 3 拍低载才降一步 */
+        pct -= cfg.limiter_step;
+        if (pct < cfg.limiter_floor) pct = cfg.limiter_floor;
+        g_lim_low_n[i] = 0;
+      }
+    }
+    if (load < cfg.limiter_hi) g_lim_high_n[i] = 0;
+    if (load > cfg.limiter_lo) g_lim_low_n[i] = 0;
+    g_lim_pct[i] = pct;
+
+    long cap = cap_with_cat(&g_pol[i], g_pol[i].cap);
+    if (cap <= 0) continue;
+
+    /* 目标上限 = 用户封顶 × 百分比，向下吸附 */
+    long want = snap_freq(&g_pol[i], cap * pct / 100);
+    if (want < g_pol[i].hw_min) want = g_pol[i].hw_min;
+    if (want > cap) want = cap;
+
+    /* 速率限制：一步一步挪，不整档跳变（升 600MHz/s、降 300MHz/s） */
+    long prev = g_lim_applied[i] > 0 ? g_lim_applied[i] : now_max;
+    long up = (long)cfg.limiter_ramp_up * 1000;      /* MHz/s → Hz/s，1s 一拍 */
+    long dn = (long)cfg.limiter_ramp_down * 1000;
+    if (want > prev + up) want = prev + up;
+    if (want < prev - dn) want = prev - dn;
+    if (want > cap) want = cap;
+    if (want < g_pol[i].hw_min) want = g_pol[i].hw_min;
+    want = snap_freq(&g_pol[i], want);
+    if (want <= 0) continue;
+    g_lim_applied[i] = want;
+    g_lim_target[i] = want;
+
+    /* 下限联动：关键档 min=max，其余按档位比例跟目标（prime 50 / mid 60 / little 70）。
+     * Scene/FAS 这么做是为了收敛频率区间，避免 min 还挂在厂商值上乱跳。
+     * 写入顺序先 min 后 max：反过来的话，上一轮抬起的 min 会把本次 max 挡回去。 */
+    char mpath[256];
+    snprintf(mpath, sizeof mpath, "%s/scaling_min_freq", g_pol[i].dir);
+    long cur_min = read_num(mpath);
+    long ratio = (g_pol[i].tier & 3) == 0 ? cfg.limiter_ratio_prime
+               : ((g_pol[i].tier & 3) == 3 ? cfg.limiter_ratio_little
+                                           : cfg.limiter_ratio_mid);
+    long want_min = (long)cfg.limiter_dyn_min ? want * ratio / 100 : 0;
+    if (want_min > 0) {
+      if (want_min < g_pol[i].hw_min) want_min = g_pol[i].hw_min;
+      if (want_min > want) want_min = want;
+      want_min = snap_freq(&g_pol[i], want_min);
+      if (want_min > 0 && want_min != cur_min)
+        write_journaled(NODES_JOURNAL, mpath, want_min);
+    }
+    if (want == now_max) continue;
+    if (!write_journaled(NODES_JOURNAL, path, want)) {
+      g_pol[i].last_cap = want;
+      g_pol[i].last_got = read_num(path);
+      be_apply_max(&g_pol[i], want);
+    }
+  }
+  if (g_lim_src != 1) {
+    memcpy(pb, nb, sizeof pb);
+    memcpy(pt, nt, sizeof pt);
+  }
+}
+
 static void caps_patrol(int force) {
+  /* uclamp 软上限每拍补一次（60 秒节流）：系统切前台/亮屏会重写这些节点，
+     靠事件驱动补不全；caps_patrol 是常态巡检必经之路，挂这里最稳。 */
+  if (suppress_on() && !g_sup_chg_pause) {
+    static long um_at;
+    long nowu = mono_sec();
+    if (!um_at || nowu - um_at >= 60) {
+      um_at = nowu;
+      suppress_uclamp_max_apply();
+    }
+  }
+  /* 辅助调速器接管 max 的时候，普通巡检让路，否则两边每秒互相覆盖 */
+  if (limiter_active()) return;
   for (int i = 0; i < g_npol; i++) {
     char path[224];
     long cur;
     snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
     cur = read_num(path);
+    /* 每拍都喂一次高水位：厂商临时压低不会改它，真的放宽会抬上去。 */
+    if (cur > 0) vendor_max_observe(&g_pol[i], cur);
     if (cur < 0) {
       /* 核心全离线时 policy 节点会读不到：静默跳过，回来那拍自动重压。 */
       if (!g_pol[i].offline) {
@@ -7184,7 +7745,7 @@ static void caps_patrol(int force) {
     long floor = read_num(mpath);
     if (floor > 0 && want < floor) {
       /* 下限让路：封顶是硬约束（温控/电量/用户意图），下限只是响应偏好。
-         先把下限压到「封顶往下 N 档」再写封顶——顺序不能反，min > max 时
+         先把下限压到「封顶往下 N 档」再写封顶，顺序不能反，min > max 时
          内核会直接拒掉 max 写入（表现就是封顶写不进、CPU 一直跑在高频）。
          压得动就按新下限走；压不动（平台硬下限）才退回"按它抬封顶"。 */
       long old_floor = floor;
@@ -7472,6 +8033,9 @@ static void hand_back_full(const char *why) {
   }
   /* 调速器也属于"官方调度"：模块改过就还原成接管前的名字，没改过则不动。 */
   restore_governors_core(1);
+  /* 超大核离线是常态省电项，进游戏必须放开：交权=官方调度，
+     少一颗大核会让游戏直接掉帧，用户看到的就是"进游戏还是被限着"。 */
+  big_offline_restore("游戏交权");
   /* GPU Boost 开关是常态省电项，交权态一律放回去。 */
   boost_off_restore();
   if (g_gpu.min_node[0]) boost_restore_path(g_gpu.min_node);
@@ -7533,6 +8097,11 @@ static void cpu_min_to_floor(void) {
 /* 唯一的写入口：日志/节流/复核/退避全在这里 */
 static void floor_commit(int i, long target, int soft, long now) {
   if (target <= 0) return;
+  /* 下限也必须是频点表里的值。百分比算出来的 645936 这种内核会向上吸附到
+     748800，回读不等于目标就被当成"平台钉着"，接着退避 60 秒，静置档的下压
+     就再也写不进去了。这里先向下吸附，写进去的就是真实频点。 */
+  long snapped = snap_freq(&g_pol[i], target);
+  if (snapped > 0) target = snapped;
   char path[256];
   snprintf(path, sizeof path, "%s/scaling_min_freq", g_pol[i].dir);
   long cur = read_num(path);
@@ -7565,8 +8134,10 @@ static void cpu_min_patrol(void) {
       for (int i = 0; i < g_npol; i++)
         if (g_pol[i].fsm_min_hz > 0) { fsm_any = 1; break; }
   }
-  /* 动态封顶开启时，硬件最低由压制的低载静置接管；但用户明确设了 */
-  if (suppress_on() && !user_any) return;
+  /* 这条早退原本是给静置档让路的：那一档自己会调 sup_min_clamp 压下限。
+     静置档删掉之后还留着，就成了"压制期间没人管 scaling_min_freq"：
+     平台把 min 抬到 1152MHz 之后没人降回来，核心被夹在 1152~1363 这窄窗里
+     来回跳，看起来就是锁频空转。现在下限统一由这里管。 */
   int follow_any = (cfg.strategy != 1 && cfg.cap_min_follow);
   if (!cfg.cpu_min_lock && !user_any && !fsm_any && !follow_any) {
     for (int i = 0; i < g_npol; i++) {
@@ -7578,8 +8149,6 @@ static void cpu_min_patrol(void) {
     }
     return;
   }
-  /* 省电静态档的下限已由压制写入；用户显式设了最低频时仍要巡检。 */
-  if (suppress_on() && cfg.sup_style && g_sup_level == SUP_FLOOR_LV && !user_any) return;
   long now = mono_sec();
   int follow_load = -1;
   if (follow_any) {
@@ -7650,7 +8219,9 @@ static void cpu_min_patrol(void) {
       continue;
     }
     long follow_target = 0;
-    if (follow_any && user_target <= 0 && fsm_target <= 0) {
+    /* CPU_MIN_LOCK 的字面意思就是"下限放到底"：开了它就别再让跟随下限
+       按封顶的百分比往回抬，否则低载时下限停在封顶的 45%，核心还是下不去。 */
+    if (follow_any && !cfg.cpu_min_lock && user_target <= 0 && fsm_target <= 0) {
       int fp = cap_min_pct_for_load(follow_load, g_capmin_hi_mode);
       follow_target = fp > 0 ? snap_freq(&g_pol[i], cap * fp / 100)
                              : g_pol[i].hw_min;
@@ -7866,6 +8437,23 @@ static void load_cfg(void) {
   cfg.big_min = 0;
   cfg.big_offline = 0;
   cfg.cpu_min_lock = 0;
+  cfg.limiter = 0;
+  cfg.limiter_apps = 0;
+  cfg.limiter_games = 0;
+  cfg.limiter_sample = 1;
+  cfg.limiter_hi = 85;
+  cfg.limiter_lo = 45;
+  cfg.limiter_step = 5;
+  cfg.limiter_floor = 60;
+  cfg.limiter_dyn_min = 0;
+  cfg.limiter_ratio_prime = 50;
+  cfg.limiter_ratio_mid = 60;
+  cfg.limiter_ratio_little = 70;
+  cfg.limiter_ramp_up = 600;
+  cfg.limiter_ramp_down = 300;
+  cfg.limiter_margin = 0;   /* 0 = 自动 */
+  cfg.limiter_smooth = 8;
+  cfg.limiter_prefer = 2;
   cfg.fsm_game_hint = 1;
   cfg.log_verbose = 0;
   cfg.fsm_bounds = 1;
@@ -7880,11 +8468,6 @@ static void load_cfg(void) {
   cfg.fsm_learn = 1;
   cfg.fsm_learn_rate = 100;
   cfg.probe_cadence = 1;
-  cfg.fg_push = 1;
-  cfg.fg_push_ttl_ms = 6000;
-  cfg.fg_push_file[0] = 0;
-  cfg.fg_lastgood_s = 2;
-  cfg.fg_sticky = 1;
   cfg.quiet_night = 1; cfg.quiet_night_s = 300;
   cfg.idle_uclamp = 18;
   cfg.app_profile = 1;
@@ -7926,6 +8509,7 @@ static void load_cfg(void) {
   cfg.gov_up_us[1] = 500; cfg.gov_down_us[1] = 0;
   cfg.gov_up_us[2] = 500; cfg.gov_down_us[2] = 0;
   cfg.gov_walt_follow = 0;   /* 默认不碰 walt 的 rtg_boost/cond 节点 */
+  cfg.fg_acc = 1;            /* 有 App 写的文件就用，没有就回退原有探测 */
   cfg.idle_interval = 30;
   cfg.wake_delta_ma = 150;
   snprintf(cfg.batt_current_path, sizeof cfg.batt_current_path,
@@ -7970,6 +8554,9 @@ static void load_cfg(void) {
     if (strlen(v) < sizeof cfg.screen_state_path)
       snprintf(cfg.screen_state_path, sizeof cfg.screen_state_path, "%s", v);
   }
+  if (cfg_get("UCLAMP_TOP", v) == 0) cfg.uclamp_top = clampi(atoi(v), 0, 100, 0);
+  if (cfg_get("UCLAMP_FG", v) == 0) cfg.uclamp_fg = clampi(atoi(v), 0, 100, 0);
+  if (cfg_get("UCLAMP_DEX", v) == 0) cfg.uclamp_dex = clampi(atoi(v), 0, 100, 0);
   if (cfg_get("IDLE_CURRENT_MA", v) == 0) cfg.idle_current_ma = clampi(atoi(v), 20, 2000, 250);
   if (cfg_get("IDLE_HOLD_CYCLE", v) == 0) cfg.idle_hold_cycle = clampi(atoi(v), 1, 10, 2);
   if (cfg_get("IDLE_INTERVAL", v) == 0) cfg.idle_interval = clampi(atoi(v), 10, 300, 30);
@@ -8000,8 +8587,22 @@ static void load_cfg(void) {
     cfg.grace = clampi(atoi(v), cfg.interval, 300, 30);
   if (cfg_get("SUPPRESS", v) == 0)
     cfg.suppress = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("LIMITER", v) == 0)
+    cfg.limiter = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("LIMITER_APPS", v) == 0)
+    cfg.limiter_apps = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("LIMITER_GAMES", v) == 0)
+    cfg.limiter_games = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("LIMITER_SAMPLE", v) == 0)
+    cfg.limiter_sample = clampi(atoi(v), 1, 3, 1);
+  if (cfg_get("LIMITER_MARGIN", v) == 0)
+    cfg.limiter_margin = clampi(atoi(v), 0, 600, 0);
+  if (cfg_get("LIMITER_SMOOTH", v) == 0)
+    cfg.limiter_smooth = clampi(atoi(v), 1, 16, 8);
+  if (cfg_get("LIMITER_PREFER", v) == 0)
+    cfg.limiter_prefer = clampi(atoi(v), 1, 3, 2);
   if (cfg_get("SUP_STYLE", v) == 0)
-    cfg.sup_style = !strcasecmp(v, "sav") ? 1 : 0;
+    cfg.sup_style = !strcasecmp(v, "sav") ? 1 : (!strcasecmp(v, "lite") ? 2 : 0);
   if (cfg_get("APP_SWITCH_TIER", v) == 0)
     cfg.app_switch_tier = clampi(atoi(v), 0, 3, 2);
   {
@@ -8079,6 +8680,8 @@ static void load_cfg(void) {
   }
   if (cfg_get("GOV_WALT_FOLLOW", v) == 0)
     cfg.gov_walt_follow = clampi(atoi(v), 0, 1, 0);
+  if (cfg_get("FG_ACC", v) == 0)
+    cfg.fg_acc = clampi(atoi(v), 0, 1, 1);
   if (cfg_get("GPU_PCT", v) == 0)
     cfg.gpu_pct = clampi(atoi(v), 1, 100, 45);
   /* GPU 下限锁定和 Boost 源中和已合并成一个开关。旧配置里可能只有 */
@@ -8134,20 +8737,6 @@ static void load_cfg(void) {
   }
   if (cfg_get("PROBE_CADENCE", v) == 0)
     cfg.probe_cadence = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
-  if (cfg_get("FG_PUSH", v) == 0)
-    cfg.fg_push = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
-  if (cfg_get("FG_PUSH_TTL_MS", v) == 0)
-    cfg.fg_push_ttl_ms = clampi(atoi(v), 1000, 60000, 6000);
-  if (cfg_get("FG_PUSH_FILE", v) == 0 && v[0] == '/') {
-    char *e = v + strlen(v);
-    while (e > v && isspace((unsigned char)e[-1])) *--e = 0;
-    if (strlen(v) < sizeof cfg.fg_push_file)
-      snprintf(cfg.fg_push_file, sizeof cfg.fg_push_file, "%s", v);
-  }
-  if (cfg_get("FG_LASTGOOD_SEC", v) == 0)
-    cfg.fg_lastgood_s = clampi(atoi(v), 0, 30, 2);
-  if (cfg_get("FG_STICKY", v) == 0)
-    cfg.fg_sticky = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
   if (cfg_get("QUIET_NIGHT", v) == 0)
     cfg.quiet_night = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
   if (cfg_get("QUIET_NIGHT_S", v) == 0) cfg.quiet_night_s = clampi(atoi(v), 60, 1800, 300);
@@ -8282,7 +8871,25 @@ static const char *gpu_policy_source(void) {
   return "global";
 }
 
+/* 心跳：每分钟一行。日志断了 = 守护卡住/写不进去；日志在但 screen 不对 = 判定错。
+   这两个症状之前分不清，就是因为没有它。 */
+static void log_heartbeat(void) {
+  static long last;
+  long now = mono_sec();
+  if (last && now - last < 60) return;
+  last = now;
+  long p0max = 0;
+  if (g_npol > 0) {
+    char pth[256];
+    snprintf(pth, sizeof pth, "%s/scaling_max_freq", g_pol[0].dir);
+    p0max = read_num(pth);
+  }
+  log("心跳 screen=%s state=%s fg=%s p0max=%ld", g_screen_off ? "off" : "on",
+      g_state, g_fg[0] ? g_fg : "-", p0max);
+}
+
 static void publish_status(void) {
+  log_heartbeat();
   char buf[8192];
   size_t n = 0;
   /* 生效中的应用档位。"" 表示没有专属档位，走全局百分比。 */
@@ -8348,10 +8955,15 @@ static void publish_status(void) {
                 policy_source(), gpu_policy_source(),
                 g_sm.reason[0] ? g_sm.reason : "-", g_sm.wait);
   n = ps_append(buf, sizeof buf, n,
-             "supup=%d\nsupfall=%d\nsupminn=%d\nsupbusy=%d\nsupfloor=%d\n"
+             "lim=%d\nlmsrc=%s\nlimt0=%ld\nliml0=%d\nlimt1=%ld\nliml1=%d\nlimt2=%ld\nliml2=%d\n"
+             "supup=%d\nsupfall=%d\nsupbusy=%d\nsuprel=%d\n"
              "supstuck0=%ld\nsupstuck1=%ld\nsupstuck2=%ld\nsupstuck3=%ld\n",
-             g_sup_up_n, g_sup_fall_n, g_sup_min_n, g_sup_last_busy,
-             g_sup_floor_busy_n,
+             cfg.limiter,
+             g_lim_src == 1 ? "perf" : (g_lim_src == 3 ? "sched" : "stat"),
+             MAX_POLICY > 0 ? g_lim_target[0] : 0L, MAX_POLICY > 0 ? g_lim_load[0] : 0,
+             MAX_POLICY > 1 ? g_lim_target[1] : 0L, MAX_POLICY > 1 ? g_lim_load[1] : 0,
+             MAX_POLICY > 2 ? g_lim_target[2] : 0L, MAX_POLICY > 2 ? g_lim_load[2] : 0,
+             g_sup_up_n, g_sup_fall_n, g_sup_last_busy, g_sup_release_n,
              MAX_POLICY > 0 ? g_sup_stuck[0] : 0,
              MAX_POLICY > 1 ? g_sup_stuck[1] : 0,
              MAX_POLICY > 2 ? g_sup_stuck[2] : 0,
@@ -8464,14 +9076,61 @@ static int lock_has_pid(void) {
   return atol(b) > 1;
 }
 
+/* 锁被别的 socfreqd 占着（旧 App 副本、旧版本残留）时接管：
+ * 只杀"可执行文件不是自己"的那些，避免把刚拉起的自己人干掉。
+ * 不做这一步的话，新版本永远起不来，用户看到的就是"改了没效果"。 */
+static int takeover_foreign(void) {
+  char self[128] = {0};
+  (void)readlink("/proc/self/exe", self, sizeof self - 1);
+  if (!self[0]) return 0;
+  int killed = 0;
+  DIR *d = opendir("/proc");
+  if (!d) return 0;
+  struct dirent *e;
+  long me = (long)getpid();
+  while ((e = readdir(d))) {
+    long pid = atol(e->d_name);
+    if (pid <= 1 || pid == me) continue;
+    char p[64], buf[128];
+    snprintf(p, sizeof p, "/proc/%ld/comm", pid);
+    if (read_file(p, buf, sizeof buf)) continue;
+    if (strncmp(buf, "socfreqd", 8)) continue;
+    snprintf(p, sizeof p, "/proc/%ld/exe", pid);
+    char ex[128] = {0};
+    ssize_t m = readlink(p, ex, sizeof ex - 1);
+    if (m <= 0) continue;
+    if (!strcmp(ex, self)) continue;      /* 同一个二进制，交给 flock 处理 */
+    /* 只接管已知的历史形态（App 私有 payload、/data/local/tmp 下的临时副本）。
+       盲目按 comm 杀会误伤用户自己起的调试实例，也可能打到刚 fork 的 shell。 */
+    if (!strstr(ex, "/soc_freqcap/app/modules/") && !strstr(ex, "/tmp/")) continue;
+    kill((pid_t)pid, SIGTERM);
+    for (int i = 0; i < 20 && !kill((pid_t)pid, 0); i++)
+      nanosleep(&(struct timespec){0, 100000000}, NULL);
+    if (!kill((pid_t)pid, 0)) kill((pid_t)pid, SIGKILL);
+    killed++;
+  }
+  closedir(d);
+  return killed;
+}
+
 static int acquire_lock(void) {
   
   int stale = lock_has_pid() && !daemon_alive();
   int fd = open(LOCK_FILE, O_RDWR | O_CREAT, 0644);
   if (fd < 0) return -1;
   if (flock(fd, LOCK_EX | LOCK_NB)) {
+    /* 锁被别人占着：可能是旧副本。接管后重试一次。 */
     close(fd);
-    return -1;
+    int took = takeover_foreign();
+    if (took) {
+      log("接管：已停止 %d 个其他路径的守护实例", took);
+      sleep(1);
+      fd = open(LOCK_FILE, O_RDWR | O_CREAT, 0644);
+      if (fd < 0) return -1;
+      if (flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return -1; }
+    } else {
+      return -1;
+    }
   }
   if (!ftruncate(fd, 0)) {
     char b[32];
@@ -8594,7 +9253,9 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (!strcmp(cmd, "status")) {
-    char b[256];
+    /* 状态文件有 8KB（publish_status 的 buf 大小），这里原来只读 256 字节，
+       后面的键全被截掉，CLI 看到的 status 从来是不全的。 */
+    char b[8192];
     read_file(STATUS_FILE, b, sizeof b);
     printf("%s", b[0] ? b : "state=unknown\n");
     return 0;
@@ -8650,9 +9311,17 @@ int main(int argc, char **argv) {
       printf("not running\n");
     }
     if (!strcmp(cmd, "stop")) {
-      
       int pfd = open(PAUSE_FILE, O_CREAT | O_WRONLY, 0644);
       if (pfd >= 0) close(pfd);
+      /* 等守护退干净（它会自己 cleanup 还原），再兜底跑一次：
+         守护被 SIGKILL 过、或退出时写节点失败，节点就会停在我们的值上——
+         用户看到的就是"守护没了，cpumax 还锁着"。这里补一遍还原。 */
+      for (int i = 0; i < 30 && pid_is_daemon(pid); i++)
+        nanosleep(&(struct timespec){0, 100000000}, NULL);
+      if (!pid_is_daemon(pid)) {
+        g_have_lock = 1;
+        cleanup();
+      }
       printf("paused and stopped\n");
       return 0;
     }
@@ -8892,12 +9561,12 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (!strcmp(cmd, "icon")) {
-    /* 从 APK 取图标，输出 data URI。取不到就什么都不输出—— */
+    /* 从 APK 取图标，输出 data URI。取不到就什么都不输出， */
     if (argc > 2) { icon_from_apk(argv[2], argc > 3 ? argv[3] : NULL); return 0; }
     return 0;
   }
   if (!strcmp(cmd, "iconpath")) {
-    /* manifest 的 android:icon 声明的那张**位图**在 zip 里的路径。 */
+    /* manifest 的 android:icon 声明的那张位图在 zip 里的路径。 */
     char path[200];
     path[0] = 0;
     if (argc > 2) appinfo_iconpath(argv[2], path, sizeof path);
@@ -8984,6 +9653,18 @@ int main(int argc, char **argv) {
   mkdir_p(SF_DATADIR);
   mkdir_p(RUN_DIR);
   tmp_runtime_init();
+  /* musl 没有 /etc/localtime，不设 TZ 时 localtime_r 按 UTC 走：
+     日志时间会比本地时间差整整一个时区（CST 差 8 小时），看起来像"日志停在几小时前"。
+     先读系统的 persist.sys.timezone，读不到才退回上海。 */
+  /* 进程从 App（不是 service.sh）拉起时没有 TZ，bionic 会退回 UTC，
+     日志时间比本地差一整个时区。这里补一次，bionic 自带 zoneinfo，能解析名字。 */
+  if (!getenv("TZ")) {
+    char tzb[64] = {0};
+    if (!read_file("/data/property/persist.sys.timezone", tzb, sizeof tzb) && tzb[0]) {
+      setenv("TZ", tzb, 1);
+      tzset();
+    }
+  }
   log_open();
   log("===== socfreqd %s 启动 pid=%d =====", SF_VERSION, getpid());
 
@@ -9071,7 +9752,9 @@ int main(int argc, char **argv) {
     if (cfg.screen_policy != SCREEN_KEEP) {
       if (g_screen_off) {
         int woke = screen_wake_seen();
-        if (!woke && !g_soff_keep) {
+        /* keep 态也要允许进入深度空闲：否则 SCREEN_POLICY=cap（默认）会
+           永远按 soff_interval=30s 轮询，idle_interval=60s 根本用不上。 */
+        if (!woke) {
           long raw = 0;
           int valid = read_signed(cfg.batt_current_path, &raw);
           long ma = valid ? batt_current_ma(raw, cfg.batt_current_ma_unit) : 0;
@@ -9170,17 +9853,20 @@ int main(int argc, char **argv) {
     load_game_pkgs();
     load_app_modes();
     int fg_rc = foreground_pkg_throttled(fg);
-    int game = fg_rc == 0 && g_npkg && is_game(fg);
-    /* 游戏粘滞（Kin v1.1b 思路，收敛到 top-app）：小窗/分屏/浮窗盖住游戏
-       时前台包名已经不是游戏，但游戏进程通常仍在 top-app —— 维持游戏态，
-       避免小窗一开就收回交权。进程退出或真回桌面（被移出 top-app）才交还，
-       防止游戏后台挂着永不解锁。 */
-    if (!game && !strcmp(g_state, "game") && g_game[0] &&
-        fg_sticky_hold(g_game, 0)) {
-      snprintf(fg, PKG_LEN, "%s", g_game);
-      fg_rc = 0;
-      game = 1;
+    /* 游戏态下 top-app PID 集合可能没变（小窗和游戏同进程组） */
+    if (fg_rc == 0 && !strcmp(g_state, "game") && !is_game(fg)) {
+      /* 只有到点才扫描多窗口；没扫就沿用上一拍的游戏判断，别把游戏态误退掉 */
+      int ttl = multi_window_ttl_s();
+      int force = ttl == 0 || g_fg_probed_at == 0 ||
+                  mono_sec() - g_fg_probed_at >= ttl;
+      if (force) {
+        fg_rc = foreground_pkg_throttled_ex(fg, 1);
+      } else if (g_game[0]) {
+        snprintf(fg, PKG_LEN, "%s", g_game);
+        fg_rc = 0;
+      }
     }
+    int game = fg_rc == 0 && g_npkg && is_game(fg);
     uint64_t cat_stamp0 = g_cat_stamp;
     load_app_categories();
     int cat_prev = g_cat_idx;
@@ -9374,7 +10060,12 @@ int main(int argc, char **argv) {
     {
       struct adapt a;
       adapt_snapshot(&a);
-      if (suppress_on() && !a.chg_on) {
+      if (cfg.limiter && !a.chg_on) {
+        for (int k = 0; k < cfg.interval && !g_stop; k++) {
+          limiter_tick();
+          sleep(1);
+        }
+      } else if (suppress_on() && !a.chg_on) {
         if (g_sup_chg_pause) {
           g_sup_chg_pause = 0;
           log("动态封顶：拔电恢复");
