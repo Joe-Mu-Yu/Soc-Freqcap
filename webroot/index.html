@@ -582,9 +582,19 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 
   <!-- ══════════ 调控 ══════════ -->
   <section class="page" id="p-tune" data-title="功能" data-sub="设置都在二级菜单里">
-    <div class="secttl">限频策略</div>
-    <div class="funcgrid" id="funcGrid"></div>
+    <div id="funcGrid"></div>
     <p class="seghint">每个入口进去就是对应设置，改完即时生效。</p>
+  </section>
+
+  <section class="page" id="p-monitor" data-title="智能监控" data-sub="当前档位与信号">
+    <button class="btn ghost sm backbtn" id="monitorBack" type="button">‹ 返回功能</button>
+    <div class="card list" id="monitorBody"></div>
+    <p class="seghint">数据来自守护 status，每 2 秒刷新。</p>
+  </section>
+
+  <section class="page" id="p-misc" data-title="其他" data-sub="导入导出与维护">
+    <button class="btn ghost sm backbtn" id="miscBack" type="button">‹ 返回功能</button>
+    <div class="card list" id="miscBody"></div>
   </section>
 
   <section class="page" id="p-perf" data-title="性能策略" data-sub="强度与分簇频率">
@@ -1361,36 +1371,106 @@ var FUNC_ICONS = {
   thermo: '<svg viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z"/><path d="M12 9v5"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
   apps: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="2"/><rect x="14" y="4" width="6" height="6" rx="2"/><rect x="4" y="14" width="6" height="6" rx="2"/><rect x="14" y="14" width="6" height="6" rx="2"/></svg>',
-  wrench: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-2.2z"/></svg>'
+  wrench: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-2.2z"/></svg>',
+  chart: '<svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-4"/><path d="M12 15V8"/><path d="M16 15v-6"/></svg>',
+  tune2: '<svg viewBox="0 0 24 24"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>'
 };
 
 function renderFuncGrid() {
   var box = $('#funcGrid');
   if (!box) return;
-  var items = [
-    { id: 'perf', icon: 'speed', title: '性能策略', desc: '强度、分簇频率、GPU' },
-    { id: 'fsm', icon: 'auto', title: '智能调度', desc: '包络、门限、驻留' },
-    { id: 'power', icon: 'thermo', title: '温控与省电', desc: '温度、PSI、电量' },
-    { id: 'sleep', icon: 'moon', title: '后台与休眠', desc: '熄屏、深睡、唤醒' },
-    { id: 'apps', icon: 'apps', title: '应用策略', desc: '场景、分类、名单' },
-    { id: 'diag', icon: 'wrench', title: '诊断与日志', desc: '日志、探测频率' }
+  var groups = [
+    { title: '智能模式', items: [
+      ['monitor', 'chart', '智能监控', '档位、alpha、温度、电流'],
+      ['fsm', 'auto', '智能策略', '包络、门限、驻留'],
+      ['smart', 'tune2', '智能设置', '开关、学习、温度、电流']
+    ]},
+    { title: '限频策略', items: [
+      ['perf', 'speed', '性能策略', '强度、分簇频率、GPU'],
+      ['power', 'thermo', '温控与省电', '温度、PSI、电量'],
+      ['sleep', 'moon', '后台与休眠', '熄屏、深睡、唤醒']
+    ]},
+    { title: '应用与工具', items: [
+      ['apps', 'apps', '应用策略', '场景、分类、名单'],
+      ['diag', 'wrench', '诊断与日志', '日志、探测频率'],
+      ['misc', 'more', '其他', '导入导出、重启守护']
+    ]}
   ];
   box.innerHTML = '';
-  items.forEach(function (it) {
-    var b = el('button', 'tile');
-    b.type = 'button';
-    var ic = el('span', 'ti');
-    ic.innerHTML = FUNC_ICONS[it.icon] || '';
-    b.appendChild(ic);
-    b.appendChild(el('b', null, it.title));
-    b.appendChild(el('span', null, it.desc));
-    b.onclick = function () {
-      if (it.id === 'perf') go('perf');
-      else if (it.id === 'apps') go('apps');
-      else openAdv(it.id);
-    };
-    box.appendChild(b);
+  groups.forEach(function (g) {
+    box.appendChild(el('div', 'secttl', g.title));
+    var grid = el('div', 'funcgrid');
+    g.items.forEach(function (it) {
+      var b = el('button', 'tile');
+      b.type = 'button';
+      var ic = el('span', 'ti');
+      ic.innerHTML = FUNC_ICONS[it[1]] || '';
+      b.appendChild(ic);
+      b.appendChild(el('b', null, it[2]));
+      b.appendChild(el('span', null, it[3]));
+      b.onclick = function () {
+        if (it[0] === 'perf') go('perf');
+        else if (it[0] === 'apps') go('apps');
+        else if (it[0] === 'monitor') { go('monitor'); renderMonitor(); }
+        else if (it[0] === 'misc') { go('misc'); renderMisc(); }
+        else openAdv(it[0]);
+      };
+      grid.appendChild(b);
+    });
+    box.appendChild(grid);
   });
+}
+
+function renderMonitor() {
+  var box = $('#monitorBody');
+  if (!box) return;
+  var s = store.status || {};
+  var names = ['深睡', '轻载', '中载', '重载', '持续', '游戏'];
+  var f = num(s.fsm, -1);
+  var rows = [
+    ['智能档位', f >= 0 && f < names.length ? names[f] : '—'],
+    ['学习 alpha', s.alpha !== undefined && s.alpha !== '' ? s.alpha + ' / 1000' : '—'],
+    ['CPU 温度', num(s.temp, -1) >= 0 ? s.temp + '℃' : '—'],
+    ['PSI 排队', s.psib === '1' ? '偏高' : (s.psi && s.psi !== '-1' ? s.psi : '正常')],
+    ['放电电流', s.cur && s.cur !== '-1' ? s.cur + ' mA' : '—'],
+    ['电量', num(s.batt, -1) >= 0 ? s.batt + '%' : '—'],
+    ['前台', s.fg && s.fg !== '-' ? s.fg : '—']
+  ];
+  box.innerHTML = '';
+  rows.forEach(function (r) {
+    var row = el('div', 'row');
+    var l = el('div', 'lbl');
+    l.appendChild(el('b', null, r[0]));
+    row.appendChild(l);
+    row.appendChild(el('span', 'tag', r[1]));
+    box.appendChild(row);
+  });
+}
+
+function renderMisc() {
+  var box = $('#miscBody');
+  if (!box) return;
+  box.innerHTML = '';
+  function item(label, hint, action, danger) {
+    var b = el('button', 'row tap' + (danger ? ' danger' : ''));
+    b.type = 'button';
+    var l = el('div', 'lbl');
+    l.appendChild(el('b', null, label));
+    l.appendChild(el('span', null, hint));
+    b.appendChild(l);
+    b.appendChild(el('i', 'chev', '›'));
+    b.onclick = action;
+    box.appendChild(b);
+  }
+  item('导出配置', '复制 socfreq.conf 键值', exportConf);
+  item('导入配置', '从文本粘贴键值', importConf);
+  item('重启守护', '重新读取配置并接管', function () {
+    api('restart').then(function () { toast('守护已重启'); return refreshStatus(); })
+      .then(function () { renderStatus(); renderMonitor(); })
+      .catch(function (e) { toast(humanize(e), { bad: true }); });
+  });
+  item('恢复默认', '百分比、偏移、深睡、档位与分类', resetAll, true);
 }
 
 function renderAdvList() {
@@ -2005,16 +2085,27 @@ var ADV_GROUPS = {
     advDef('CPU_FLOOR_M', '电流地板', '毫安，0 = 关闭', 'num', { min: 0, max: 3000 }),
     advDef('MIN_WINDOW_STEPS', '最小窗口步数', '压频窗口的最小步进', 'num', { min: 1, max: 100 })
   ],
-  fsm: [
+  smart: [
     advDef('STRATEGY', '调度策略', '固定封顶 / 六态智能', 'seg', { options: [['cap', '限频'], ['smart', '智能']] }, 'cap'),
     advDef('FSM_BOUNDS', 'ASB/Kin 包络', '1 = 频阶曲线，0 = 百分比查表', 'switch', {}, 1),
     advDef('FSM_ALPHA', '包络混合', '0 均衡 → 1000 省电', 'num', { min: 0, max: 1000 }, 0),
     advDef('FSM_JOINT', '热受限联调', '热受限且 GPU≥90% 时削大核', 'switch', {}, 1),
-    advDef('FSM_GAME_HINT', '游戏直接判定', '命中名单不再等 GPU 确认', 'switch', {}, 1),
     advDef('FSM_LEARN', '会话学习', '按热/掉电信号漂移 alpha', 'switch', {}, 1),
     advDef('FSM_LEARN_RATE', '学习率', '千分比，100 = 10%', 'num', { min: 1, max: 1000 }, 100),
     advDef('FSM_CUR_HEAVY', '重载电流闸门', 'mA，放电才生效', 'num', { min: 0, max: 3000 }, 150),
     advDef('FSM_CUR_MOD', '中载电流闸门', 'mA，放电才生效', 'num', { min: 0, max: 3000 }, 120),
+    advDef('FSM_TEMP_IN', '进入高温', '℃', 'num', { min: 40, max: 100 }, 54),
+    advDef('FSM_TEMP_OUT', '退出高温', '℃', 'num', { min: 35, max: 99 }, 48),
+    advDef('FSM_PSI_MOD', 'PSI 中载', '%', 'num', { min: 0, max: 100 }, 30),
+    advDef('FSM_PSI_HI', 'PSI 重载', '%', 'num', { min: 0, max: 100 }, 50),
+    advDef('FSM_SKIN_HI', '皮肤温上限', '℃', 'num', { min: 0, max: 120 }, 0),
+    advDef('FSM_SKIN_LO', '皮肤温回落', '℃', 'num', { min: 0, max: 120 }, 0),
+    advDef('FSM_ADPF_HI', 'ADPF 阈值', '', 'num', { min: 0, max: 100 }, 0),
+    advDef('FSM_HR_SOFT', '帧率软阈值', '%', 'num', { min: 1, max: 100 }, 70),
+    advDef('FSM_HR_HARD', '帧率硬阈值', '%', 'num', { min: 1, max: 100 }, 45)
+  ],
+  fsm: [
+    advDef('FSM_GAME_HINT', '游戏直接判定', '命中名单不再等 GPU 确认', 'switch', {}, 1),
     advDef('FSM_CPU_HI_IN', '重载进入', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
     advDef('FSM_CPU_HI_OUT', '重载退出', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
     advDef('FSM_CPU_MOD_IN', '中载进入', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
@@ -2030,16 +2121,7 @@ var ADV_GROUPS = {
     advDef('FSM_DWELL_HEAVY_S', '重载驻留', '秒', 'num', { min: 0, max: 600 }, 0),
     advDef('FSM_DWELL_GAME_S', '游戏驻留', '秒', 'num', { min: 0, max: 600 }, 0),
     advDef('FSM_DWELL_SUSTAIN_S', '持续驻留', '秒', 'num', { min: 0, max: 600 }, 0),
-    advDef('FSM_THERMAL_HOLD_S', '热保持', '秒', 'num', { min: 0, max: 1800 }, 0),
-    advDef('FSM_TEMP_IN', '进入高温', '℃', 'num', { min: 40, max: 100 }, 54),
-    advDef('FSM_TEMP_OUT', '退出高温', '℃', 'num', { min: 35, max: 99 }, 48),
-    advDef('FSM_PSI_MOD', 'PSI 中载', '%', 'num', { min: 0, max: 100 }, 30),
-    advDef('FSM_PSI_HI', 'PSI 重载', '%', 'num', { min: 0, max: 100 }, 50),
-    advDef('FSM_SKIN_HI', '皮肤温上限', '℃', 'num', { min: 0, max: 120 }, 0),
-    advDef('FSM_SKIN_LO', '皮肤温回落', '℃', 'num', { min: 0, max: 120 }, 0),
-    advDef('FSM_ADPF_HI', 'ADPF 阈值', '', 'num', { min: 0, max: 100 }, 0),
-    advDef('FSM_HR_SOFT', '帧率软阈值', '%', 'num', { min: 1, max: 100 }, 70),
-    advDef('FSM_HR_HARD', '帧率硬阈值', '%', 'num', { min: 1, max: 100 }, 45)
+    advDef('FSM_THERMAL_HOLD_S', '热保持', '秒', 'num', { min: 0, max: 1800 }, 0)
   ],
   power: [
     advDef('TH_CAP', '主动温控', '到温额外降频', 'switch'),
@@ -2391,6 +2473,7 @@ function pollStatus() {
     renderMeter();
     renderPolicy();
     renderDevice();
+    if (route.tab === 'monitor') renderMonitor();
   }).catch(function () {});
 }
 
@@ -2454,6 +2537,15 @@ function bindEvents() {
       applyScene(scene);
     });
   });
+
+  function backToFunc() {
+    if (history.length > 1) history.back();
+    else go('tune', { replace: true });
+  }
+  var mb = $('#monitorBack');
+  if (mb) mb.addEventListener('click', backToFunc);
+  var xb = $('#miscBack');
+  if (xb) xb.addEventListener('click', backToFunc);
 
   var pb = $('#perfBack');
   if (pb) pb.addEventListener('click', function () {
