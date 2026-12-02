@@ -583,8 +583,7 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
   <!-- ══════════ 应用 ══════════ -->
   <section class="page" id="p-apps" data-title="应用" data-sub="名单、档位与休眠">
     <div class="seg fill" id="appSeg" role="tablist" aria-label="应用分类">
-      <button type="button" data-tab="games" role="tab" class="on">游戏</button>
-      <button type="button" data-tab="modes" role="tab">档位</button>
+      <button type="button" data-tab="apps" role="tab" class="on">应用</button>
       <button type="button" data-tab="cat" role="tab">分类</button>
       <button type="button" data-tab="doze" role="tab">休眠</button>
     </div>
@@ -1375,9 +1374,9 @@ function renderPolicy() {
 }
 
 /* ── 应用页 ─────────────────────────────────────────────── */
-var appTab = 'games';
+var appTab = 'apps';
 var appQuery = '';
-var appData = { games: [], modes: [], cat: {}, doze: {} };
+var appData = { apps: [], games: [], modes: [], cat: {}, doze: {} };
 
 function pkgLetter(pkg) {
   var s = String(pkg || '?').split('.').pop() || '?';
@@ -1401,6 +1400,29 @@ function loadModes() {
       });
     var mpkgs = appData.modes.map(function (m) { return m.pkg; });
     return Promise.all([loadIcons(mpkgs), loadLabels(mpkgs)]);
+  });
+}
+
+function loadApps() {
+  return Promise.all([api('games_list'), api('modes_list')]).then(function (r) {
+    var games = String(r[0] || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+    var modes = String(r[1] || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean)
+      .map(function (line) {
+        var i = line.indexOf('=');
+        return { pkg: line.slice(0, i), mode: line.slice(i + 1) };
+      });
+    var seen = {}, list = [];
+    games.forEach(function (p) {
+      seen[p] = 1;
+      list.push({ pkg: p, mode: 'full', from: 'game' });
+    });
+    modes.forEach(function (m) {
+      if (!seen[m.pkg]) list.push({ pkg: m.pkg, mode: m.mode, from: 'mode' });
+    });
+    list.sort(function (a, b) { return a.pkg < b.pkg ? -1 : 1; });
+    appData.apps = list;
+    var pkgs = list.map(function (a) { return a.pkg; });
+    return Promise.all([loadIcons(pkgs), loadLabels(pkgs)]);
   });
 }
 
@@ -1489,6 +1511,29 @@ function renderApps() {
   var emptyText = $('#appEmptyText');
   var add = $('#appAddBtn');
   add.hidden = false;
+
+  if (appTab === 'apps') {
+    var al = (appData.apps || []).filter(function (a) {
+      return !appQuery || a.pkg.indexOf(appQuery) >= 0 || appName(a.pkg).indexOf(appQuery) >= 0;
+    });
+    empty.hidden = !!al.length;
+    emptyText.textContent = '还没有添加应用，点下面从已安装应用里挑';
+    al.forEach(function (a) {
+      if (ensureNativeIcon(a.pkg)) {}
+      var row = el('div', 'approw');
+      row.appendChild(appIcon(a.pkg));
+      var info = el('div', 'info');
+      info.appendChild(el('b', null, appName(a.pkg)));
+      info.appendChild(el('span', null, a.pkg));
+      row.appendChild(info);
+      var label = a.mode === 'full' ? (a.from === 'game' ? '满血 · 游戏' : '满血') : a.mode + '%';
+      row.appendChild(tag(label, a.mode === 'full' ? '' : 'sav'));
+      row.onclick = function () { pickAppMode(a); };
+      box.appendChild(row);
+    });
+    add.textContent = '＋ 添加应用';
+    return;
+  }
 
   if (appTab === 'games') {
     var list = appData.games.filter(function (p) { return !appQuery || p.indexOf(appQuery) >= 0; });
@@ -1657,6 +1702,49 @@ function confirmRemoveGame(pkg) {
   ]);
 }
 
+function pickAppMode(a) {
+  var body = el('div');
+  body.appendChild(el('p', null, a.pkg));
+  var wrap = el('div');
+  wrap.style.cssText = 'display:flex;gap:8px;margin-top:14px;flex-wrap:wrap';
+  [['full', '满血'], ['90', '90%'], ['70', '70%'], ['50', '50%']].forEach(function (o) {
+    var b = el('button', 'btn', o[1]);
+    b.type = 'button';
+    b.onclick = function () {
+      var p;
+      if (a.from === 'game' && o[0] !== 'full') {
+        p = api('games_del', a.pkg).catch(function () {}).then(function () {
+          return api('modes_set', a.pkg, o[0]);
+        });
+      } else if (a.from === 'game' && o[0] === 'full') {
+        p = Promise.resolve();
+      } else {
+        p = api('modes_set', a.pkg, o[0]);
+      }
+      p.then(function () {
+        toast('已设为 ' + o[1]);
+        closeSheet();
+        return loadApps().then(renderApps);
+      }).catch(function (e) { toast(humanize(e), { bad: true }); });
+    };
+    wrap.appendChild(b);
+  });
+  body.appendChild(wrap);
+  openSheet('应用策略', body, [
+    {
+      label: '删除', cls: 'ghost', run: function () {
+        api('games_del', a.pkg).catch(function () {}).then(function () {
+          return api('modes_del', a.pkg).catch(function () {});
+        }).then(function () {
+          toast('已移除');
+          return loadApps().then(renderApps);
+        });
+      }
+    },
+    { label: '取消' }
+  ]);
+}
+
 function pickMode(pkg) {
   var body = el('div');
   body.appendChild(el('p', null, pkg));
@@ -1713,15 +1801,15 @@ function openAppPicker(mode) {
       l.appendChild(el('span', null, pkg));
       row.appendChild(l);
       row.onclick = function () {
-        if (mode === 'games') {
-          api('games_add', pkg).then(function () {
-            toast('已加入游戏名单');
+        if (mode === 'doze') {
+          api('ds_white_add', pkg).then(function () {
+            toast('已加入白名单');
             closeSheet();
-            return refreshStatus().then(loadGames).then(renderApps);
+            return loadDoze().then(renderApps);
           }).catch(function (e) { toast(humanize(e), { bad: true }); });
         } else {
           closeSheet();
-          pickMode(pkg);
+          pickAppMode({ pkg: pkg, mode: '', from: '' });
         }
       };
       list.appendChild(row);
@@ -1940,8 +2028,9 @@ function go(tab, opts) {
     else b.removeAttribute('aria-current');
   });
   if (tab === 'apps') {
-    if (!appData.games.length && !appData.modes.length) {
-      loadGames().then(loadModes).then(renderApps).catch(function () {});
+    if (DEMO) renderApps();
+    else if (!appData.apps || !appData.apps.length) {
+      loadApps().then(renderApps).catch(function () {});
     } else renderApps();
   }
   window.scrollTo(0, 0);
@@ -2220,6 +2309,7 @@ function bindEvents() {
     b.addEventListener('click', function () {
       appTab = b.getAttribute('data-tab');
       renderApps();
+      if (DEMO) return;
       var loader = appTab === 'games' ? loadGames()
         : appTab === 'modes' ? loadModes()
         : appTab === 'cat' ? loadCat()
@@ -2236,7 +2326,7 @@ function bindEvents() {
 
   $('#appAddBtn').addEventListener('click', function () {
     if (appTab === 'doze') return openAppPicker('doze');
-    openAppPicker(appTab === 'modes' ? 'modes' : 'games');
+    openAppPicker('apps');
   });
 
   $$('#themeSeg button').forEach(function (b) {
@@ -2350,6 +2440,12 @@ function seedDemo() {
     sav_big: '50', sav_mid2: '48', sav_mid: '50', sav_little: '52', sav_gpu: '70',
     bal_big: '65', bal_mid2: '64', bal_mid: '66', bal_little: '65', bal_gpu: '100'
   };
+  appData.apps = [
+    { pkg: 'com.tencent.tmgp.sgame', mode: 'full', from: 'game' },
+    { pkg: 'com.miHoYo.Yuanshen', mode: 'full', from: 'game' },
+    { pkg: 'com.netease.party', mode: 'full', from: 'game' },
+    { pkg: 'com.ss.android.ugc.aweme', mode: '60', from: 'mode' }
+  ];
   appData.games = ['com.tencent.tmgp.sgame', 'com.miHoYo.Yuanshen', 'com.netease.party'];
   store.labels = {
     'com.tencent.tmgp.sgame': '王者荣耀',
