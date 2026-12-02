@@ -57,6 +57,21 @@ class Bridge(private val webView: WebView) {
         }
     }
 
+    /** 本机已安装的第三方应用：pkg\t名称，一行一个。 */
+    @JavascriptInterface
+    fun apps(): String {
+        return try {
+            val pm = webView.context.packageManager
+            pm.getInstalledApplications(0)
+                .filter { (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 }
+                .map { it.packageName + "\t" + pm.getApplicationLabel(it).toString() }
+                .sorted()
+                .joinToString("\n")
+        } catch (e: Throwable) {
+            ""
+        }
+    }
+
     /** 应用图标：模块没装时 WebUI 也能显示真实图标。 */
     @JavascriptInterface
     fun iconOf(pkg: String?): String {

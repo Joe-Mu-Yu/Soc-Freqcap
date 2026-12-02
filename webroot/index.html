@@ -596,7 +596,7 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
       <div class="empty-t">这里是空的</div>
       <div class="empty-s" id="appEmptyText">还没有添加任何应用</div>
     </div>
-    <button class="btn primary block" id="appAddBtn" type="button">＋ 添加应用</button>
+    <button class="btn primary block" id="appAddBtn" type="button" style="display:none">＋ 添加应用</button>
   </section>
 
   <!-- ══════════ 我的 ══════════ -->
@@ -1376,7 +1376,7 @@ function renderPolicy() {
 /* ── 应用页 ─────────────────────────────────────────────── */
 var appTab = 'apps';
 var appQuery = '';
-var appData = { apps: [], games: [], modes: [], cat: {}, doze: {} };
+var appData = { all: [], apps: [], games: [], modes: [], cat: {}, doze: {} };
 
 function pkgLetter(pkg) {
   var s = String(pkg || '?').split('.').pop() || '?';
@@ -1401,6 +1401,23 @@ function loadModes() {
     var mpkgs = appData.modes.map(function (m) { return m.pkg; });
     return Promise.all([loadIcons(mpkgs), loadLabels(mpkgs)]);
   });
+}
+
+function loadAllApps() {
+  if (typeof SOC_APP_NATIVE !== 'undefined' && SOC_APP_NATIVE && typeof SOC_APP_NATIVE.apps === 'function') {
+    var t = '';
+    try { t = SOC_APP_NATIVE.apps() || ''; } catch (e) { t = ''; }
+    appData.all = String(t).split('\n').map(function (line) {
+      var i = line.indexOf('\t');
+      if (i < 1) return { pkg: line.trim(), label: '' };
+      return { pkg: line.slice(0, i).trim(), label: line.slice(i + 1).trim() };
+    }).filter(function (x) { return x.pkg; });
+    return Promise.resolve();
+  }
+  return api('apps_list').then(function (t) {
+    appData.all = String(t || '').split('\n').map(function (x) { return x.trim(); })
+      .filter(Boolean).map(function (pkg) { return { pkg: pkg, label: '' }; });
+  }).catch(function () { appData.all = []; });
 }
 
 function loadApps() {
@@ -1481,6 +1498,22 @@ function appName(pkg) {
   return store.labels[pkg] || String(pkg || '').split('.').pop();
 }
 
+var iconQueue = [], iconTimer = null;
+function queueIcon(pkg) {
+  if (!pkg || store.icons[pkg]) return;
+  if (iconQueue.indexOf(pkg) >= 0) return;
+  iconQueue.push(pkg);
+  if (!iconTimer) iconTimer = setTimeout(flushIcons, 50);
+}
+function flushIcons() {
+  iconTimer = null;
+  var batch = iconQueue.splice(0, 2);
+  var got = false;
+  batch.forEach(function (p) { if (ensureNativeIcon(p)) got = true; });
+  if (got) renderApps();
+  if (iconQueue.length) iconTimer = setTimeout(flushIcons, 60);
+}
+
 function ensureNativeIcon(pkg) {
   if (!pkg || store.icons[pkg]) return false;
   if (typeof SOC_APP_NATIVE === 'undefined' || !SOC_APP_NATIVE ||
@@ -1523,26 +1556,44 @@ function renderApps() {
   add.hidden = false;
 
   if (appTab === 'apps') {
-    var al = (appData.apps || []).filter(function (a) {
-      return !appQuery || a.pkg.indexOf(appQuery) >= 0 || appName(a.pkg).indexOf(appQuery) >= 0;
+    var set = {};
+    (appData.apps || []).forEach(function (a) { set[a.pkg] = a; });
+    var rows = (appData.all || []).map(function (x) {
+      return { pkg: x.pkg, label: x.label, setting: set[x.pkg] };
     });
-    empty.hidden = !!al.length;
-    emptyText.textContent = '还没有添加应用，点下面从已安装应用里挑';
-    al.forEach(function (a) {
-      if (ensureNativeIcon(a.pkg)) {}
+    rows.sort(function (a, b) {
+      var sa = a.setting ? 0 : 1, sb = b.setting ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      return (a.label || a.pkg) < (b.label || b.pkg) ? -1 : 1;
+    });
+    var filtered = rows.filter(function (r) {
+      if (!appQuery) return true;
+      return r.pkg.indexOf(appQuery) >= 0 || (r.label || '').indexOf(appQuery) >= 0;
+    });
+    empty.hidden = !!filtered.length;
+    emptyText.textContent = '没有匹配的应用';
+    filtered.forEach(function (r) {
+      queueIcon(r.pkg);
       var row = el('div', 'approw');
-      row.appendChild(appIcon(a.pkg));
+      row.appendChild(appIcon(r.pkg));
       var info = el('div', 'info');
-      info.appendChild(el('b', null, appName(a.pkg)));
-      info.appendChild(el('span', null, a.pkg));
+      info.appendChild(el('b', null, r.label || appName(r.pkg)));
+      info.appendChild(el('span', null, r.pkg));
       row.appendChild(info);
-      var m = a.from === 'game' ? 'game' : (getMode(a.pkg) || (a.mode === 'full' ? 'game' : 'other'));
-      var names = { game: '游戏', video: '视频', social: '社交', reading: '阅读', other: '其他' };
-      row.appendChild(tag(names[m] || '其他', m === 'game' ? '' : 'sav'));
-      row.onclick = function () { pickAppMode(a); };
+      if (r.setting) {
+        var m = r.setting.from === 'game' ? 'game'
+          : (getMode(r.setting.pkg) || (r.setting.mode === 'full' ? 'game' : 'other'));
+        var names = { game: '游戏', video: '视频', social: '社交', reading: '阅读', other: '其他' };
+        row.appendChild(tag(names[m] || '其他', m === 'game' ? '' : 'sav'));
+      } else {
+        row.appendChild(tag('默认', 'off'));
+      }
+      row.onclick = function () {
+        pickAppMode(r.setting || { pkg: r.pkg, mode: '', from: '' });
+      };
       box.appendChild(row);
     });
-    add.textContent = '＋ 添加应用';
+    add.hidden = true;
     return;
   }
 
@@ -2056,8 +2107,8 @@ function go(tab, opts) {
   });
   if (tab === 'apps') {
     if (DEMO) renderApps();
-    else if (!appData.apps || !appData.apps.length) {
-      loadApps().then(renderApps).catch(function () {});
+    else if (!appData.all || !appData.all.length) {
+      Promise.all([loadApps(), loadAllApps()]).then(renderApps).catch(function () {});
     } else renderApps();
   }
   window.scrollTo(0, 0);
@@ -2473,6 +2524,14 @@ function seedDemo() {
     { pkg: 'com.netease.party', mode: 'full', from: 'game' },
     { pkg: 'com.ss.android.ugc.aweme', mode: '60', from: 'mode' }
   ];
+  appData.all = [
+    { pkg: 'com.tencent.tmgp.sgame', label: '王者荣耀' },
+    { pkg: 'com.miHoYo.Yuanshen', label: '原神' },
+    { pkg: 'com.netease.party', label: '蛋仔派对' },
+    { pkg: 'com.ss.android.ugc.aweme', label: '抖音' },
+    { pkg: 'com.tencent.mm', label: '微信' },
+    { pkg: 'com.tencent.mobileqq', label: 'QQ' }
+  ];
   appData.games = ['com.tencent.tmgp.sgame', 'com.miHoYo.Yuanshen', 'com.netease.party'];
   try { setMode('com.ss.android.ugc.aweme', 'video'); } catch (e) {}
   store.labels = {
@@ -2524,7 +2583,7 @@ function boot() {
     .then(function () {
       store.ready = true;
       renderAll();
-      loadGames().then(loadModes).then(loadCat).then(loadDoze).then(function () {
+      Promise.all([loadApps(), loadAllApps()]).then(loadCat).then(loadDoze).then(function () {
         if (route.tab === 'apps') renderApps();
       }).catch(function () {});
     })
