@@ -489,6 +489,32 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 
 .backbtn{ display:block; margin:0 0 12px; }
 
+/* 功能页：双列玻璃瓦片 */
+.funcgrid{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.tile{
+  display:flex; flex-direction:column; align-items:flex-start; gap:6px;
+  padding:14px; border-radius:20px; text-align:left;
+  background:rgba(255,255,255,.52);
+  -webkit-backdrop-filter:blur(18px) saturate(170%);
+  backdrop-filter:blur(18px) saturate(170%);
+  border:1px solid rgba(255,255,255,.62);
+  box-shadow:0 10px 30px rgba(31,41,55,.08), inset 0 1px 0 rgba(255,255,255,.75);
+  transition:transform 120ms var(--ease);
+}
+[data-theme="dark"] .tile{
+  background:rgba(28,28,30,.55);
+  border-color:rgba(255,255,255,.10);
+  box-shadow:0 12px 32px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
+}
+.tile:active{ transform:scale(.98); }
+.tile .ti{
+  width:32px; height:32px; border-radius:11px; display:grid; place-items:center;
+  background:var(--accent-soft); color:var(--accent);
+}
+.tile .ti svg{ width:18px; height:18px; }
+.tile b{ font-size:14px; font-weight:600; }
+.tile span{ font-size:11.5px; color:var(--text-2); line-height:1.35; }
+
 </style>
 </head>
 <body>
@@ -555,7 +581,14 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
   </section>
 
   <!-- ══════════ 调控 ══════════ -->
-  <section class="page" id="p-tune" data-title="调控" data-sub="一级开关与性能强度">
+  <section class="page" id="p-tune" data-title="功能" data-sub="设置都在二级菜单里">
+    <div class="secttl">限频策略</div>
+    <div class="funcgrid" id="funcGrid"></div>
+    <p class="seghint">每个入口进去就是对应设置，改完即时生效。</p>
+  </section>
+
+  <section class="page" id="p-perf" data-title="性能策略" data-sub="强度与分簇频率">
+    <button class="btn ghost sm backbtn" id="perfBack" type="button">‹ 返回功能</button>
     <div class="card strength">
       <div class="strength-head">
         <div>
@@ -572,12 +605,6 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
       <div class="cluster-sliders" id="clusterSliders" hidden></div>
       <p class="seghint">总滑杆按预设批量写各簇与 GPU；展开后可逐簇微调，写的是同一组键。</p>
     </div>
-
-    <div class="secttl">开关</div>
-    <div class="card list" id="switchList"></div>
-
-    <div class="secttl">高级</div>
-    <div class="card list" id="advList"></div>
   </section>
 
   <!-- ══════════ 应用 ══════════ -->
@@ -1328,6 +1355,44 @@ var ADV_ENTRIES = [
   { id: 'diag', label: '诊断与日志', hint: '日志详细度、探测频率、导出' }
 ];
 
+var FUNC_ICONS = {
+  speed: '<svg viewBox="0 0 24 24"><path d="M4.5 17A8 8 0 1 1 19.5 17"/><path d="M12 16l3.6-6.4"/></svg>',
+  auto: '<svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1L15.5 18l2.1-.9z"/></svg>',
+  thermo: '<svg viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z"/><path d="M12 9v5"/></svg>',
+  moon: '<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  apps: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="2"/><rect x="14" y="4" width="6" height="6" rx="2"/><rect x="4" y="14" width="6" height="6" rx="2"/><rect x="14" y="14" width="6" height="6" rx="2"/></svg>',
+  wrench: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-2.2z"/></svg>'
+};
+
+function renderFuncGrid() {
+  var box = $('#funcGrid');
+  if (!box) return;
+  var items = [
+    { id: 'perf', icon: 'speed', title: '性能策略', desc: '强度、分簇频率、GPU' },
+    { id: 'fsm', icon: 'auto', title: '智能调度', desc: '包络、门限、驻留' },
+    { id: 'power', icon: 'thermo', title: '温控与省电', desc: '温度、PSI、电量' },
+    { id: 'sleep', icon: 'moon', title: '后台与休眠', desc: '熄屏、深睡、唤醒' },
+    { id: 'apps', icon: 'apps', title: '应用策略', desc: '场景、分类、名单' },
+    { id: 'diag', icon: 'wrench', title: '诊断与日志', desc: '日志、探测频率' }
+  ];
+  box.innerHTML = '';
+  items.forEach(function (it) {
+    var b = el('button', 'tile');
+    b.type = 'button';
+    var ic = el('span', 'ti');
+    ic.innerHTML = FUNC_ICONS[it.icon] || '';
+    b.appendChild(ic);
+    b.appendChild(el('b', null, it.title));
+    b.appendChild(el('span', null, it.desc));
+    b.onclick = function () {
+      if (it.id === 'perf') go('perf');
+      else if (it.id === 'apps') go('apps');
+      else openAdv(it.id);
+    };
+    box.appendChild(b);
+  });
+}
+
 function renderAdvList() {
   var box = $('#advList');
   box.innerHTML = '';
@@ -2004,6 +2069,20 @@ function renderAdvGroup(id) {
   };
   body.appendChild(back);
 
+  var swKeys = id === 'fsm' ? ['smart', 'game'] : id === 'sleep' ? ['bg'] : [];
+  if (swKeys.length) {
+    var swCard = el('div', 'card list');
+    swKeys.forEach(function (k) {
+      var sw = switchByKey(k);
+      if (!sw) return;
+      swCard.appendChild(makeRow(
+        sw.label, sw.hint,
+        makeSwitch(sw.get(store.conf), function (v) { commit(sw.patch(v)); })
+      ));
+    });
+    body.appendChild(swCard);
+  }
+
   var list = ADV_GROUPS[id] || [];
   var card = el('div', 'card list');
   list.forEach(function (d) {
@@ -2105,6 +2184,7 @@ function go(tab, opts) {
     if (b.getAttribute('data-p') === tab) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
+  if (tab === 'tune') renderFuncGrid();
   if (tab === 'apps') {
     if (DEMO) renderApps();
     else if (!appData.all || !appData.all.length) {
@@ -2313,9 +2393,7 @@ function renderAll() {
   renderMeter();
   renderScene();
   renderStrength();
-  renderSwitches();
-  renderQuick();
-  renderAdvList();
+  renderFuncGrid();
   renderDevice();
   if (route.tab === 'apps') renderApps();
   if (route.tab === 'adv' && route.adv) renderAdvGroup(route.adv);
@@ -2352,6 +2430,12 @@ function bindEvents() {
       if (scene === 'custom') return;
       applyScene(scene);
     });
+  });
+
+  var pb = $('#perfBack');
+  if (pb) pb.addEventListener('click', function () {
+    if (history.length > 1) history.back();
+    else go('tune', { replace: true });
   });
 
   var ct = $('#clusterToggle');
