@@ -1467,6 +1467,16 @@ function loadLabels(pkgs) {
   }).catch(function () {});
 }
 
+function getMode(pkg) {
+  try { return localStorage.getItem('socfreq-mode-' + pkg) || ''; } catch (e) { return ''; }
+}
+function setMode(pkg, mode) {
+  try {
+    if (mode) localStorage.setItem('socfreq-mode-' + pkg, mode);
+    else localStorage.removeItem('socfreq-mode-' + pkg);
+  } catch (e) {}
+}
+
 function appName(pkg) {
   return store.labels[pkg] || String(pkg || '').split('.').pop();
 }
@@ -1526,8 +1536,9 @@ function renderApps() {
       info.appendChild(el('b', null, appName(a.pkg)));
       info.appendChild(el('span', null, a.pkg));
       row.appendChild(info);
-      var label = a.mode === 'full' ? (a.from === 'game' ? '满血 · 游戏' : '满血') : a.mode + '%';
-      row.appendChild(tag(label, a.mode === 'full' ? '' : 'sav'));
+      var m = a.from === 'game' ? 'game' : (getMode(a.pkg) || (a.mode === 'full' ? 'game' : 'other'));
+      var names = { game: '游戏', video: '视频', social: '社交', reading: '阅读', other: '其他' };
+      row.appendChild(tag(names[m] || '其他', m === 'game' ? '' : 'sav'));
       row.onclick = function () { pickAppMode(a); };
       box.appendChild(row);
     });
@@ -1707,22 +1718,17 @@ function pickAppMode(a) {
   body.appendChild(el('p', null, a.pkg));
   var wrap = el('div');
   wrap.style.cssText = 'display:flex;gap:8px;margin-top:14px;flex-wrap:wrap';
-  [['full', '满血'], ['90', '90%'], ['70', '70%'], ['50', '50%']].forEach(function (o) {
+  var curMode = a.from === 'game' ? 'game' : (getMode(a.pkg) || '');
+  [['game', '游戏'], ['video', '视频'], ['social', '社交'], ['reading', '阅读']].forEach(function (o) {
     var b = el('button', 'btn', o[1]);
     b.type = 'button';
+    if (o[0] === curMode) {
+      b.style.background = 'var(--accent)';
+      b.style.color = '#fff';
+    }
     b.onclick = function () {
-      var p;
-      if (a.from === 'game' && o[0] !== 'full') {
-        p = api('games_del', a.pkg).catch(function () {}).then(function () {
-          return api('modes_set', a.pkg, o[0]);
-        });
-      } else if (a.from === 'game' && o[0] === 'full') {
-        p = Promise.resolve();
-      } else {
-        p = api('modes_set', a.pkg, o[0]);
-      }
-      p.then(function () {
-        toast('已设为 ' + o[1]);
+      applyMode(a, o[0]).then(function () {
+        toast('已设为' + o[1]);
         closeSheet();
         return loadApps().then(renderApps);
       }).catch(function (e) { toast(humanize(e), { bad: true }); });
@@ -1730,12 +1736,13 @@ function pickAppMode(a) {
     wrap.appendChild(b);
   });
   body.appendChild(wrap);
-  openSheet('应用策略', body, [
+  openSheet('应用场景', body, [
     {
-      label: '删除', cls: 'ghost', run: function () {
+      label: '移除', cls: 'ghost', run: function () {
         api('games_del', a.pkg).catch(function () {}).then(function () {
           return api('modes_del', a.pkg).catch(function () {});
         }).then(function () {
+          setMode(a.pkg, '');
           toast('已移除');
           return loadApps().then(renderApps);
         });
@@ -1743,6 +1750,26 @@ function pickAppMode(a) {
     },
     { label: '取消' }
   ]);
+}
+
+function applyMode(a, mode) {
+  if (mode === 'game') {
+    return api('games_add', a.pkg).catch(function () {}).then(function () {
+      return api('modes_del', a.pkg).catch(function () {});
+    }).then(function () {
+      setMode(a.pkg, 'game');
+    });
+  }
+  var prep = (appData.cat && Object.keys(appData.cat).length) ? Promise.resolve() : loadCat();
+  return prep.then(function () {
+    var v = num(appData.cat[mode + '_cpu'], 0);
+    if (!v) v = num(store.conf.CPU_PCT_BIG, 60);
+    return api('modes_set', a.pkg, v);
+  }).then(function () {
+    return api('games_del', a.pkg).catch(function () {});
+  }).then(function () {
+    setMode(a.pkg, mode);
+  });
 }
 
 function pickMode(pkg) {
@@ -2447,6 +2474,7 @@ function seedDemo() {
     { pkg: 'com.ss.android.ugc.aweme', mode: '60', from: 'mode' }
   ];
   appData.games = ['com.tencent.tmgp.sgame', 'com.miHoYo.Yuanshen', 'com.netease.party'];
+  try { setMode('com.ss.android.ugc.aweme', 'video'); } catch (e) {}
   store.labels = {
     'com.tencent.tmgp.sgame': '王者荣耀',
     'com.miHoYo.Yuanshen': '原神',
