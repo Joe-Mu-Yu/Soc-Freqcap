@@ -1,3 +1,17 @@
+# 更新日志
+
+**下载地址（复制到浏览器打开）：https://pan.quark.cn/s/ee8cc937ae5e**
+
+> 点模块卡片上的「更新」会显示失败，这是正常的：GitHub 只放版本号，
+> 安装包放在夸克网盘。复制上面的地址下载 zip，再回管理器里手动安装。
+>
+> 版本号比对用 `module.prop` 里的 `versionCode`。管理器（Magisk / KernelSU / APatch）
+> 读 `module.prop` 的 `updateJson`，发现 `update.json` 里的 `versionCode` 更大，
+> 就在模块卡片上提示有新版本。
+>
+> 模块**只负责报版本号**，安装包统一放网盘，地址写在 `update.json` 的 `zipUrl`。
+> 每次发版请把网盘链接一起更新，并在这里置顶写清楚。
+
 ## V2.5 Beta6 — 2026-12-02 ｜ versionCode 25014
 
 - **省电风格的限速按簇分档**：升频 BIG 1000 / MID 1500 / LITTLE 2000 µs，降频一律 0。
@@ -35,19 +49,6 @@
 - `dsleep.log` 里的「闹钟在 1800 秒内」只对闹钟/日历/待办类包生效，是设计行为；
   待机功耗要查的是它是否**长期**被挡（每个窗口都挡），而不是偶尔挡一次。
 
-# 更新日志
-
-**下载地址（复制到浏览器打开）：https://pan.quark.cn/s/9efff9bed2cf**
-
-> 点模块卡片上的「更新」会显示失败，这是正常的：GitHub 只放版本号，
-> 安装包放在夸克网盘。复制上面的地址下载 zip，再回管理器里手动安装。
->
-> 版本号比对用 `module.prop` 里的 `versionCode`。管理器（Magisk / KernelSU / APatch）
-> 读 `module.prop` 的 `updateJson`，发现 `update.json` 里的 `versionCode` 更大，
-> 就在模块卡片上提示有新版本。
->
-> 模块**只负责报版本号**，安装包统一放网盘，地址写在 `update.json` 的 `zipUrl`。
-> 每次发版请把网盘链接一起更新，并在这里置顶写清楚。
 
 ## V2.5 Beta3 — 2026-11-29 ｜ versionCode 25011
 
