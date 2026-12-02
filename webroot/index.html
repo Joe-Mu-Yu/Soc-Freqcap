@@ -2088,35 +2088,18 @@ var ADV_GROUPS = {
   ],
   smart: [
     advDef('STRATEGY', '自动模式', '智能 / 固定封顶', 'seg', { options: [['smart', '智能'], ['cap', '固定']] }, 'cap'),
-    advDef('FSM_BOUNDS', '主动调频', '开启六态实时调频', 'switch', {}, 1),
     advDef('FSM_LEARN_RATE', '学习强度', '千分比，100 = 10%', 'num', { min: 10, max: 1000 }, 100),
     advDef('FSM_ALPHA', '电池偏置', '往省电推的力度', 'num', { min: 0, max: 1000 }, 0),
-    advDef('FSM_TEMP_IN', '压频起始温度', '℃', 'num', { min: 40, max: 95 }, 54),
-    advDef('FSM_TEMP_OUT', '松手温度', '℃', 'num', { min: 35, max: 94 }, 48),
-    advDef('FSM_PSI_MOD', '卡顿补救阈值', 'PSI 达到该值提前抬频', 'num', { min: 0, max: 100 }, 30),
     advDef('QUIET_NIGHT', '夜间安静', '夜间拉长巡检', 'switch', {}, 1),
     advDef('QUIET_NIGHT_S', '夜间巡检间隔', '秒', 'num', { min: 10, max: 3600 }, 60),
     advDef('BATT_LOW', '低电阈值', '%', 'num', { min: 1, max: 100 }, 15),
     advDef('BATT_LOW_CUT', '低电降档', '%', 'num', { min: 0, max: 100 }, 30)
   ],
   fsm: [
-    advDef('FSM_GAME_HINT', '游戏直接判定', '命中名单不再等 GPU 确认', 'switch', {}, 1),
-    advDef('FSM_CPU_HI_IN', '重载进入', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
-    advDef('FSM_CPU_HI_OUT', '重载退出', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
-    advDef('FSM_CPU_MOD_IN', '中载进入', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
-    advDef('FSM_CPU_MOD_OUT', '中载退出', 'CPU 负载 %', 'num', { min: 1, max: 100 }, 0),
-    advDef('FSM_GPU_GAME_IN', '游戏 GPU 进', 'GPU %', 'num', { min: 1, max: 100 }, 0),
-    advDef('FSM_GPU_GAME_OUT', '游戏 GPU 出', 'GPU %', 'num', { min: 1, max: 100 }, 0),
-    advDef('FSM_GPU_HI_IN', '高 GPU 进', 'GPU %', 'num', { min: 1, max: 100 }, 0),
-    advDef('FSM_GPU_HI_OUT', '高 GPU 出', 'GPU %', 'num', { min: 1, max: 100 }, 0),
-    advDef('FSM_UP_S', '升档窗口', '秒', 'num', { min: 2, max: 120 }, 0),
-    advDef('FSM_DOWN_S', '降档窗口', '秒', 'num', { min: 2, max: 300 }, 0),
-    advDef('FSM_PAIR_S', '配对窗口', '秒', 'num', { min: 2, max: 300 }, 0),
-    advDef('FSM_WARMUP_S', '预热窗口', '秒', 'num', { min: 0, max: 600 }, 0),
-    advDef('FSM_DWELL_HEAVY_S', '重载驻留', '秒', 'num', { min: 0, max: 600 }, 0),
-    advDef('FSM_DWELL_GAME_S', '游戏驻留', '秒', 'num', { min: 0, max: 600 }, 0),
-    advDef('FSM_DWELL_SUSTAIN_S', '持续驻留', '秒', 'num', { min: 0, max: 600 }, 0),
-    advDef('FSM_THERMAL_HOLD_S', '热保持', '秒', 'num', { min: 0, max: 1800 }, 0)
+    advDef('FSM_BOUNDS', '主动调频', '开启六态实时调频', 'switch', {}, 1),
+    advDef('FSM_TEMP_IN', '压频起始温度', '℃', 'num', { min: 40, max: 95 }, 54),
+    advDef('FSM_TEMP_OUT', '松手温度', '℃', 'num', { min: 35, max: 94 }, 48),
+    advDef('FSM_PSI_MOD', '卡顿补救阈值', 'PSI 达到该值提前抬频', 'num', { min: 0, max: 100 }, 30)
   ],
   power: [
     advDef('TH_CAP', '主动温控', '到温额外降频', 'switch'),
@@ -2759,6 +2742,21 @@ function seedDemo() {
 
 /* ── 启动 ───────────────────────────────────────────────── */
 function boot() {
+  if (typeof SOC_APP_NATIVE !== 'undefined' && SOC_APP_NATIVE &&
+      typeof SOC_APP_NATIVE.isDemo === 'function') {
+    var demo = false;
+    try { demo = !!SOC_APP_NATIVE.isDemo(); } catch (e) { demo = false; }
+    if (demo) {
+      DEMO = true;
+      document.documentElement.setAttribute('data-embed', 'app');
+      seedDemo();
+      store.ready = true;
+      var sub0 = $('#pageSub');
+      if (sub0) sub0.textContent = '演示模式 · 未安装模块';
+      renderAll();
+      return;
+    }
+  }
   if (IS_APP) {
     document.documentElement.setAttribute('data-embed', 'app');
     if ($('#uninstallBtn')) $('#uninstallBtn').hidden = true;

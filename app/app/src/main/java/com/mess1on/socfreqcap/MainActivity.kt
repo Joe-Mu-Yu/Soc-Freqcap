@@ -215,6 +215,8 @@ class MainActivity : ComponentActivity() {
         runOnUiThread { actRedeploy() }
     }
 
+    fun isDemoMode(): Boolean = demoMode
+
     fun dismissDialog() {
         ui = ui.copy(dialog = null)
     }

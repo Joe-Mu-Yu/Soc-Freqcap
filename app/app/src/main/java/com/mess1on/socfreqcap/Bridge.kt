@@ -57,6 +57,10 @@ class Bridge(private val webView: WebView) {
         }
     }
 
+    /** 当前是否演示模式（未安装模块）。 */
+    @JavascriptInterface
+    fun isDemo(): Boolean = MainActivity.CUR?.isDemoMode() ?: false
+
     /** 本机已安装的第三方应用：pkg\t名称，一行一个。 */
     @JavascriptInterface
     fun apps(): String {
