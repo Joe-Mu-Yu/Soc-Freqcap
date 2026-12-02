@@ -723,6 +723,31 @@ cleanup_legacy() {
 }
 cleanup_legacy
 
+# ── 音量键选择是否安装内置 App ──
+# 装 App 才有界面和无障碍增强；不装则只有模块本体（省空间、不想开无障碍的人用）。
+# 12 秒内没按键 → 默认安装（大多数人要界面）。
+WANT_APP=1
+ask_install_app() {
+  ui_print " "
+  ui_print "  ┌──────────────────────────────┐"
+  ui_print "  │  音量上 = 安装 App（推荐）   │"
+  ui_print "  │  音量下 = 不装 App，只装模块 │"
+  ui_print "  │  12 秒无操作 = 按安装处理    │"
+  ui_print "  └──────────────────────────────┘"
+  command -v getevent >/dev/null 2>&1 || { ui_print "  无 getevent，默认安装 App"; return 0; }
+  _i=0
+  while [ "$_i" -lt 12 ]; do
+    _ev=$(timeout 1 getevent -qlc 1 2>/dev/null | tail -n 1)
+    case "$_ev" in
+      *KEY_VOLUMEUP*DOWN*)   WANT_APP=1; ui_print "  已选择：安装 App"; return 0 ;;
+      *KEY_VOLUMEDOWN*DOWN*) WANT_APP=0; ui_print "  已选择：只装模块"; return 0 ;;
+    esac
+    _i=$((_i + 1))
+  done
+  ui_print "  超时，按默认安装 App"
+}
+ask_install_app
+
 install_app() {
   APK="$MODPATH/soc_freqcap.apk"
   [ -f "$APK" ] || { ui_print "  ⚠️ 模块里没有 soc_freqcap.apk，跳过 App 安装"; return 0; }
@@ -751,7 +776,11 @@ install_app() {
       ;;
   esac
 }
-install_app
+if [ "$WANT_APP" = "1" ]; then
+  install_app
+else
+  ui_print "  跳过 App 安装（只装模块，没有界面）"
+fi
 
 # 安装完立刻把守护拉起来。
 # 以前刷完模块到重启之间是"没人跑"的状态：cleanup_legacy 刚把旧进程停了，
