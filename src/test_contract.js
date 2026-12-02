@@ -3709,17 +3709,17 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      '主循环里：偏移算完之后才统一重算并施加（顺序错了就会写一遍旧地板）');
   ok(/#from adapt\//.test(fs.readFileSync(MOD0 + '/customize.sh', 'utf8')),
      '装机脚本写的来源标记和守护读的文件是同一份（撤表判据认它）');
-  /* 智能模式日志契约：与 同类实现的「前台: pkg 类型=N FSM=STATE」对齐 */
+  /* 智能模式日志契约：与 kin-daemon 的「前台: pkg 类型=N FSM=STATE」对齐 */
   ok(/前台: %s 类型=%d FSM=%s/.test(csrc) &&
      /static const char \*smart_fsm_name\(int s\)/.test(csrc) &&
      /"DEEP_IDLE", "LIGHT_IDLE", "MODERATE", "HEAVY", "SUSTAINED", "GAMING"/.test(csrc),
-     '前台日志格式与状态名对齐 同类实现（前台: pkg 类型=N FSM=STATE）');
+     '前台日志格式与状态名对齐 Kin（前台: pkg 类型=N FSM=STATE）');
   ok(/nowms - g_smart_fg_log_ms >= 60000/.test(csrc) &&
      /if \(fg_changed \|\| cat_changed \|\| smart_changed \|\| hb\) smart_log_fg\(\)/.test(csrc),
      '前台变化 / 状态切换 / 亮屏 60s 心跳都打同一行');
   ok(/static int fg_type_code\(void\)[\s\S]{0,400}?return 0;[\s\S]{0,200}?return 2;[\s\S]{0,120}?return 4;[\s\S]{0,120}?return 5;/.test(csrc),
      '类型码用 ApplicationInfo.CATEGORY_*：游戏0/视频2/社交4/阅读5');
-  /* 智能模式补全：游戏包直判 GAMING（同类实现 pkg_agrees） */
+  /* 智能模式补全：游戏包直判 GAMING（Kin/ASB pkg_agrees） */
   ok(/int game_hint = g_smart_game_hint && !fg_not_game;/.test(csrc) &&
      /if \(game_hint\)[\s\S]{0,80}?d = SMART_GAMING;/.test(csrc) &&
      /g_smart_game_hint && want == SMART_GAMING/.test(csrc),
@@ -3761,11 +3761,11 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      !/static void sup_min_clamp/.test(csrc),
      '唯一下限写入口 floor_commit（巡检只提交请求）');
 
-  /* 同类实现 旁路子系统：热源决策 / 相机 / zTT / cpuset 矫正 */
+  /* Kin 旁路子系统：热源决策 / 相机 / zTT / cpuset 矫正 */
   ok(/static int thermal_decision\(int junction, int skin\)/.test(csrc) &&
      /static int thermal_disputed\(int junction, int skin\)/.test(csrc) &&
      /if \(g_fsm_disputed && want != SMART_SUSTAINED\) window \+= 1;/.test(csrc),
-     '皮肤锚定决策温 + 双热源争议多要一拍（同类实现 ThermalDecision）');
+     '皮肤锚定决策温 + 双热源争议多要一拍（Kin ThermalDecision）');
   ok(/static int camera_is\(const char \*pkg\)/.test(csrc) &&
      /cfg\.camera_hold_pct >= 40 && cfg\.camera_hold_pct < 100/.test(csrc) &&
      /相机保持/.test(csrc),
@@ -3779,11 +3779,11 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /now - g_csfix_ms < 1000/.test(csrc),
      '游戏 cpuset 被收窄时写回全核（1s 节流）');
 
-  /* 前台检测 1:1 同类实现 getTopAppFast */
+  /* 前台检测 1:1 Kin getTopAppFast */
   ok(/static int fg_scan_top_app\(char \*best, size_t bn, int \*want_found, const char \*want,\s*\n?\s*int \*saw_black\)/.test(csrc) &&
      /\"\/dev\/cpuset\/top-app\/cgroup.procs\",/.test(csrc) &&
      /\"\/dev\/cpuset\/top-app\/tasks\",/.test(csrc),
-     '前台快路径：top-app cgroup.procs 优先、tasks 兜底（与 同类实现 同序）');
+     '前台快路径：top-app cgroup.procs 优先、tasks 兜底（与 Kin 同序）');
   ok(/now - g_fast_ms < 300/.test(csrc) && /g_fast_black = black;/.test(csrc),
      '300ms 缓存（空结果也缓存）+ 黑名单标记');
   ok(/static int fg_valid_pkg\(const char \*p\)/.test(csrc) &&
@@ -3860,7 +3860,7 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   ok(/LRN_FILE         RUN_DIR "\/smart_learn.conf"/.test(csrc) &&
      /fprintf\(f, "%d %d %d %ld %d %d %d %d\\n"/.test(csrc),
      '学习结果持久化到 run/smart_learn.conf（12 桶全套）');
-  /* 智能模式封顶模型：完全对齐 同类实现（级别 + 包络 + 本机缩放 + 电流闸门） */
+  /* 智能模式封顶模型：完全对齐 ASB/Kin（级别 + 包络 + 本机缩放 + 电流闸门） */
   ok(/kFsmLevel\[SMART_STATE_COUNT\] = \{0\.0f, 0\.15f, 0\.45f, 0\.72f, 0\.62f, 1\.0f\}/.test(csrc) &&
      /kBalMaxB_F = 1881600/.test(csrc) && /kBatMaxB_C = 1632000/.test(csrc) &&
      /FSM_REF_MAX_B 3302400/.test(csrc),
@@ -3926,7 +3926,7 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /smart_fsm_enter\(target,/.test(csrc) &&
      /clusters_below_half/.test(csrc) &&
      /静置且各簇低于半帽/.test(csrc),
-     '切前台预热默认关（遗留项，同类实现 无此逻辑）；静置跨档快降仍在');
+     '切前台预热默认关（遗留项，ASB/Kin 无此逻辑）；静置跨档快降仍在');
   ok(/p\[l\] != '\/' && p\[l\] != ':'/.test(csrc),
      '前台包名解析剥离 :process 后缀（分身/多开），多用户 u10/u0a123 已覆盖');
   ok(/grab_pkg_relaxed/.test(csrc) && /is_game_overlay/.test(csrc) &&
