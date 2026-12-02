@@ -54,7 +54,13 @@
 html,body{ margin:0; padding:0; }
 html{ -webkit-text-size-adjust:100%; }
 body{
-  background:var(--bg); color:var(--text);
+  background-color:var(--bg);
+  background-image:
+    radial-gradient(900px 620px at 16% 6%, rgba(147,197,253,.55), transparent 62%),
+    radial-gradient(720px 520px at 94% 78%, rgba(196,181,253,.45), transparent 62%),
+    linear-gradient(180deg, rgba(240,245,255,.92), rgba(247,247,249,0) 42%);
+  background-attachment:fixed;
+  color:var(--text);
   font-family:system-ui,-apple-system,"MiSans","HarmonyOS Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif;
   font-size:var(--fs-body); line-height:1.45;
   -webkit-font-smoothing:antialiased;
@@ -100,11 +106,26 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 
 /* ── 通用卡片 / 行 ──────────────────────────────────────── */
 .card{
-  background:var(--surface); border-radius:var(--r-lg);
+  background:rgba(255,255,255,.52);
+  -webkit-backdrop-filter:blur(18px) saturate(170%);
+  backdrop-filter:blur(18px) saturate(170%);
+  border-radius:var(--r-lg);
   padding:6px 16px; margin-bottom:12px;
-  border:1px solid var(--line);
+  border:1px solid rgba(255,255,255,.62);
+  box-shadow:0 10px 30px rgba(31,41,55,.08), inset 0 1px 0 rgba(255,255,255,.75);
 }
-[data-theme="dark"] .card{ border-color:var(--line); }
+[data-theme="dark"] body{
+  background-color:#000;
+  background-image:
+    radial-gradient(900px 620px at 16% 6%, rgba(37,99,235,.38), transparent 62%),
+    radial-gradient(720px 520px at 94% 78%, rgba(168,85,247,.30), transparent 62%),
+    linear-gradient(180deg, rgba(11,17,32,.92), rgba(0,0,0,0) 42%);
+}
+[data-theme="dark"] .card{
+  background:rgba(28,28,30,.55);
+  border-color:rgba(255,255,255,.10);
+  box-shadow:0 12px 32px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
+}
 .card.list{ padding:0 16px; }
 .secttl{
   font-size:var(--fs-sub); font-weight:600; color:var(--text-2);
@@ -128,7 +149,11 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 .switch::before{ content:""; position:absolute; inset:-6px -2px; }
 .switch input{ position:absolute; opacity:0; width:100%; height:100%; margin:0; }
 .switch i{
-  position:absolute; inset:0; border-radius:999px; background:var(--surface-3);
+  position:absolute; inset:0; border-radius:999px;
+  background:rgba(120,120,128,.26);
+  -webkit-backdrop-filter:blur(10px) saturate(160%);
+  backdrop-filter:blur(10px) saturate(160%);
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.14), inset 0 -1px 0 rgba(255,255,255,.30);
   transition:background var(--dur) var(--ease);
 }
 .switch i::before{
@@ -194,7 +219,19 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 .btn:active{ transform:scale(.97); }
 .btn.primary{ background:var(--accent); color:var(--on-accent); }
 .btn.primary:active{ background:var(--accent-press); }
-.btn.ghost{ background:transparent; color:var(--accent); border:1px solid var(--accent); }
+.btn.ghost{
+  background:rgba(255,255,255,.35);
+  -webkit-backdrop-filter:blur(12px) saturate(160%);
+  backdrop-filter:blur(12px) saturate(160%);
+  color:var(--accent);
+  border:1px solid rgba(255,255,255,.62);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.7);
+}
+[data-theme="dark"] .btn.ghost{
+  background:rgba(255,255,255,.08);
+  border-color:rgba(255,255,255,.14);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.10);
+}
 .btn.danger{ background:var(--danger); color:#fff; }
 .btn.sm{ height:38px; padding:0 14px; font-size:var(--fs-sub); border-radius:10px; position:relative; }
 .btn.sm::after{ content:""; position:absolute; inset:-3px 0; }
@@ -441,6 +478,17 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 /* hidden 属性优先级（.notice/.empty 有显式 display） */
 [hidden]{ display:none !important; }
 
+/* 性能强度：分簇滑杆 */
+.cluster-sliders{ margin-top:10px; padding-top:8px; border-top:1px solid var(--line); }
+.csrow{ padding:8px 0 4px; }
+.cshead{ display:flex; align-items:baseline; gap:8px; font-size:12px; color:var(--text-2); }
+.cshead i{ font-style:normal; font-weight:600; color:var(--text); }
+.cshead b{ margin-left:auto; font-size:13px; color:var(--text); }
+.cshead span{ font-size:11px; color:var(--text-3); }
+.csrow .slider{ margin-top:2px; }
+
+.backbtn{ display:block; margin:0 0 12px; }
+
 </style>
 </head>
 <body>
@@ -520,7 +568,9 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
              aria-label="性能强度">
       <div class="strength-scale"><span>省电</span><span>均衡</span><span>性能</span></div>
       <div class="strength-preview" id="strPreview">—</div>
-      <p class="seghint">快捷调节：按预设同时写各簇与 GPU；逐簇精调在「高级 → CPU/GPU 封顶细节」。</p>
+      <button class="btn ghost sm" id="clusterToggle" type="button">分簇调节</button>
+      <div class="cluster-sliders" id="clusterSliders" hidden></div>
+      <p class="seghint">总滑杆按预设批量写各簇与 GPU；展开后可逐簇微调，写的是同一组键。</p>
     </div>
 
     <div class="secttl">开关</div>
@@ -944,24 +994,9 @@ var SWITCHES = [
     patch: function (on) { return { FSM_GAME_HINT: on ? 1 : 0, GAME_GRACE_SEC: on ? 30 : 0 }; }
   },
   {
-    key: 'charge', label: '充电不限制', hint: '插电时抬到满速，避免充电也压着',
-    get: function (c) { return c.CHG_UNCAP === '1'; },
-    patch: function (on) { return { CHG_UNCAP: on ? 1 : 0 }; }
-  },
-  {
-    key: 'lock', label: '锁屏保持限频', hint: '关掉则锁屏解除封顶、交还系统',
-    get: function (c) { return c.SCREEN_POLICY !== 'uncap'; },
-    patch: function (on) { return { SCREEN_POLICY: on ? 'cap' : 'uncap' }; }
-  },
-  {
     key: 'bg', label: '后台压制', hint: '后台应用收窄到小核、限制调度上限',
     get: function (c) { return c.BG_LIGHT === '1'; },
     patch: function (on) { return { BG_LIGHT: on ? 1 : 0 }; }
-  },
-  {
-    key: 'thermal', label: '主动温控', hint: '到设定温度就额外降频；关掉交给内核热管理',
-    get: function (c) { return c.TH_CAP === '1'; },
-    patch: function (on) { return { TH_CAP: on ? 1 : 0 }; }
   }
 ];
 
@@ -1194,6 +1229,71 @@ function renderStrength() {
   $('#strLbl').textContent = '性能强度 · ' + tag;
 
   paintStrengthPreview();
+  renderClusterSliders();
+}
+
+function renderClusterSliders() {
+  var box = $('#clusterSliders');
+  if (!box) return;
+  var hz = clusterHzMap(store.status || {});
+  var defs = [['BIG', '超大核', 'big'], ['MID2', '大核', 'mid2'], ['MID', '中核', 'mid'], ['LITTLE', '小核', 'little']];
+  box.innerHTML = '';
+  var shown = 0;
+  defs.forEach(function (d) {
+    var hw = hz[d[2]];
+    if (!hw) return;
+    shown++;
+    var cur = num(store.conf['CPU_PCT_' + d[0]], 0);
+    var row = el('div', 'csrow');
+    var head = el('div', 'cshead');
+    head.appendChild(el('i', null, d[1]));
+    var val = el('b', null, cur + '%');
+    head.appendChild(val);
+    var mhz = el('span', null, (hw * cur / 100 / 1e6).toFixed(2) + 'G');
+    head.appendChild(mhz);
+    row.appendChild(head);
+    var inp = el('input');
+    inp.type = 'range';
+    inp.className = 'slider';
+    inp.min = 1; inp.max = 100; inp.value = cur;
+    inp.style.setProperty('--p', cur + '%');
+    inp.oninput = function () {
+      var v = num(inp.value, cur);
+      inp.style.setProperty('--p', v + '%');
+      val.textContent = v + '%';
+      mhz.textContent = (hw * v / 100 / 1e6).toFixed(2) + 'G';
+    };
+    inp.onchange = function () { setK('CPU_PCT_' + d[0], num(inp.value, cur)); };
+    row.appendChild(inp);
+    box.appendChild(row);
+  });
+
+  var gpuPct = num(store.conf.GPU_PCT, 100);
+  var grow = el('div', 'csrow');
+  var gh = el('div', 'cshead');
+  gh.appendChild(el('i', null, 'GPU'));
+  var gv = el('b', null, gpuPct + '%');
+  gh.appendChild(gv);
+  grow.appendChild(gh);
+  var gi = el('input');
+  gi.type = 'range';
+  gi.className = 'slider';
+  gi.min = 1; gi.max = 100; gi.value = gpuPct;
+  gi.style.setProperty('--p', gpuPct + '%');
+  gi.oninput = function () {
+    var v = num(gi.value, gpuPct);
+    gi.style.setProperty('--p', v + '%');
+    gv.textContent = v + '%';
+  };
+  gi.onchange = function () { setK('GPU_PCT', num(gi.value, gpuPct)); };
+  grow.appendChild(gi);
+  box.appendChild(grow);
+
+  if (!shown) box.appendChild(el('p', 'seghint', '连接后显示本机各簇'));
+
+  try {
+    box.hidden = localStorage.getItem('socfreq-cluster-open') !== '1';
+  } catch (e) { box.hidden = true; }
 }
 
 function applyStrength(v) {
@@ -1223,7 +1323,6 @@ function renderSwitches() {
 }
 
 var ADV_ENTRIES = [
-  { id: 'cap', label: 'CPU / GPU 封顶细节', hint: '分簇上限、最低频、跟随下限' },
   { id: 'fsm', label: '智能调度参数', hint: '包络、门限、驻留与学习' },
   { id: 'power', label: '温控与省电', hint: '温度、PSI、电量、调速器' },
   { id: 'sleep', label: '后台与休眠', hint: '熄屏策略、深睡、唤醒' },
@@ -1251,7 +1350,7 @@ function renderAdvList() {
 function renderQuick() {
   var box = $('#quickList');
   box.innerHTML = '';
-  ['game', 'charge', 'lock'].forEach(function (k) {
+  ['game', 'bg'].forEach(function (k) {
     var sw = switchByKey(k);
     if (!sw) return;
     var ctl = makeSwitch(sw.get(store.conf), function (v) { commit(sw.patch(v)); });
@@ -1709,6 +1808,15 @@ function renderAdvGroup(id) {
   var body = $('#advBody');
   body.innerHTML = '';
 
+  var back = el('button', 'btn ghost sm backbtn');
+  back.type = 'button';
+  back.textContent = '‹ 返回调控';
+  back.onclick = function () {
+    if (history.length > 1) history.back();
+    else go('tune', { replace: true });
+  };
+  body.appendChild(back);
+
   var list = ADV_GROUPS[id] || [];
   var card = el('div', 'card list');
   list.forEach(function (d) {
@@ -1762,11 +1870,6 @@ function renderAdvGroup(id) {
   });
   body.appendChild(card);
 
-  if (id === 'cap') {
-    var tip = el('p', 'seghint', '这里的分簇滑杆与「性能强度」写的是同一组键：性能强度按预设批量插值，这里逐簇微调。');
-    body.appendChild(tip);
-  }
-
   if (id === 'diag') {
     var c2 = el('div', 'card list');
     var b1 = el('button', 'row tap');
@@ -1794,9 +1897,13 @@ function commitOne(k, v) { setK(k, v); }
 /* ── 路由 ───────────────────────────────────────────────── */
 var route = { tab: 'home', adv: null };
 
-function go(tab) {
+function go(tab, opts) {
+  opts = opts || {};
   route.tab = tab;
   route.adv = null;
+  if (!opts.replace) {
+    try { history.pushState({ tab: tab }, '', '#' + tab); } catch (e) {}
+  }
   var back = $('#backBtn');
   if (back) back.hidden = tab !== 'adv';
   $$('.page').forEach(function (p) { p.classList.remove('on'); });
@@ -1819,7 +1926,7 @@ function go(tab) {
   window.scrollTo(0, 0);
 }
 
-function openAdv(id) {
+function openAdv(id, replace) {
   route.adv = id;
   renderAdvGroup(id);
   var sec = $('#p-adv');
@@ -1827,10 +1934,29 @@ function openAdv(id) {
   for (var i = 0; i < ADV_ENTRIES.length; i++) if (ADV_ENTRIES[i].id === id) label = ADV_ENTRIES[i].label;
   sec.setAttribute('data-title', label);
   sec.setAttribute('data-sub', '改动立即生效');
-  go('adv');
-  route.adv = id;
+  $$('.page').forEach(function (p) { p.classList.remove('on'); });
+  sec.classList.add('on');
+  var back = $('#backBtn');
+  if (back) back.hidden = false;
   $('#pageTitle').textContent = label;
+  $('#pageSub').textContent = '改动立即生效';
+  $$('#tabbar button').forEach(function (b) { b.classList.remove('on'); });
+  if (!replace) {
+    try { history.pushState({ tab: 'adv', adv: id }, '', '#adv/' + id); } catch (e) {}
+  }
+  window.scrollTo(0, 0);
 }
+
+window.addEventListener('popstate', function (e) {
+  var st = e.state || {};
+  if (st.tab === 'adv' && st.adv) { openAdv(st.adv, true); return; }
+  go(st.tab || 'home', { replace: true });
+});
+
+window.__sfBack = function () {
+  if (history.length > 1) { history.back(); return true; }
+  return false;
+};
 
 /* ── 日志 / 导出 / 导入 / 维护 ──────────────────────────── */
 function showLogs() {
@@ -2038,6 +2164,15 @@ function bindEvents() {
       if (scene === 'custom') return;
       applyScene(scene);
     });
+  });
+
+  var ct = $('#clusterToggle');
+  if (ct) ct.addEventListener('click', function () {
+    var box = $('#clusterSliders');
+    if (!box) return;
+    box.hidden = !box.hidden;
+    ct.textContent = box.hidden ? '分簇调节' : '收起分簇';
+    try { localStorage.setItem('socfreq-cluster-open', box.hidden ? '0' : '1'); } catch (e) {}
   });
 
   var sl = $('#strSlider');

@@ -15,6 +15,14 @@ import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.border
@@ -657,10 +665,10 @@ private fun GlassTabBar(
 ) {
     val shape = RoundedCornerShape(28.dp)
     val tabs = listOf(
-        Triple("home", "◎", "概览"),
-        Triple("tune", "☰", "调控"),
-        Triple("apps", "▦", "应用"),
-        Triple("me", "◉", "我的")
+        "home" to "概览",
+        "tune" to "调控",
+        "apps" to "应用",
+        "me" to "我的"
     )
     Column(
         modifier
@@ -705,13 +713,12 @@ private fun GlassTabBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Text(
-                        t.second,
-                        color = if (on) Miuix.accent(dark) else Miuix.text2(dark),
-                        fontSize = 18.sp
+                    TabGlyph(
+                        kind = t.first,
+                        color = if (on) Miuix.accent(dark) else Miuix.text2(dark)
                     )
                     Text(
-                        t.third,
+                        t.second,
                         color = if (on) Miuix.accent(dark) else Miuix.text2(dark),
                         fontSize = 11.sp
                     )
@@ -883,6 +890,60 @@ private fun DialogHost(spec: DialogSpec, dark: Boolean, backdrop: Backdrop) {
                         }
                     )
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun TabGlyph(kind: String, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(22.dp)) {
+        val s = size.minDimension
+        val sw = s * 0.095f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (kind) {
+            "home" -> {
+                drawArc(
+                    color = color, startAngle = 200f, sweepAngle = 140f, useCenter = false,
+                    topLeft = Offset(s * 0.12f, s * 0.18f),
+                    size = Size(s * 0.76f, s * 0.76f), style = stroke
+                )
+                drawLine(
+                    color, Offset(s * 0.5f, s * 0.56f), Offset(s * 0.69f, s * 0.28f),
+                    strokeWidth = sw, cap = StrokeCap.Round
+                )
+            }
+            "tune" -> {
+                drawLine(color, Offset(s * 0.16f, s * 0.3f), Offset(s * 0.84f, s * 0.3f), sw, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.16f, s * 0.5f), Offset(s * 0.62f, s * 0.5f), sw, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.16f, s * 0.7f), Offset(s * 0.46f, s * 0.7f), sw, StrokeCap.Round)
+                drawCircle(color, s * 0.075f, Offset(s * 0.68f, s * 0.3f))
+                drawCircle(color, s * 0.075f, Offset(s * 0.38f, s * 0.5f))
+                drawCircle(color, s * 0.075f, Offset(s * 0.62f, s * 0.7f))
+            }
+            "apps" -> {
+                val r = s * 0.16f
+                listOf(
+                    Offset(s * 0.3f, s * 0.3f), Offset(s * 0.7f, s * 0.3f),
+                    Offset(s * 0.3f, s * 0.7f), Offset(s * 0.7f, s * 0.7f)
+                ).forEach {
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(it.x - r, it.y - r),
+                        size = Size(r * 2, r * 2),
+                        cornerRadius = CornerRadius(r * 0.55f),
+                        style = stroke
+                    )
+                }
+            }
+            else -> {
+                drawCircle(color, s * 0.15f, Offset(s * 0.5f, s * 0.34f), style = stroke)
+                drawArc(
+                    color = color, startAngle = 200f, sweepAngle = 140f, useCenter = false,
+                    topLeft = Offset(s * 0.2f, s * 0.5f),
+                    size = Size(s * 0.6f, s * 0.46f), style = stroke
+                )
             }
         }
     }
