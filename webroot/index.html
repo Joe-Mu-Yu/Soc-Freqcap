@@ -561,6 +561,10 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 .aifill{ height:100%; border-radius:3px; background:linear-gradient(90deg,#2563EB,#F472B6); }
 [data-theme="dark"] .aitrack{ background:rgba(255,255,255,.10); }
 
+/* 未接入的项：置灰 */
+.offrow{ opacity:.55; }
+.offrow .lbl b{ color:var(--text-2); }
+
 </style>
 </head>
 <body>
@@ -1667,6 +1671,95 @@ function renderSmartStrategy(body) {
   body.appendChild(catCard);
 }
 
+function renderSmartSettings(body) {
+  var conf = store.conf || {};
+
+  function section(title) { body.appendChild(el('div', 'secttl', title)); }
+  function card() { var c = el('div', 'card list'); body.appendChild(c); return c; }
+  function swRow(cardEl, label, key, def, desc, enabled) {
+    var on = conf[key] !== undefined ? conf[key] === '1' : def === 1;
+    var ctl = makeSwitch(on, function (v) {
+      if (enabled === false) { toast('当前核心未接入'); return; }
+      setK(key, v ? 1 : 0);
+    });
+    var row = makeRow(label, desc, ctl);
+    if (enabled === false) row.classList.add('offrow');
+    cardEl.appendChild(row);
+  }
+  function sliderRow(cardEl, label, key, min, max, def, unit, desc, enabled, step) {
+    var v = conf[key] !== undefined && conf[key] !== '' ? num(conf[key], def) : def;
+    var row = el('div', 'row');
+    var l = el('div', 'lbl');
+    l.appendChild(el('b', null, label));
+    if (desc) l.appendChild(el('span', null, desc));
+    row.appendChild(l);
+    var box = el('div');
+    box.style.cssText = 'display:flex;align-items:center;gap:8px;flex:0 0 190px';
+    var rg = el('input');
+    rg.type = 'range'; rg.className = 'slider';
+    rg.min = min; rg.max = max; rg.step = step || 1;
+    rg.value = clamp(v, min, max);
+    rg.style.flex = '1';
+    var val = el('b', null, rg.value + (unit || ''));
+    val.style.cssText = 'font-size:12px;min-width:44px;text-align:right';
+    rg.style.setProperty('--p', ((rg.value - min) / (max - min) * 100) + '%');
+    rg.oninput = function () {
+      rg.style.setProperty('--p', ((rg.value - min) / (max - min) * 100) + '%');
+      val.textContent = rg.value + (unit || '');
+    };
+    rg.onchange = function () {
+      if (enabled === false) { toast('当前核心未接入'); return; }
+      setK(key, num(rg.value, v));
+    };
+    box.appendChild(rg); box.appendChild(val);
+    row.appendChild(box);
+    if (enabled === false) row.classList.add('offrow');
+    cardEl.appendChild(row);
+  }
+
+  // 智能模式
+  var c0 = card();
+  swRow(c0, '智能模式', 'STRATEGY', 0, '开启后按学习结果在省电/均衡/性能之间自动切换', true);
+  c0.appendChild(el('p', 'seghint', '下面的开关用来微调它的脾气；关掉即固定按比例封顶。'));
+
+  section('智能 / 自适应');
+  var c1 = card();
+  swRow(c1, '主动调频', 'FSM_BOUNDS', 1, '按负载实时调整 CPU/GPU 上限', true);
+  swRow(c1, '低温性能', 'KIN_COOL_PERF', 1, '发热时把温度上限压得更省电（当前核心未接入）', false);
+  swRow(c1, '充电时也省电', 'KIN_CHARGE_SAVER', 0, '开启后充电也保持省电（当前核心未接入）', false);
+  sliderRow(c1, '学习强度', 'FSM_LEARN_RATE', 10, 1000, 100, '', '学习量越大，影响越大', true);
+  sliderRow(c1, '智能省电偏向', 'FSM_ALPHA', 0, 1000, 0, '', '整体往省电推，仅影响智能档', true);
+
+  section('自动省电 / 夜间安静');
+  var c2 = card();
+  swRow(c2, '低电自动省电', 'KIN_AUTO_BATT', 1, '电量低于阈值时自动省电（当前核心未接入）', false);
+  sliderRow(c2, '低电触发量', 'BATT_LOW', 5, 30, 20, '%', '电量 ≤ 此值开始省电', true);
+  swRow(c2, '夜间安静', 'QUIET_NIGHT', 1, '夜间拉长巡检，减少唤醒', true);
+  sliderRow(c2, '夜间开始', 'KIN_NIGHT_START', 0, 23, 0, ' 时', '几点进入夜间（当前核心未接入）', false);
+  sliderRow(c2, '夜间结束', 'KIN_NIGHT_END', 0, 23, 7, ' 时', '几点退出夜间（当前核心未接入）', false);
+
+  section('温度控制');
+  var c3 = card();
+  sliderRow(c3, '开始降温温度', 'KIN_TH_HIGH', 40, 95, 55, '℃', '超过此温度开始逐步压频（当前核心未接入）', false);
+  sliderRow(c3, '热保护温度', 'KIN_TH_PROTECT', 40, 100, 60, '℃', '达到此温度强力保护（当前核心未接入）', false);
+  sliderRow(c3, '压频起始温度', 'FSM_TEMP_IN', 40, 95, 54, '℃', '主动调频进入冷却档的温度', true);
+  sliderRow(c3, '松手温度', 'FSM_TEMP_OUT', 35, 94, 50, '℃', '降到该温度以下才退出热控', true);
+
+  section('系统优化（WiFi / 网络 / 内存）');
+  var c4 = card();
+  swRow(c4, 'WiFi / 网络 / 内存调优', 'KIN_SYS_TUNE', 1, '当前核心未接入', false);
+  swRow(c4, '开机精简', 'KIN_BOOT_TRIM', 0, '当前核心未接入', false);
+  swRow(c4, '后台内存回收', 'KIN_BG_TRIM', 0, '当前核心未接入', false);
+
+  section('触控加速');
+  var c5 = card();
+  swRow(c5, '触控加速', 'KIN_TOUCH_BOOST', 0, '滑动/点击时临时抬频（当前核心未接入）', false);
+
+  section('高级阈值');
+  var c6 = card();
+  swRow(c6, '高级阈值', 'KIN_ADV_THRESH', 0, '学习/热信号细节，一般不用动（当前核心未接入）', false);
+}
+
 function catLine(cat) {
   var c = appData.cat || {};
   var little = num(c[cat + '_cpu_little'], num(c[cat + '_cpu'], 0));
@@ -2423,6 +2516,7 @@ function renderAdvGroup(id) {
   body.appendChild(back);
 
   if (id === 'fsm') { renderSmartStrategy(body); return; }
+  if (id === 'smart') { renderSmartSettings(body); return; }
 
   var swKeys = id === 'sleep' ? ['bg'] : [];
   if (swKeys.length) {
