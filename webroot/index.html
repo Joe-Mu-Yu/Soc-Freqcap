@@ -564,6 +564,7 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 /* 未接入的项：置灰 */
 .offrow{ opacity:.55; }
 .offrow .lbl b{ color:var(--text-2); }
+.tile.wide{ grid-column: 1 / -1; }
 
 </style>
 </head>
@@ -1409,6 +1410,7 @@ function renderSwitches() {
 }
 
 var ADV_ENTRIES = [
+  { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
   { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
   { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
   { id: 'power', label: '温控与省电', hint: '温度、PSI、电量、调速器' },
@@ -1432,6 +1434,9 @@ function renderFuncGrid() {
   var box = $('#funcGrid');
   if (!box) return;
   var groups = [
+    { title: '全局配置', items: [
+      ['global', 'tune2', '全局配置', '游戏/后台、低电、夜间、温度、系统优化']
+    ]},
     { title: '智能模式', items: [
       ['monitor', 'chart', '智能监控', '档位、alpha、温度、电流'],
       ['fsm', 'auto', '智能策略', '包络、门限、驻留'],
@@ -1455,6 +1460,7 @@ function renderFuncGrid() {
     g.items.forEach(function (it) {
       var b = el('button', 'tile');
       b.type = 'button';
+      if (g.items.length === 1) b.classList.add('wide');
       var ic = el('span', 'ti');
       ic.innerHTML = FUNC_ICONS[it[1]] || '';
       b.appendChild(ic);
@@ -1678,102 +1684,106 @@ function renderSmartStrategy(body) {
   body.appendChild(catCard);
 }
 
-function renderSmartSettings(body) {
+function cfgSection(body, title) { body.appendChild(el('div', 'secttl', title)); }
+function cfgCard(body) { var c = el('div', 'card list'); body.appendChild(c); return c; }
+function cfgSwitch(cardEl, label, key, def, desc, enabled) {
   var conf = store.conf || {};
-
-  function section(title) { body.appendChild(el('div', 'secttl', title)); }
-  function card() { var c = el('div', 'card list'); body.appendChild(c); return c; }
-  function swRow(cardEl, label, key, def, desc, enabled) {
-    var on = conf[key] !== undefined ? conf[key] === '1' : def === 1;
-    var ctl = makeSwitch(on, function (v) {
-      if (enabled === false) { toast('当前核心未接入'); return; }
-      setK(key, v ? 1 : 0);
-    });
-    var row = makeRow(label, desc, ctl);
-    if (enabled === false) row.classList.add('offrow');
-    cardEl.appendChild(row);
-  }
-  function sliderRow(cardEl, label, key, min, max, def, unit, desc, enabled, step) {
-    var v = conf[key] !== undefined && conf[key] !== '' ? num(conf[key], def) : def;
-    var row = el('div', 'row');
-    var l = el('div', 'lbl');
-    l.appendChild(el('b', null, label));
-    if (desc) l.appendChild(el('span', null, desc));
-    row.appendChild(l);
-    var box = el('div');
-    box.style.cssText = 'display:flex;align-items:center;gap:8px;flex:0 0 190px';
-    var rg = el('input');
-    rg.type = 'range'; rg.className = 'slider';
-    rg.min = min; rg.max = max; rg.step = step || 1;
-    rg.value = clamp(v, min, max);
-    rg.style.flex = '1';
-    var val = el('b', null, rg.value + (unit || ''));
-    val.style.cssText = 'font-size:12px;min-width:44px;text-align:right';
+  var on = conf[key] !== undefined ? conf[key] === '1' : def === 1;
+  var ctl = makeSwitch(on, function (v) {
+    if (enabled === false) { toast('当前核心未接入'); return; }
+    setK(key, v ? 1 : 0);
+  });
+  var row = makeRow(label, desc, ctl);
+  if (enabled === false) row.classList.add('offrow');
+  cardEl.appendChild(row);
+}
+function cfgSlider(cardEl, label, key, min, max, def, unit, desc, enabled, step) {
+  var conf = store.conf || {};
+  var v = conf[key] !== undefined && conf[key] !== '' ? num(conf[key], def) : def;
+  var row = el('div', 'row');
+  var l = el('div', 'lbl');
+  l.appendChild(el('b', null, label));
+  if (desc) l.appendChild(el('span', null, desc));
+  row.appendChild(l);
+  var box = el('div');
+  box.style.cssText = 'display:flex;align-items:center;gap:8px;flex:0 0 190px';
+  var rg = el('input');
+  rg.type = 'range'; rg.className = 'slider';
+  rg.min = min; rg.max = max; rg.step = step || 1;
+  rg.value = clamp(v, min, max);
+  rg.style.flex = '1';
+  var val = el('b', null, rg.value + (unit || ''));
+  val.style.cssText = 'font-size:12px;min-width:44px;text-align:right';
+  rg.style.setProperty('--p', ((rg.value - min) / (max - min) * 100) + '%');
+  rg.oninput = function () {
     rg.style.setProperty('--p', ((rg.value - min) / (max - min) * 100) + '%');
-    rg.oninput = function () {
-      rg.style.setProperty('--p', ((rg.value - min) / (max - min) * 100) + '%');
-      val.textContent = rg.value + (unit || '');
-    };
-    rg.onchange = function () {
-      if (enabled === false) { toast('当前核心未接入'); return; }
-      setK(key, num(rg.value, v));
-    };
-    box.appendChild(rg); box.appendChild(val);
-    row.appendChild(box);
-    if (enabled === false) row.classList.add('offrow');
-    cardEl.appendChild(row);
-  }
+    val.textContent = rg.value + (unit || '');
+  };
+  rg.onchange = function () {
+    if (enabled === false) { toast('当前核心未接入'); return; }
+    setK(key, num(rg.value, v));
+  };
+  box.appendChild(rg); box.appendChild(val);
+  row.appendChild(box);
+  if (enabled === false) row.classList.add('offrow');
+  cardEl.appendChild(row);
+}
 
-  // 智能模式
-  var c0 = card();
-  swRow(c0, '智能模式', 'STRATEGY', 0, '开启后按学习结果在省电/均衡/性能之间自动切换', true);
+function renderSmartSettings(body) {
+  var c0 = cfgCard(body);
+  cfgSwitch(c0, '智能模式', 'STRATEGY', 0, '开启后按学习结果在省电/均衡/性能之间自动切换', true);
   c0.appendChild(el('p', 'seghint', '下面的开关用来微调它的脾气；关掉即固定按比例封顶。'));
 
-  section('智能 / 自适应');
-  var c1 = card();
-  swRow(c1, '主动调频', 'FSM_BOUNDS', 1, '按负载实时调整 CPU/GPU 上限', true);
-  swRow(c1, '低温性能', 'COOL_PERF', 1, '凉快时放开一点，重载不怂', true);
-  swRow(c1, '充电时也省电', 'CHARGE_SAVER', 0, '充电时也把策略往省电推', true);
-  sliderRow(c1, '学习强度', 'FSM_LEARN_RATE', 10, 1000, 100, '', '学习量越大，影响越大', true);
-  sliderRow(c1, '智能省电偏向', 'FSM_ALPHA', 0, 1000, 0, '', '整体往省电推，仅影响智能档', true);
-  sliderRow(c1, '高耗电判定', 'DRAIN_HIGH', 5, 40, 14, '%/h', '掉电超过该速率视为耗电偏高', true);
-  sliderRow(c1, '决策周期', 'FSM_TICK_S', 1, 60, 2, ' s', '智能模式多久重新决策一次', true);
+  cfgSection(body, '智能 / 自适应');
+  var c1 = cfgCard(body);
+  cfgSwitch(c1, '主动调频', 'FSM_BOUNDS', 1, '按负载实时调整 CPU/GPU 上限', true);
+  cfgSwitch(c1, '低温性能', 'COOL_PERF', 1, '凉快且轻载时放开一点', true);
+  cfgSwitch(c1, '充电时也省电', 'CHARGE_SAVER', 0, '充电时也把策略往省电推', true);
+  cfgSlider(c1, '学习强度', 'FSM_LEARN_RATE', 10, 1000, 100, '', '学习量越大，影响越大', true);
+  cfgSlider(c1, '智能省电偏向', 'FSM_ALPHA', 0, 1000, 0, '', '整体往省电推，仅影响智能档', true);
+  cfgSlider(c1, '高耗电判定', 'DRAIN_HIGH', 5, 40, 14, '%/h', '掉电超过该速率视为耗电偏高', true);
+  cfgSlider(c1, '决策周期', 'FSM_TICK_S', 1, 60, 2, ' s', '智能模式多久重新决策一次', true);
+}
 
-  section('自动省电 / 夜间安静');
-  var c2 = card();
-  swRow(c2, '低电自动省电', 'AUTO_BATT', 1, '电量低于阈值时自动省电', true);
-  sliderRow(c2, '低电触发量', 'BATT_LOW', 5, 30, 20, '%', '电量 ≤ 此值开始省电', true);
-  sliderRow(c2, '极低电阈值', 'BATT_CRIT', 1, 20, 10, '%', '低于此值进入极低电保护', true);
-  sliderRow(c2, '极低电降档', 'BATT_CRIT_CUT', 0, 30, 10, '%', '极低电时额外收紧', true);
-  swRow(c2, '夜间安静', 'QUIET_NIGHT', 1, '夜间拉长巡检，减少唤醒', true);
-  sliderRow(c2, '夜间开始', 'QUIET_NIGHT_START', 0, 23, 0, ' 时', '几点进入夜间', true);
-  sliderRow(c2, '夜间结束', 'QUIET_NIGHT_END', 0, 23, 7, ' 时', '几点退出夜间', true);
+function renderGlobalSettings(body) {
+  cfgSection(body, '游戏与后台');
+  var g1 = cfgCard(body);
+  cfgSwitch(g1, '游戏时放开', 'FSM_GAME_HINT', 1, '识别到游戏交还系统调度', true);
+  cfgSwitch(g1, '后台压制', 'BG_LIGHT', 1, '后台应用收窄到小核', true);
 
-  section('温度控制');
-  var c3 = card();
-  sliderRow(c3, '开始降温温度', 'TH_HIGH', 40, 95, 55, '℃', '超过此温度开始温和压频', true);
-  sliderRow(c3, '热保护温度', 'TH_PROTECT', 40, 100, 60, '℃', '达到此温度强力保护，0 = 关', true);
-  sliderRow(c3, '压频起始温度', 'FSM_TEMP_IN', 40, 95, 54, '℃', '主动调频进入冷却档的温度', true);
-  sliderRow(c3, '松手温度', 'FSM_TEMP_OUT', 35, 94, 50, '℃', '降到该温度以下才退出热控', true);
+  cfgSection(body, '低电与夜间');
+  var g2 = cfgCard(body);
+  cfgSwitch(g2, '低电自动省电', 'AUTO_BATT', 1, '电量低于阈值时自动省电', true);
+  cfgSlider(g2, '低电触发量', 'BATT_LOW', 5, 30, 20, '%', '电量 ≤ 此值开始省电', true);
+  cfgSlider(g2, '极低电阈值', 'BATT_CRIT', 1, 20, 10, '%', '低于此值进入极低电保护', true);
+  cfgSlider(g2, '极低电降档', 'BATT_CRIT_CUT', 0, 30, 10, '%', '极低电时额外收紧', true);
+  cfgSwitch(g2, '夜间安静', 'QUIET_NIGHT', 1, '夜间拉长巡检，减少唤醒', true);
+  cfgSlider(g2, '夜间巡检间隔', 'QUIET_NIGHT_S', 10, 3600, 300, ' s', '夜间多久巡检一次', true);
+  cfgSlider(g2, '夜间开始', 'QUIET_NIGHT_START', 0, 23, 0, ' 时', '几点进入夜间', true);
+  cfgSlider(g2, '夜间结束', 'QUIET_NIGHT_END', 0, 23, 7, ' 时', '几点退出夜间', true);
 
-  section('系统优化（WiFi / 网络 / 内存）');
-  var c4 = card();
-  swRow(c4, 'WiFi / 网络 / 内存调优', 'SYS_TUNE', 1, 'VM / 网络 / WiFi 低风险调优', true);
-  swRow(c4, '开机精简', 'BOOT_TRIM', 0, '停调试/遥测服务，关 WiFi 后台扫描', true);
-  swRow(c4, '后台内存回收', 'BG_TRIM', 0, '定期释放页缓存，不杀进程', true);
+  cfgSection(body, '温度控制');
+  var g3 = cfgCard(body);
+  cfgSlider(g3, '开始降温温度', 'TH_HIGH', 40, 95, 55, '℃', '超过此温度开始温和压频', true);
+  cfgSlider(g3, '热保护温度', 'TH_PROTECT', 40, 100, 60, '℃', '达到此温度强力保护，0 = 关', true);
+  cfgSlider(g3, '压频起始温度', 'FSM_TEMP_IN', 40, 95, 54, '℃', '智能模式进入冷却档的温度', true);
+  cfgSlider(g3, '松手温度', 'FSM_TEMP_OUT', 35, 94, 50, '℃', '降到该温度以下才退出热控', true);
+  cfgSlider(g3, '冷静温度', 'WARM_TEMP', 30, 90, 45, '℃', '低于此温度视为凉快', true);
+  cfgSlider(g3, '清凉温度', 'COOL_TEMP', 30, 100, 55, '℃', '学习判干净的上限', true);
+  cfgSlider(g3, '高温阈值', 'HOT_TEMP', 40, 100, 70, '℃', '进入热压档', true);
+  cfgSlider(g3, '极热阈值', 'VHOT_TEMP', 40, 110, 80, '℃', '极热强压', true);
+  cfgSlider(g3, '热否决温度', 'VETO_TEMP', 30, 110, 60, '℃', '超过后不再学习放开', true);
 
-  section('触控加速');
-  var c5 = card();
-  swRow(c5, '触控加速', 'KIN_TOUCH_BOOST', 0, '滑动/点击时临时抬频（当前核心未接入）', false);
+  cfgSection(body, '系统优化（WiFi / 网络 / 内存）');
+  var g4 = cfgCard(body);
+  cfgSwitch(g4, 'WiFi / 网络 / 内存调优', 'SYS_TUNE', 1, 'VM / 网络 / WiFi 低风险调优', true);
+  cfgSwitch(g4, '开机精简', 'BOOT_TRIM', 0, '停调试/遥测服务，关 WiFi 后台扫描', true);
+  cfgSwitch(g4, '后台内存回收', 'BG_TRIM', 0, '定期释放页缓存，不杀进程', true);
+  cfgSlider(g4, '回收间隔', 'BG_TRIM_INTERVAL', 30, 600, 90, ' s', '多久回收一次', true);
 
-  section('高级阈值');
-  var c6 = card();
-  swRow(c6, '高级阈值', 'ADV_THRESH', 0, '学习/热信号细节，一般不用动', true);
-  sliderRow(c6, '冷静温度', 'WARM_TEMP', 30, 90, 45, '℃', '低于此温度视为凉快', true);
-  sliderRow(c6, '清凉温度', 'COOL_TEMP', 30, 100, 55, '℃', '学习判干净的上限', true);
-  sliderRow(c6, '高温阈值', 'HOT_TEMP', 40, 100, 70, '℃', '进入热压档', true);
-  sliderRow(c6, '极热阈值', 'VHOT_TEMP', 40, 110, 80, '℃', '极热强压', true);
-  sliderRow(c6, '热否决温度', 'VETO_TEMP', 30, 110, 60, '℃', '超过后不再学习放开', true);
+  cfgSection(body, '高级阈值');
+  var g5 = cfgCard(body);
+  cfgSwitch(g5, '高级阈值', 'ADV_THRESH', 0, '学习/热信号细节，一般不用动', true);
 }
 
 function catLine(cat) {
@@ -2533,6 +2543,7 @@ function renderAdvGroup(id) {
 
   if (id === 'fsm') { renderSmartStrategy(body); return; }
   if (id === 'smart') { renderSmartSettings(body); return; }
+  if (id === 'global') { renderGlobalSettings(body); return; }
 
   var swKeys = id === 'sleep' ? ['bg'] : [];
   if (swKeys.length) {
