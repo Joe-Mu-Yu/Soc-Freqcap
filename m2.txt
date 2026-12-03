@@ -1,0 +1,6 @@
+导出配置面板修好：文本可见、贴底、可滚动
+
+弹层一直被压成一条，查了三层原因：
+1) .sheet 的 bottom:0 依赖容器高度，WebView 里不可靠 → 改用 flex 贴底
+2) openSheet 把焦点给第一个按钮，浏览器为露出它把弹层滚到底 → 打开后回滚顶部
+3) pre 作为 flex 子项会被压缩 → flex:0 0 auto + min-height

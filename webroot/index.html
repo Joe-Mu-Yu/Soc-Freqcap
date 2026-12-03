@@ -2879,39 +2879,41 @@ function showLogs() {
 /* 独立的全屏文本面板：不依赖 .sheet 那套布局（它的高度会塌成一条，
    导出配置只看到"复制/关闭"就是这个原因）。自己铺满、自己滚动。 */
 function showTextPanel(title, text) {
-  var mask = document.createElement('div');
-  /* 必须给明确高度：body 高度可能塌成 0，inset:0 就会让内容从视口外开始画 */
-  mask.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:9999;' +
-                       'background:rgba(0,0,0,.45);display:flex;align-items:flex-end';
-  var box = document.createElement('div');
-  box.style.cssText = 'width:100%;max-height:82vh;overflow:auto;background:#fff;border-radius:18px 18px 0 0;' +
-                      'padding:16px 16px calc(16px + env(safe-area-inset-bottom));' +
-                      'display:flex;flex-direction:column;gap:12px;box-sizing:border-box';
-  var h = document.createElement('div');
-  h.textContent = title;
-  h.style.cssText = 'font-size:16px;font-weight:650;color:#111';
-  var ta = document.createElement('textarea');
-  ta.value = text;
-  ta.readOnly = true;
-  ta.style.cssText = 'width:100%;height:44vh;min-height:180px;flex:0 0 auto;' +
-                     'box-sizing:border-box;padding:12px;border-radius:12px;' +
-                     'border:1px solid #e3e3e8;background:#f7f7f9;color:#111;' +
-                     'font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;resize:none';
-  var acts = document.createElement('div');
-  acts.style.cssText = 'display:flex;gap:10px';
-  function mk(label, primary, fn2) {
-    var b = document.createElement('button');
-    b.textContent = label;
-    b.style.cssText = 'flex:1;height:44px;border-radius:12px;border:1px solid #e3e3e8;background:#fff;' +
-                      'font-size:15px;color:#111' + (primary ? ';background:#1a6dff;color:#fff;border-color:#1a6dff' : '');
-    b.onclick = fn2;
-    return b;
+  /* 用 page 自带的 openSheet，但把它的定位/高度强行写死：
+     这套弹层在 WebView 里会塌成一条，只露出按钮，所以每次打开都补一次内联样式。 */
+  var pre = document.createElement('pre');
+  pre.textContent = text;
+  pre.style.cssText = 'margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px;' +
+    'line-height:1.65;font-family:ui-monospace,monospace;background:#f7f7f9;border-radius:12px;' +
+    'padding:12px;color:#111;height:40vh;min-height:180px;flex:0 0 auto;overflow:auto;' +
+    'box-sizing:border-box;display:block';
+  openSheet(title, pre, [
+    { label: '复制', cls: 'primary', keep: true, run: function () { copyText(text); } },
+    { label: '关闭' }
+  ]);
+  var wrap = document.getElementById('sheetWrap');
+  if (wrap) {
+    wrap.hidden = false;
+    /* 用 flex 贴底，而不是让 .sheet 自己 bottom:0——容器高度在 WebView 里不可靠，
+       那样会让弹层顶端落在屏幕下沿之外，只剩一条边。 */
+    wrap.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;' +
+      'display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.35)';
+    var sh = wrap.querySelector('.sheet');
+    if (sh) sh.style.cssText = 'position:static;width:100%;max-height:82%;overflow:auto;' +
+      'background:#fff;border-radius:18px 18px 0 0;padding:16px 16px 28px;' +
+      'box-shadow:0 -12px 40px rgba(0,0,0,.18)';
+    var acts = document.getElementById('sheetActs');
+    if (sh && acts && pre.parentNode !== sh) sh.insertBefore(pre, acts);
+    /* openSheet 会把焦点丢给第一个按钮，浏览器为了露出它把整个弹层滚到了底部，
+       标题和正文就被滚出可视区——看起来"只有按钮"。开完立刻回滚到顶部。 */
+    setTimeout(function () {
+      try {
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        sh.scrollTop = 0;
+        if (body) body.scrollTop = 0;
+      } catch (e) {}
+    }, 30);
   }
-  acts.appendChild(mk('复制', true, function () { copyText(text); }));
-  acts.appendChild(mk('关闭', false, function () { document.body.removeChild(mask); }));
-  box.appendChild(h); box.appendChild(ta); box.appendChild(acts);
-  mask.appendChild(box);
-  document.body.appendChild(mask);
 }
 
 function exportConf() {
