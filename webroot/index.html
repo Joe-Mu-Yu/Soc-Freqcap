@@ -566,6 +566,10 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 .offrow .lbl b{ color:var(--text-2); }
 .tile.wide{ grid-column: 1 / -1; }
 
+/* 智能策略：展开块独立成行，不挤在标题行里 */
+.expand{ padding:6px 0 10px; border-top:1px solid var(--line); }
+.expand .advrow{ border-top:0; padding:6px 0; }
+
 </style>
 </head>
 <body>
@@ -1655,7 +1659,7 @@ function renderSmartStrategy(body) {
       [['大核上限', 'FSM_CPU_' + n[0] + '_BIG', big], ['其他核上限', 'FSM_CPU_' + n[0] + '_OTHER', other], ['GPU 上限', 'FSM_GPU_' + n[0], gpu]].forEach(function (it) {
         openWrap.appendChild(advSlider(it[0], it[1], it[2], 0, 100));
       });
-      row.appendChild(openWrap);
+      row.parentNode.insertBefore(openWrap, row.nextSibling);
       row.classList.add('open');
     };
     states.appendChild(row);
