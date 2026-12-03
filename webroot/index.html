@@ -676,7 +676,6 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
   <section class="page" id="p-apps" data-title="应用" data-sub="名单、档位与休眠">
     <div class="seg fill" id="appSeg" role="tablist" aria-label="应用分类">
       <button type="button" data-tab="apps" role="tab" class="on">应用</button>
-      <button type="button" data-tab="cat" role="tab">分类</button>
       <button type="button" data-tab="doze" role="tab">休眠</button>
     </div>
     <div class="searchbar">
@@ -2126,6 +2125,23 @@ function renderApps() {
   add.hidden = false;
 
   if (appTab === 'apps') {
+    var policy = el('div', 'card list');
+    policy.appendChild(makeRow('画像自动匹配', '未显式设置的应用按系统识别归类',
+      makeSwitch(store.conf.APP_PROFILE === '1', function (v) { setK('APP_PROFILE', v ? 1 : 0); })));
+    policy.appendChild(makeRow('相机保持', '相机在前台时软钳上限',
+      makeSwitch(store.conf.CAMERA_HOLD === '1', function (v) { setK('CAMERA_HOLD', v ? 1 : 0); })));
+    var camPct = el('input');
+    camPct.type = 'number'; camPct.min = 1; camPct.max = 100;
+    camPct.value = num(store.conf.CAMERA_HOLD_PCT, 85);
+    camPct.style.cssText = 'width:72px;height:34px;text-align:right;padding:0 8px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)';
+    camPct.onchange = function () {
+      var v = clamp(num(camPct.value, 85), 1, 100);
+      camPct.value = v;
+      setK('CAMERA_HOLD_PCT', v);
+    };
+    policy.appendChild(makeRow('相机上限', '百分比', camPct));
+    box.appendChild(policy);
+
     var set = {};
     (appData.apps || []).forEach(function (a) { set[a.pkg] = a; });
     var rows = (appData.all || []).map(function (x) {
