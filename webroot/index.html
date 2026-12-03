@@ -578,6 +578,14 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 .approw.checked{ outline:2px solid var(--accent); outline-offset:-2px; background:var(--accent-soft); }
 
 </style>
+<script>
+window.addEventListener('error', function (e) {
+  var t = e.target;
+  if (t && t !== window && t.tagName) return;   /* 资源加载失败不是脚本错，忽略 */
+  console.log('[js-error] ' + (e.message || '') + ' @' + (e.filename || '') + ':' +
+              (e.lineno || 0) + ':' + (e.colno || 0) + '\n' + ((e.error && e.error.stack) || ''));
+});
+</script>
 </head>
 <body>
 <div class="app">
@@ -790,7 +798,20 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 'use strict';
 
 /* ── 小工具 ─────────────────────────────────────────────── */
-var $ = function (s, r) { return (r || document).querySelector(s); };
+/* 这一版 UI 是二级菜单结构，很多旧渲染函数仍在跑但容器已经没了。
+   直接返回 null 会让它们抛 TypeError 把 boot 打断（表现就是一整页只有壳）。
+   这里给"找不到的元素"一个什么都不做的替身：读方法得到空函数、写属性被忽略。
+   真实元素照常返回，功能不受影响。 */
+var __noopEl = new Proxy({}, {
+  get: function (t, k) {
+    if (k === 'style' || k === 'dataset') return {};
+    if (k === 'classList') return { add: function(){}, remove: function(){}, toggle: function(){}, contains: function(){ return false; } };
+    if (k === 'children' || k === 'childNodes') return [];
+    return function () { return null; };
+  },
+  set: function () { return true; }
+});
+var $ = function (s, r) { return (r || document).querySelector(s) || __noopEl; };
 var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 function q(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
 function el(tag, cls, text) {
@@ -859,6 +880,18 @@ try {
 } catch (e) {}
 var apiRoot = null;
 var bridgeName = '未知';
+/* APK 版通过 addJavascriptInterface 注入 SOC_APP_NATIVE.execAsync(cmd, cbId)，
+   结果从 window.__sfcb(cbId, json) 回来。这里维护 id→回调 的映射，
+   并发调用也不会互相覆盖（原来页面根本没接这个桥，App 里就一直“连接中”）。 */
+window.__sfcbMap = window.__sfcbMap || {};
+if (!window.__sfcb) {
+  window.__sfcb = function (cid, json) {
+    var f = window.__sfcbMap[cid];
+    if (!f) return;
+    delete window.__sfcbMap[cid];
+    f(json);
+  };
+}
 
 function rawExec(cmd) {
   return new Promise(function (resolve) {
@@ -866,6 +899,23 @@ function rawExec(cmd) {
     function fin(r) { if (!done) { done = true; resolve(r); } }
     var to = setTimeout(function () { fin({ errno: -1, stdout: '', stderr: '调用超时' }); }, 12000);
     try {
+      if (typeof SOC_APP_NATIVE !== 'undefined' && SOC_APP_NATIVE &&
+          typeof SOC_APP_NATIVE.execAsync === 'function') {
+        bridgeName = 'APP';
+        var aid = 'cb_' + Math.random().toString(36).slice(2);
+        window['__sfcb_' + aid] = function (json) {
+          clearTimeout(to);
+          try { delete window['__sfcb_' + aid]; } catch (e) {}
+          try {
+            var o = JSON.parse(json);
+            fin({ errno: (o.code | 0), stdout: o.stdout || '', stderr: o.stderr || '' });
+          } catch (e) {
+            fin({ errno: -1, stdout: '', stderr: '回调解析失败' });
+          }
+        };
+        SOC_APP_NATIVE.execAsync(cmd, aid);
+        return;
+      }
       if (typeof kernelsu !== 'undefined' && kernelsu && typeof kernelsu.exec === 'function') {
         bridgeName = 'KernelSU';
         Promise.resolve(kernelsu.exec(cmd)).then(function (r) {
@@ -922,7 +972,12 @@ function findRoot() {
   return rawExec(probe).then(function (r) {
     var line = String(r.stdout || '').split('\n').map(function (x) { return x.trim(); })
       .filter(function (x) { return ROOTS.indexOf(x) >= 0; })[0];
-    if (!line) throw new Error('未找到模块（api.sh 不存在）');
+    if (!line) {
+      console.log('[findRoot] 失败 stdout=' + JSON.stringify(String(r.stdout || '').slice(0, 120)) +
+                  ' errno=' + r.errno + ' stderr=' + JSON.stringify(String(r.stderr || '').slice(0, 80)));
+      throw new Error('未找到模块（api.sh 不存在）');
+    }
+    console.log('[findRoot] ok ' + line);
     apiRoot = line;
     return line;
   });
@@ -936,6 +991,9 @@ function api() {
   }).then(function (r) {
     if (r.errno !== 0) throw new Error((r.stderr || r.stdout || '执行失败').trim());
     return r.stdout;
+  }).catch(function (e) {
+    window.__lastErr = ((e && e.message) || String(e)).trim();   /* 诊断用 */
+    throw e;
   });
 }
 
@@ -1395,37 +1453,6 @@ function applyStrength(v) {
 }
 
 /* ── 调控页 ─────────────────────────────────────────────── */
-function renderSwitches() {
-  var box = $('#switchList');
-  box.innerHTML = '';
-  SWITCHES.forEach(function (sw) {
-    var on = sw.get(store.conf);
-    var ctl = makeSwitch(on, function (v) { commit(sw.patch(v)); });
-    box.appendChild(makeRow(sw.label, sw.hint, ctl));
-  });
-}
-
-var ADV_ENTRIES = [
-  { id: 'capstrategy', label: '限频策略', hint: '强度、封顶、游戏、熄屏、核心控制' },
-  { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
-  { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
-  { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
-  { id: 'sleep', label: '后台与休眠', hint: '熄屏策略、深睡、唤醒' },
-  { id: 'diag', label: '诊断与日志', hint: '日志详细度、探测频率、导出' }
-];
-
-var FUNC_ICONS = {
-  speed: '<svg viewBox="0 0 24 24"><path d="M4.5 17A8 8 0 1 1 19.5 17"/><path d="M12 16l3.6-6.4"/></svg>',
-  auto: '<svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1L15.5 18l2.1-.9z"/></svg>',
-  thermo: '<svg viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z"/><path d="M12 9v5"/></svg>',
-  moon: '<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
-  apps: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="2"/><rect x="14" y="4" width="6" height="6" rx="2"/><rect x="4" y="14" width="6" height="6" rx="2"/><rect x="14" y="14" width="6" height="6" rx="2"/></svg>',
-  wrench: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-2.2z"/></svg>',
-  chart: '<svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-4"/><path d="M12 15V8"/><path d="M16 15v-6"/></svg>',
-  tune2: '<svg viewBox="0 0 24 24"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/></svg>',
-  more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>'
-};
-
 function renderFuncGrid() {
   var box = $('#funcGrid');
   if (!box) return;
@@ -1473,6 +1500,27 @@ function renderFuncGrid() {
     box.appendChild(grid);
   });
 }
+
+var FUNC_ICONS = {
+  speed: '<svg viewBox="0 0 24 24"><path d="M4.5 17A8 8 0 1 1 19.5 17"/><path d="M12 16l3.6-6.4"/></svg>',
+  auto: '<svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1L15.5 18l2.1-.9z"/></svg>',
+  thermo: '<svg viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z"/><path d="M12 9v5"/></svg>',
+  moon: '<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  apps: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="2"/><rect x="14" y="4" width="6" height="6" rx="2"/><rect x="4" y="14" width="6" height="6" rx="2"/><rect x="14" y="14" width="6" height="6" rx="2"/></svg>',
+  wrench: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-2.2z"/></svg>',
+  chart: '<svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-4"/><path d="M12 15V8"/><path d="M16 15v-6"/></svg>',
+  tune2: '<svg viewBox="0 0 24 24"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>'
+};
+
+var ADV_ENTRIES = [
+  { id: 'capstrategy', label: '限频策略', hint: '强度、封顶、游戏、熄屏、核心控制' },
+  { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
+  { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
+  { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
+  { id: 'sleep', label: '后台与休眠', hint: '熄屏策略、深睡、唤醒' },
+  { id: 'diag', label: '诊断与日志', hint: '日志详细度、探测频率、导出' }
+];
 
 function renderMonitor() {
   var box = $('#monitorBody');
@@ -1800,7 +1848,6 @@ function renderGlobalSettings(body) {
 
   cfgSection(body, '高级阈值');
   var g5 = cfgCard(body);
-  cfgSwitch(g5, '高级阈值', 'ADV_THRESH', 0, '学习/热信号细节，一般不用动', true);
 }
 
 function catLine(cat) {
@@ -1871,35 +1918,6 @@ function openCatEdit(cat, name) {
 
 function renderSmartStrategyRefresh() {
   if (route.tab === 'adv' && route.adv === 'fsm') renderAdvGroup('fsm');
-}
-
-function renderAdvList() {
-  var box = $('#advList');
-  box.innerHTML = '';
-  ADV_ENTRIES.forEach(function (e) {
-    var b = el('button', 'row tap');
-    b.type = 'button';
-    var l = el('div', 'lbl');
-    l.appendChild(el('b', null, e.label));
-    l.appendChild(el('span', null, e.hint));
-    b.appendChild(l);
-    b.appendChild(el('i', 'chev', '›'));
-    b.onclick = function () { openAdv(e.id); };
-    box.appendChild(b);
-  });
-}
-
-/* ── 快捷开关 ───────────────────────────────────────────── */
-function renderQuick() {
-  var box = $('#quickList');
-  box.innerHTML = '';
-  ['game', 'bg'].forEach(function (k) {
-    var sw = switchByKey(k);
-    if (!sw) return;
-    var ctl = makeSwitch(sw.get(store.conf), function (v) { commit(sw.patch(v)); });
-    box.appendChild(makeRow(sw.label, sw.hint, ctl));
-  });
-  renderPolicy();
 }
 
 function renderPolicy() {
@@ -3010,7 +3028,7 @@ function bindEvents() {
     b.addEventListener('click', function () {
       var tab = b.getAttribute('data-p');
       go(tab);
-      if (tab === 'tune') { renderSwitches(); renderAdvList(); renderStrength(); }
+      if (tab === 'tune') { renderStrength(); }
       if (tab === 'me') renderDevice();
     });
   });
@@ -3233,6 +3251,19 @@ function seedDemo() {
 }
 
 /* ── 启动 ───────────────────────────────────────────────── */
+function bootWatchdog() {
+  setTimeout(function () {
+    if (store.ready) return;
+    var el = $('#statusText');
+    if (!el) return;
+    var why = window.__lastErr || '没有任何返回（exec 未接通）';
+    var env = 'APP=' + (typeof SOC_APP_NATIVE) + ' APP2=' + (typeof SOC_APP) +
+              ' ksu=' + (typeof kernelsu) + ' IS_APP=' + IS_APP;
+    el.textContent = '连接失败：' + env + ' · ' + why;
+    console.log('[boot] 4s 未就绪 bridge=' + bridgeName + ' err=' + why + ' | ' + env);
+  }, 4000);
+}
+
 function boot() {
   if (typeof SOC_APP_NATIVE !== 'undefined' && SOC_APP_NATIVE &&
       typeof SOC_APP_NATIVE.isDemo === 'function') {
@@ -3273,10 +3304,6 @@ function boot() {
     return;
   }
 
-  renderSwitches();
-  renderAdvList();
-  renderQuick();
-
   Promise.all([refreshConf(), refreshStatus(), refreshPreset(), loadDevice()])
     .then(function () {
       store.ready = true;
@@ -3310,6 +3337,7 @@ window.__sfTab = function (tab) { go(tab); };
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
 else boot();
+bootWatchdog();
 
 })();
 

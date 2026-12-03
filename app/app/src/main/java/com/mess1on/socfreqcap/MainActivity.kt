@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -238,7 +239,12 @@ class MainActivity : ComponentActivity() {
         }
         w.setBackgroundColor(AndroidColor.parseColor("#F7F7F9"))
         w.webViewClient = AssetClient(this)
-        w.webChromeClient = WebChromeClient()
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                android.util.Log.i("SocWebUI", m.message() + " @" + m.lineNumber())
+                return true
+            }
+        }
         w.addJavascriptInterface(Bridge(w), "SOC_APP_NATIVE")
         web = w
     }
@@ -283,6 +289,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val deployed = withContext(Dispatchers.IO) { Payload.isDeployed(this@MainActivity) }
+            android.util.Log.i("SocBoot", "isDeployed=" + deployed)
             if (!deployed) {
                 // 没刷模块也能进：界面用演示数据，功能动作会提示"未安装模块"。
                 demoMode = true
