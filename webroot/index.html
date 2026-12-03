@@ -1420,11 +1420,10 @@ function renderSwitches() {
 }
 
 var ADV_ENTRIES = [
-  { id: 'capstrategy', label: '限频策略', hint: '常态封顶、游戏、熄屏、低电、温控' },
+  { id: 'capstrategy', label: '限频策略', hint: '强度、封顶、游戏、熄屏、核心控制' },
   { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
   { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
   { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
-  { id: 'power', label: '温控与省电', hint: '温度、PSI、电量、调速器' },
   { id: 'sleep', label: '后台与休眠', hint: '熄屏策略、深睡、唤醒' },
   { id: 'diag', label: '诊断与日志', hint: '日志详细度、探测频率、导出' }
 ];
@@ -1446,22 +1445,21 @@ function renderFuncGrid() {
   if (!box) return;
   var groups = [
     { title: '全局配置', items: [
-      ['global', 'tune2', '全局配置', '游戏/后台、低电、夜间、温度、系统优化']
+      ['global', 'tune2', '全局配置', '辅助调速、低电、夜间、系统优化']
     ]},
     { title: '智能模式', items: [
       ['monitor', 'chart', '智能监控', '档位、alpha、温度、电流'],
-      ['fsm', 'auto', '智能策略', '包络、门限、驻留'],
-      ['smart', 'tune2', '智能设置', '开关、学习、温度、电流']
+      ['fsm', 'auto', '智能策略', '六态上限、应用分类'],
+      ['smart', 'tune2', '智能设置', '开关、学习、温度控制']
     ]},
     { title: '限频模式', items: [
-      ['capstrategy', 'wrench', '限频策略', '常态封顶、游戏、熄屏、低电、温控'],
-      ['power', 'thermo', '温控与省电', '温度、PSI、电量'],
-      ['sleep', 'moon', '后台与休眠', '熄屏、深睡、唤醒']
+      ['capstrategy', 'wrench', '限频策略', '强度、封顶、游戏、熄屏、核心控制']
     ]},
-    { title: '应用与工具', items: [
-      ['apps', 'apps', '应用策略', '场景、分类、名单'],
+    { title: '其他', items: [
+      ['apps', 'apps', '应用策略', '场景、名单'],
+      ['sleep', 'moon', '后台与休眠', '熄屏、深睡、唤醒'],
       ['diag', 'wrench', '诊断与日志', '日志、探测频率'],
-      ['misc', 'more', '其他', '导入导出、重启守护']
+      ['misc', 'more', '其他设置', '导入导出、重启守护']
     ]}
   ];
   box.innerHTML = '';
@@ -1765,21 +1763,13 @@ function renderSmartSettings(body) {
 
 function renderCapStrategy(body) {
   var smart = store.conf.STRATEGY === 'smart';
+  /* 性能强度卡（总滑杆 + 分簇 + GPU）是唯一的百分比入口；不再重复「常态封顶」 */
   var strength = document.querySelector('#p-perf .card.strength');
   if (strength && strength.parentNode !== body) body.appendChild(strength);
-  body.appendChild(el('p', 'seghint', smart
-    ? '当前为智能模式，限频参数只读；切换模式请到「智能设置 → 智能模式」。'
-    : '限频模式：按固定百分比封顶，场景命中时交还或降档。'));
-  cfgSection(body, '常态封顶');
-  var c1 = cfgCard(body);
-  cfgSlider(c1, '大核上限', 'CPU_PCT_BIG', 1, 100, 65, '%', '', !smart);
-  cfgSlider(c1, '小核上限', 'CPU_PCT_LITTLE', 1, 100, 65, '%', '', !smart);
-  cfgSlider(c1, 'GPU 上限', 'GPU_PCT', 1, 100, 100, '%', '', !smart);
 
   cfgSection(body, '场景');
   var c2 = cfgCard(body);
-  var gameRow = makeRow('游戏', '命中名单交还系统，不限制', el('span', 'tag', '不限制'));
-  c2.appendChild(gameRow);
+  c2.appendChild(makeRow('游戏', '命中名单交还系统，不限制', el('span', 'tag', '不限制')));
   var screenOn = store.conf.SCREEN_POLICY !== 'uncap';
   var screenRow = makeRow('熄屏保持封顶', '关掉则熄屏交还系统',
     makeSwitch(screenOn, function (v) {
@@ -1803,12 +1793,6 @@ function renderGlobalSettings(body) {
   cfgSwitch(g1, '在 APP 中启用', 'LIMITER_APPS', 0, '亮屏常态生效', true);
   cfgSwitch(g1, '在游戏中启用', 'LIMITER_GAMES', 0, '游戏内交还系统', true);
   cfgSlider(g1, '采样方式', 'LIMITER_SAMPLE', 1, 3, 3, '', '1 perf / 2 stat / 3 自动', true);
-
-  cfgSection(body, '日用调速');
-  var g2 = cfgCard(body);
-  cfgSlider(g2, '大核上限', 'CPU_PCT_BIG', 1, 100, 65, '%', '日常封顶的基准', true);
-  cfgSlider(g2, '小核上限', 'CPU_PCT_LITTLE', 1, 100, 65, '%', '', true);
-  cfgSlider(g2, 'GPU 上限', 'GPU_PCT', 1, 100, 100, '%', '', true);
 
   cfgSection(body, '低电与夜间');
   var g3 = cfgCard(body);
