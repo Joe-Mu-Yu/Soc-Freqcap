@@ -55,8 +55,8 @@ android {
         minSdk 23
         targetSdk 34
         // 与模块版同一条版本线：改了内核版本就跟着改，WebUI 的「关于」读的是 payload 里的 module.prop
-        versionCode 25014
-        versionName 'V2.5 Beta6'
+        versionCode 25015
+        versionName 'V2.5 Beta7'
     }
 
     sourceSets {

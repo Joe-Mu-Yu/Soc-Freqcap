@@ -130,15 +130,15 @@ ok(/s\.reason/.test(html), 'WebUI 会读 status 的 reason');
  * 而 else 是"游戏中 · 已解锁"——相机设成满血时前台根本没有游戏，
  * 用户看到的就是一句假话。 */
 {
-  const badge = (html.match(/why === 'boot'[\s\S]{0,400}?;/) || [''])[0];
+  const badge = (html.match(/boot:[\s\S]{0,400}?\};/) || [''])[0];
   ok(!!badge, '徽标的 reason 分支抠得到（锚点：why === \'boot\'）',
      badge ? '分支长度 ' + badge.length : '没找到');
   for (const [k, txt] of [['boot', '开机满血'], ['screen', '熄屏解除'], ['app', '应用满血']]) {
-    ok(badge.includes("'" + k + "'") && badge.includes(txt),
+    ok(new RegExp('\\b' + k + ':').test(badge) && badge.includes(txt),
        'reason=' + k + ' 有专属文案（' + txt + '）',
        (badge.match(new RegExp(k + "[^:\\n]*:[^\\n]*")) || ['没找到'])[0]);
   }
-  ok(/: '游戏中 · 已解锁';/.test(badge),
+  ok(/m\[why\]\s*\|\|\s*'游戏中 · 已解锁'/.test(html),
      '只有 game（和没有 reason 的老状态文件）才显示"游戏中"');
 }
 ok(/snprintf\(g_reason, sizeof g_reason, "%s", bwhy\)/.test(csrc)
@@ -2721,7 +2721,7 @@ console.log('\n== 分应用档位 ==');
   // 守护那边照常发布 fg= / app_mode=（action.sh 的 status 在读），所以钉的是
   // "前端不渲染它"，不是"协议里没这两个键"。
   ok(!/m-mode/.test(ui), '首页不再有"前台 / 档位"那一格');
-  ok(/why === 'app'\s*\?/.test((ui.match(/why === 'boot'[\s\S]{0,400}?;/) || [''])[0]),
+  ok(/app:\s*\?/.test((ui.match(/boot:[\s\S]{0,400}?;/) || [''])[0]),
      '应用满血仍然从 reason=app 分出显示（删格子的同时不能把状态也删没了）');
   ok(/api\('modes_set', pkg, val\)/.test(ui) && /api\('modes_del', pkg\)/.test(ui),
      '页面按钮真的打到 modes_set / modes_del');
