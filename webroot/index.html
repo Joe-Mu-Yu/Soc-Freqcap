@@ -1751,6 +1751,12 @@ function renderGlobalSettings(body) {
   cfgSwitch(g1, '游戏时放开', 'FSM_GAME_HINT', 1, '识别到游戏交还系统调度', true);
   cfgSwitch(g1, '后台压制', 'BG_LIGHT', 1, '后台应用收窄到小核', true);
 
+  cfgSection(body, '核心控制');
+  var g0 = cfgCard(body);
+  cfgSwitch(g0, '超大核离线', 'BIG_OFFLINE', 0, '常态关闭最高频簇，游戏时自动拉回', true);
+  cfgSwitch(g0, '超大核最低频', 'BIG_MIN', 0, '不关核，只压到最低频点', true);
+  cfgSwitch(g0, 'CPU 下限锁', 'CPU_MIN_LOCK', 0, '各簇最低频压到硬件最低', true);
+
   cfgSection(body, '低电与夜间');
   var g2 = cfgCard(body);
   cfgSwitch(g2, '低电自动省电', 'AUTO_BATT', 1, '电量低于阈值时自动省电', true);
@@ -2535,10 +2541,7 @@ function renderAdvGroup(id) {
   var back = el('button', 'btn ghost sm backbtn');
   back.type = 'button';
   back.textContent = '‹ 返回功能';
-  back.onclick = function () {
-    if (history.length > 1) history.back();
-    else go('tune', { replace: true });
-  };
+  back.onclick = function () { go('tune', { replace: true }); };
   body.appendChild(back);
 
   if (id === 'fsm') { renderSmartStrategy(body); return; }
@@ -2925,8 +2928,7 @@ function bindEvents() {
   });
 
   function backToFunc() {
-    if (history.length > 1) history.back();
-    else go('tune', { replace: true });
+    go('tune', { replace: true });
   }
   var mb = $('#monitorBack');
   if (mb) mb.addEventListener('click', backToFunc);
@@ -2935,8 +2937,7 @@ function bindEvents() {
 
   var pb = $('#perfBack');
   if (pb) pb.addEventListener('click', function () {
-    if (history.length > 1) history.back();
-    else go('tune', { replace: true });
+    go('tune', { replace: true });
   });
 
   var ct = $('#clusterToggle');
