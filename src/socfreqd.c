@@ -2025,6 +2025,7 @@ static int lrn_alpha_now(int *out_raw, int *out_conf, int *out_bucket) {
 
 /* 最近一拍的充电/温度/电量，给 alpha 偏移用（fsm_caps_of 没有 adapt 参数） */
 static int g_chg_cache, g_temp_c_cache, g_batt_cache, g_fsm_cache;
+static long g_last_smart_tick;
 
 static int fsm_alpha_eff(void) {
   int a = cfg.fsm_learn ? lrn_alpha_now(NULL, NULL, NULL) : cfg.fsm_alpha;
@@ -10008,8 +10009,18 @@ int main(int argc, char **argv) {
     /* 配置和偏移都看过之后，统一在这里重算生效封顶。 */
     /* 智能模式：每拍推进一次状态机。档位变了就走和"配置变了"同一条 */
     int smart_changed = 0;
-    if (cfg.strategy == 1)
-      smart_changed = smart_tick(fg_changed && !game, game && cfg.fsm_game_hint);
+    if (cfg.strategy == 1) {
+      /* FSM_TICK_S：智能模式决策周期；前台变化/游戏态强制立即决策 */
+      long st_now = (long)time(NULL);
+      int force = fg_changed || game;
+      if (cfg.tick_s > 1 && !force && g_last_smart_tick > 0 &&
+          st_now - g_last_smart_tick < cfg.tick_s) {
+        /* 未到周期，保持上一拍结果 */
+      } else {
+        g_last_smart_tick = st_now;
+        smart_changed = smart_tick(fg_changed && !game, game && cfg.fsm_game_hint);
+      }
+    }
     if (smart_changed) cpu_min_refresh();
     /* Kin 的日志契约：前台/类型/状态变化，以及亮屏 60s 心跳，都是同一行 */
     int cam_changed = fg[0] ? camera_hold_update(fg) : 0;
