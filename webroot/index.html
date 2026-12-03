@@ -1788,8 +1788,6 @@ function renderCapStrategy(body) {
     }));
   if (smart) screenRow.classList.add('offrow');
   c2.appendChild(screenRow);
-  cfgSlider(c2, '低电降档', 'BATT_LOW_CUT', 0, 30, 5, '%', '低电时额外收紧', !smart);
-  cfgSlider(c2, '热保护温度', 'TH_PROTECT', 40, 100, 60, '℃', '达到温度强力压频', !smart);
 
   cfgSection(body, '核心控制');
   var c3 = cfgCard(body);
