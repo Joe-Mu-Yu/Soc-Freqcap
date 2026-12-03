@@ -1760,6 +1760,11 @@ function renderSmartSettings(body) {
   section('高级阈值');
   var c6 = card();
   swRow(c6, '高级阈值', 'ADV_THRESH', 0, '学习/热信号细节，一般不用动', true);
+  sliderRow(c6, '冷静温度', 'WARM_TEMP', 30, 90, 45, '℃', '低于此温度视为凉快', true);
+  sliderRow(c6, '清凉温度', 'COOL_TEMP', 30, 100, 55, '℃', '学习判干净的上限', true);
+  sliderRow(c6, '高温阈值', 'HOT_TEMP', 40, 100, 70, '℃', '进入热压档', true);
+  sliderRow(c6, '极热阈值', 'VHOT_TEMP', 40, 110, 80, '℃', '极热强压', true);
+  sliderRow(c6, '热否决温度', 'VETO_TEMP', 30, 110, 60, '℃', '超过后不再学习放开', true);
 }
 
 function catLine(cat) {

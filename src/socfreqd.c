@@ -1445,11 +1445,12 @@ static int g_fsm_psi = -1, g_fsm_skin = -1, g_fsm_adpf = -1;
 #define LRN_LOWBAT_ALPHA 800
 #define LRN_DRAIN_MIN    600     /* 掉电判定要求亮屏 ≥600s */
 #define LRN_DRAIN_MA     1200
-#define LRN_COOL_TEMP    55
-#define LRN_HOT_TEMP     70
-#define LRN_VHOT_TEMP    80
-#define LRN_WARM_TEMP    45
-#define LRN_VETO_TEMP    60
+static int g_lrn_warm = 45, g_lrn_cool = 55, g_lrn_hot = 70, g_lrn_vhot = 80, g_lrn_veto = 60;
+#define LRN_COOL_TEMP    g_lrn_cool
+#define LRN_HOT_TEMP     g_lrn_hot
+#define LRN_VHOT_TEMP    g_lrn_vhot
+#define LRN_WARM_TEMP    g_lrn_warm
+#define LRN_VETO_TEMP    g_lrn_veto
 #define LRN_WARM_RAMP    150
 #define LRN_LOWBAT_PCT   20
 #define LRN_EXPLORE_PCT  4
@@ -8821,6 +8822,11 @@ static void load_cfg(void) {
   if (cfg_get("BG_TRIM", v) == 0)
     cfg.bg_trim = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
   if (cfg_get("BG_TRIM_INTERVAL", v) == 0) cfg.bg_trim_interval = clampi(atoi(v), 30, 600, 90);
+  if (cfg_get("WARM_TEMP", v) == 0) g_lrn_warm = clampi(atoi(v), 30, 90, 45);
+  if (cfg_get("COOL_TEMP", v) == 0) g_lrn_cool = clampi(atoi(v), 30, 100, 55);
+  if (cfg_get("HOT_TEMP", v) == 0)  g_lrn_hot  = clampi(atoi(v), 40, 100, 70);
+  if (cfg_get("VHOT_TEMP", v) == 0) g_lrn_vhot = clampi(atoi(v), 40, 110, 80);
+  if (cfg_get("VETO_TEMP", v) == 0) g_lrn_veto = clampi(atoi(v), 30, 110, 60);
   if (cfg_get("IDLE_UCLAMP", v) == 0) cfg.idle_uclamp = clampi(atoi(v), 0, 100, 18);
   if (cfg_get("APP_PROFILE", v) == 0)
     cfg.app_profile = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
@@ -8870,6 +8876,26 @@ static void load_cfg(void) {
   /* 窗口守护：下限至少比封顶低几档，0 = 关（回到旧行为：下限可以顶住封顶） */
   if (cfg_get("MIN_WINDOW_STEPS", v) == 0)
     cfg.min_window = clampi(atoi(v), 0, 8, 3);
+
+  /* ── UI 已移除的功能：核心固定默认，不再读取 conf ── */
+  cfg.cap_min_follow = 0;            /* 跟随下限 */
+  for (int i = 0; i < 4; i++) cfg.min_pct[i] = 0;   /* CPU_MIN_PCT_* */
+  cfg.cap_floor_m = 0;               /* 电流地板 */
+  cfg.cap_backend = CAP_BE_AUTO;     /* 封顶后端 */
+  cfg.fsm_cpu_hi_in = cfg.fsm_cpu_hi_out = 0;
+  cfg.fsm_cpu_mod_in = cfg.fsm_cpu_mod_out = 0;
+  cfg.fsm_gpu_game_in = cfg.fsm_gpu_game_out = 0;
+  cfg.fsm_gpu_hi_in = cfg.fsm_gpu_hi_out = 0;
+  cfg.fsm_up_s = cfg.fsm_down_s = cfg.fsm_pair_s = 0;
+  cfg.fsm_warmup_s = cfg.fsm_dwell_heavy_s = cfg.fsm_dwell_game_s = 0;
+  cfg.fsm_dwell_sustain_s = cfg.fsm_thermal_hold_s = 0;
+  cfg.fsm_joint = 1;
+  cfg.fsm_cur_heavy = 150;
+  cfg.fsm_cur_mod = 120;
+  cfg.fsm_skin_hi = cfg.fsm_skin_lo = 0;
+  cfg.fsm_adpf_hi = 0;
+  cfg.fsm_hr_soft = 70;
+  cfg.fsm_hr_hard = 45;
 
   /* 实时偏移。区间故意收窄：这些数直接决定"最坏能比设定值宽/严多少" */
   if (cfg_get("PSI_ADAPT", v) == 0)
