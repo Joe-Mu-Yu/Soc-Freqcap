@@ -1335,12 +1335,19 @@ function applyScene(scene) {
     commit(patch);
     return;
   }
-  api('preset_apply', scene).then(function () {
+  api('preset_apply', scene).catch(function (e) {
+    console.log('[scene] preset_apply 失败：' + ((e && e.message) || e));
+  }).then(function () {
     // preset_apply 固定关主动温控；省电档按场景语义再打开
     /* 场景要同时改核心的压制风格：只改预设的话，选"均衡"而 SUP_STYLE 还是 sav，
-       核心照旧按省电的限速/温控跑——界面上选了等于没选。 */
-    return api('conf_set_many', 'TH_CAP=' + (scene === 'sav' ? 1 : 0) +
-                               ' SUP_STYLE=' + (scene === 'sav' ? 'sav' : 'bal'));
+       核心照旧按省电的限速/温控跑——界面上选了等于没选。
+       这里不能直接 .then 接着写：preset_apply 一失败整条链就断，风格永远不写。
+       两者本来就该独立，所以先吞掉预设的错，再单独写风格。 */
+    /* conf_set_many 收的是多个 K=V 参数，不是一个带空格的字符串——
+       拼成单个参数时只有第一对生效，SUP_STYLE 永远写不进去。 */
+    return api('conf_set_many',
+               'TH_CAP=' + (scene === 'sav' ? 1 : 0),
+               'SUP_STYLE=' + (scene === 'sav' ? 'sav' : 'bal'));
   }).then(function () {
     return refreshConf();
   }).then(function () {
