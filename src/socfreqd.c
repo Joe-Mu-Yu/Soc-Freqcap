@@ -223,6 +223,8 @@ struct cfg {
   int charge_saver;             /* 充电时也省电，默认 0 */
   int cool_perf;                /* 低温性能，默认 1 */
   int sys_tune, boot_trim, bg_trim, bg_trim_interval;
+  int drain_high;               /* 高耗电判定 %/h，默认 14 */
+  int tick_s;                   /* 智能决策周期（秒），默认 2 */
   int th_protect;               /* 热保护温度（℃），0 = 关 */
   /* DEEP_IDLE 背景 uclamp 上限（%，0/>=100 = 关） */
   int idle_uclamp;
@@ -2022,12 +2024,12 @@ static int lrn_alpha_now(int *out_raw, int *out_conf, int *out_bucket) {
 }
 
 /* 最近一拍的充电/温度/电量，给 alpha 偏移用（fsm_caps_of 没有 adapt 参数） */
-static int g_chg_cache, g_temp_c_cache, g_batt_cache;
+static int g_chg_cache, g_temp_c_cache, g_batt_cache, g_fsm_cache;
 
 static int fsm_alpha_eff(void) {
   int a = cfg.fsm_learn ? lrn_alpha_now(NULL, NULL, NULL) : cfg.fsm_alpha;
   if (cfg.charge_saver && g_chg_cache) a += 100;          /* 充电也往省电推 */
-  if (cfg.cool_perf && g_temp_c_cache > 0 && g_temp_c_cache <= 42) a -= 50;  /* 凉快时放开一点 */
+  if (cfg.cool_perf && g_temp_c_cache > 0 && g_temp_c_cache <= 42 && g_fsm_cache <= 1) a -= 50;  /* 凉快 + 轻载才放开 */
   if (a < 0) a = 0;
   if (a > 1000) a = 1000;
   return a;
@@ -2137,7 +2139,7 @@ static void lrn_sess_commit(void) {
     drain_rate = (int)((long)(g_ls.batt_start - ad.capacity) * 3600 / dur);
   int avg_ma = g_ls.cur_n > 0 ? (int)(g_ls.cur_sum / g_ls.cur_n) : -1;
   int drainy = (dur >= LRN_DRAIN_MIN) &&
-               ((drain_rate >= 14) || (avg_ma >= LRN_DRAIN_MA));
+               ((drain_rate >= cfg.drain_high) || (avg_ma >= LRN_DRAIN_MA));
   int heavy_pct = g_ls.ticks > 0 ? g_ls.heavy_ticks * 100 / g_ls.ticks : 0;
   int sustained = heavy_pct >= 50;
   int clean = (g_ls.td_max >= 0 && g_ls.td_max < LRN_COOL_TEMP && trust == LRN_TW_CLEAN);
@@ -2673,6 +2675,7 @@ static const char *smart_state_cn(int s) {
 
 static void smart_fsm_enter(int s, const char *why) {
   g_sm.fsm = s;
+  g_fsm_cache = s;
   snprintf(g_sm.reason, sizeof g_sm.reason, "%s", why ? why : "");
   g_sm.fsm_pending = s;
   g_sm.fsm_pend_n = 0;
@@ -8535,6 +8538,7 @@ static void load_cfg(void) {
   cfg.auto_batt = 1; cfg.th_protect = 0;
   cfg.charge_saver = 0; cfg.cool_perf = 1;
   cfg.sys_tune = 1; cfg.boot_trim = 0; cfg.bg_trim = 0; cfg.bg_trim_interval = 90;
+  cfg.drain_high = 14; cfg.tick_s = 2;
   cfg.idle_uclamp = 18;
   cfg.app_profile = 1;
   cfg.camera_hold = 1; cfg.camera_hold_pct = 80; cfg.camera_pkgs[0] = 0;
@@ -8827,6 +8831,8 @@ static void load_cfg(void) {
   if (cfg_get("HOT_TEMP", v) == 0)  g_lrn_hot  = clampi(atoi(v), 40, 100, 70);
   if (cfg_get("VHOT_TEMP", v) == 0) g_lrn_vhot = clampi(atoi(v), 40, 110, 80);
   if (cfg_get("VETO_TEMP", v) == 0) g_lrn_veto = clampi(atoi(v), 30, 110, 60);
+  if (cfg_get("DRAIN_HIGH", v) == 0) cfg.drain_high = clampi(atoi(v), 5, 40, 14);
+  if (cfg_get("FSM_TICK_S", v) == 0) cfg.tick_s = clampi(atoi(v), 1, 60, 2);
   if (cfg_get("IDLE_UCLAMP", v) == 0) cfg.idle_uclamp = clampi(atoi(v), 0, 100, 18);
   if (cfg_get("APP_PROFILE", v) == 0)
     cfg.app_profile = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;

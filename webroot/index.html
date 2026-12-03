@@ -1637,13 +1637,20 @@ function renderSmartStrategy(body) {
     var val = el('span', 'statval', (big || other ? '~' + big + '% / ' + other + '%' : '跟随曲线') + ' · GPU ' + (gpu || 0) + '%');
     row.appendChild(val);
     row.appendChild(el('i', 'chev', '›'));
+    var openWrap = null;
     row.onclick = function () {
-      var wrap = el('div', 'expand');
+      if (openWrap) {
+        openWrap.parentNode.removeChild(openWrap);
+        openWrap = null;
+        row.classList.remove('open');
+        return;
+      }
+      openWrap = el('div', 'expand');
       [['大核上限', 'FSM_CPU_' + n[0] + '_BIG', big], ['其他核上限', 'FSM_CPU_' + n[0] + '_OTHER', other], ['GPU 上限', 'FSM_GPU_' + n[0], gpu]].forEach(function (it) {
-        wrap.appendChild(advSlider(it[0], it[1], it[2], 0, 100));
+        openWrap.appendChild(advSlider(it[0], it[1], it[2], 0, 100));
       });
-      row.appendChild(wrap);
-      row.onclick = null;
+      row.appendChild(openWrap);
+      row.classList.add('open');
     };
     states.appendChild(row);
   });
@@ -1729,6 +1736,8 @@ function renderSmartSettings(body) {
   swRow(c1, '充电时也省电', 'CHARGE_SAVER', 0, '充电时也把策略往省电推', true);
   sliderRow(c1, '学习强度', 'FSM_LEARN_RATE', 10, 1000, 100, '', '学习量越大，影响越大', true);
   sliderRow(c1, '智能省电偏向', 'FSM_ALPHA', 0, 1000, 0, '', '整体往省电推，仅影响智能档', true);
+  sliderRow(c1, '高耗电判定', 'DRAIN_HIGH', 5, 40, 14, '%/h', '掉电超过该速率视为耗电偏高', true);
+  sliderRow(c1, '决策周期', 'FSM_TICK_S', 1, 60, 2, ' s', '智能模式多久重新决策一次', true);
 
   section('自动省电 / 夜间安静');
   var c2 = card();
