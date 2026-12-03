@@ -1449,7 +1449,6 @@ function renderFuncGrid() {
     ]},
     { title: '限频模式', items: [
       ['capstrategy', 'wrench', '限频策略', '常态封顶、游戏、熄屏、低电、温控'],
-      ['perf', 'speed', '性能策略', '强度、分簇频率、GPU'],
       ['power', 'thermo', '温控与省电', '温度、PSI、电量'],
       ['sleep', 'moon', '后台与休眠', '熄屏、深睡、唤醒']
     ]},
@@ -1760,6 +1759,8 @@ function renderSmartSettings(body) {
 
 function renderCapStrategy(body) {
   var smart = store.conf.STRATEGY === 'smart';
+  var strength = document.querySelector('#p-perf .card.strength');
+  if (strength && strength.parentNode !== body) body.appendChild(strength);
   body.appendChild(el('p', 'seghint', smart
     ? '当前为智能模式，限频参数只读；切换模式请到「智能设置 → 智能模式」。'
     : '限频模式：按固定百分比封顶，场景命中时交还或降档。'));
