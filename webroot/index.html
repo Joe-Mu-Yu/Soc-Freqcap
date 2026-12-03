@@ -1104,6 +1104,9 @@ function toast(msg, opts) {
 function hideToast() { toastEl.classList.remove('on'); }
 
 var sheetWrap = $('#sheetWrap');
+/* 弹层原本嵌在带裁剪的滚动容器里，position:fixed 被祖先的 transform/clip 收窄，
+   结果只露出底部按钮那一条（导出配置看着"没内容"就是这个）。挂到 body 上脱离裁剪。 */
+try { document.body.appendChild(sheetWrap); } catch (e) {}
 function openSheet(title, bodyNode, actions) {
   $('#sheetTitle').textContent = title;
   var body = $('#sheetBody');
@@ -1335,6 +1338,13 @@ function applyScene(scene) {
     commit(patch);
     return;
   }
+  /* 先把选中态切过去：写配置要连 root 跑两三条命令（1–2 秒），
+     等它回来再变色就会"点了半天没反应"。数据回来后 renderAll 会再刷一次，
+     万一写失败也会被 catch 里的 toast 报出来。 */
+  store.conf.SUP_STYLE = scene === 'sav' ? 'sav' : 'bal';
+  renderAll();
+  toast(scene === 'sav' ? '已切到省电' : '已切到均衡');
+
   api('preset_apply', scene).catch(function (e) {
     console.log('[scene] preset_apply 失败：' + ((e && e.message) || e));
   }).then(function () {
@@ -1351,7 +1361,6 @@ function applyScene(scene) {
   }).then(function () {
     return refreshConf();
   }).then(function () {
-    toast(scene === 'sav' ? '已切到省电' : '已切到均衡');
     renderAll();
   }).catch(function (e) { toast(humanize(e), { bad: true }); });
 }
@@ -2781,6 +2790,19 @@ function commitOne(k, v) { setK(k, v); }
 /* ── 路由 ───────────────────────────────────────────────── */
 var route = { tab: 'home', adv: null };
 
+/* 给原生返回键用：有弹层先关弹层；在二级页就回一级；否则返回 false（交给系统退 App）。 */
+window.sfBack = function () {
+  try {
+    if (typeof sheetWrap !== 'undefined' && sheetWrap && !sheetWrap.hidden) { closeSheet(); return true; }
+    /* 用 DOM 判断更稳：二级页都带 .sub 类（#p-adv），
+       光看 route.tab 会漏掉从卡片进入后再切分组的情况。 */
+    var on = document.querySelector('.page.on');
+    if (on && on.classList && on.classList.contains('sub')) { go('tune', { replace: true }); return true; }
+    if (route && route.tab === 'adv') { go('tune', { replace: true }); return true; }
+  } catch (e) {}
+  return false;
+};
+
 function go(tab, opts) {
   opts = opts || {};
   route.tab = tab;
@@ -2854,18 +2876,47 @@ function showLogs() {
   }).catch(function (e) { pre.textContent = humanize(e); });
 }
 
+/* 独立的全屏文本面板：不依赖 .sheet 那套布局（它的高度会塌成一条，
+   导出配置只看到"复制/关闭"就是这个原因）。自己铺满、自己滚动。 */
+function showTextPanel(title, text) {
+  var mask = document.createElement('div');
+  /* 必须给明确高度：body 高度可能塌成 0，inset:0 就会让内容从视口外开始画 */
+  mask.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:9999;' +
+                       'background:rgba(0,0,0,.45);display:flex;align-items:flex-end';
+  var box = document.createElement('div');
+  box.style.cssText = 'width:100%;max-height:82vh;overflow:auto;background:#fff;border-radius:18px 18px 0 0;' +
+                      'padding:16px 16px calc(16px + env(safe-area-inset-bottom));' +
+                      'display:flex;flex-direction:column;gap:12px;box-sizing:border-box';
+  var h = document.createElement('div');
+  h.textContent = title;
+  h.style.cssText = 'font-size:16px;font-weight:650;color:#111';
+  var ta = document.createElement('textarea');
+  ta.value = text;
+  ta.readOnly = true;
+  ta.style.cssText = 'width:100%;height:44vh;min-height:180px;flex:0 0 auto;' +
+                     'box-sizing:border-box;padding:12px;border-radius:12px;' +
+                     'border:1px solid #e3e3e8;background:#f7f7f9;color:#111;' +
+                     'font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;resize:none';
+  var acts = document.createElement('div');
+  acts.style.cssText = 'display:flex;gap:10px';
+  function mk(label, primary, fn2) {
+    var b = document.createElement('button');
+    b.textContent = label;
+    b.style.cssText = 'flex:1;height:44px;border-radius:12px;border:1px solid #e3e3e8;background:#fff;' +
+                      'font-size:15px;color:#111' + (primary ? ';background:#1a6dff;color:#fff;border-color:#1a6dff' : '');
+    b.onclick = fn2;
+    return b;
+  }
+  acts.appendChild(mk('复制', true, function () { copyText(text); }));
+  acts.appendChild(mk('关闭', false, function () { document.body.removeChild(mask); }));
+  box.appendChild(h); box.appendChild(ta); box.appendChild(acts);
+  mask.appendChild(box);
+  document.body.appendChild(mask);
+}
+
 function exportConf() {
   api('conf_get').then(function (t) {
-    var pre = el('pre', 'logbox', t);
-    var wrap = el('div');
-    wrap.appendChild(pre);
-    var p = el('p', null, '复制下面全部内容保存，导入时原样粘回。');
-    p.style.marginTop = '10px';
-    wrap.appendChild(p);
-    openSheet('导出配置', wrap, [
-      { label: '复制', cls: 'primary', keep: true, run: function () { copyText(t); } },
-      { label: '关闭' }
-    ]);
+    showTextPanel('导出配置', t);
   }).catch(function (e) { toast(humanize(e), { bad: true }); });
 }
 

@@ -537,8 +537,15 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val w = web
-        if (w != null && w.canGoBack()) {
-            w.goBack()
+        if (w != null) {
+            /* 页面用 pushState 记了每个 tab，canGoBack 永远为真——直接 goBack 会
+               回到"上一次点的页面"，用户要的是：二级页回一级，一级才退 App。 */
+            w.evaluateJavascript("(window.sfBack && window.sfBack()) ? '1' : '0'") { r ->
+                if (r != "\"1\"") {
+                    /* 一级页：直接退出，别再走回 onBackPressed（会绕回自己） */
+                    finish()
+                }
+            }
             return
         }
         @Suppress("DEPRECATION")
