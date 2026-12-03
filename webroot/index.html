@@ -6,19 +6,6 @@
 <meta name="color-scheme" content="light dark">
 <title>Soc 智能限频</title>
 <style>
-/* ── 关于头（我的页顶部）────────────────────────────── */
-.mehead{ display:flex; align-items:center; gap:14px; padding:6px 4px 18px; }
-.meicon{ width:64px; height:64px; flex:0 0 64px; border-radius:18px; background:#fff;
-  display:flex; align-items:center; justify-content:center;
-  box-shadow:0 2px 10px rgba(20,40,90,.08); }
-.meicon svg{ width:34px; height:34px; }
-.metext{ display:flex; flex-direction:column; gap:3px; min-width:0; }
-.metitle{ font-size:22px; font-weight:750; letter-spacing:.3px; color:var(--text-1); }
-.meauthor{ font-size:13px; color:var(--text-2); }
-.mever{ margin-top:3px; }
-.mever > span{ display:inline-block; padding:2px 10px; border-radius:999px;
-  background:rgba(47,107,255,.10); color:#2f6bff; font-size:12px; font-weight:650; }
-
 /* ═══════════════════════════════════════════════════════════
    Soc 智能限频 · miuix × Liquid Glass
    tokens / base / 组件
@@ -716,21 +703,6 @@ window.addEventListener('error', function (e) {
 
   <!-- ══════════ 我的 ══════════ -->
   <section class="page" id="p-me" data-title="我的" data-sub="设备、外观与维护">
-    <!-- 关于头：图标 + 模块名 + 作者 + 版本 -->
-    <div class="mehead">
-      <div class="meicon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="#2f6bff" stroke-width="2.2"
-             stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 12h3l2.5-6 4 12 2.5-6H21"/>
-        </svg>
-      </div>
-      <div class="metext">
-        <div class="metitle">Soc智能限频</div>
-        <div class="meauthor">梦笙Mess1on &amp; Ktwo ·</div>
-        <div class="mever"><span id="meVer">V2.5 Beta7</span></div>
-      </div>
-    </div>
-
     <div class="card device">
       <div class="device-t" id="devModel">—</div>
       <div class="device-s" id="devSoc">—</div>
@@ -2661,8 +2633,6 @@ function renderDevice() {
   $('#devSoc').textContent = (s.soc ? String(s.soc).toUpperCase() : (deviceInfo.platform || '未知 SoC')) +
     (s.ncores ? ' · ' + s.ncores + ' 核' : '');
   $('#devVer').textContent = s.ver ? 'V' + s.ver : '—';
-  var mv = $('#meVer');
-  if (mv && s.ver) mv.textContent = 'V' + s.ver;
   $('#devPid').textContent = s.pid || '—';
   $('#devState').textContent = stateInfo(s).t;
   $('#aboutVer').textContent = 'V' + (s.ver || '—') + ' · miuix 界面';
