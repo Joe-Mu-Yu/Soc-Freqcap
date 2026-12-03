@@ -1725,8 +1725,8 @@ function renderSmartSettings(body) {
   section('智能 / 自适应');
   var c1 = card();
   swRow(c1, '主动调频', 'FSM_BOUNDS', 1, '按负载实时调整 CPU/GPU 上限', true);
-  swRow(c1, '低温性能', 'KIN_COOL_PERF', 1, '发热时把温度上限压得更省电（当前核心未接入）', false);
-  swRow(c1, '充电时也省电', 'KIN_CHARGE_SAVER', 0, '开启后充电也保持省电（当前核心未接入）', false);
+  swRow(c1, '低温性能', 'COOL_PERF', 1, '凉快时放开一点，重载不怂', true);
+  swRow(c1, '充电时也省电', 'CHARGE_SAVER', 0, '充电时也把策略往省电推', true);
   sliderRow(c1, '学习强度', 'FSM_LEARN_RATE', 10, 1000, 100, '', '学习量越大，影响越大', true);
   sliderRow(c1, '智能省电偏向', 'FSM_ALPHA', 0, 1000, 0, '', '整体往省电推，仅影响智能档', true);
 
@@ -1740,16 +1740,16 @@ function renderSmartSettings(body) {
 
   section('温度控制');
   var c3 = card();
-  sliderRow(c3, '开始降温温度', 'KIN_TH_HIGH', 40, 95, 55, '℃', '超过此温度开始逐步压频（当前核心未接入）', false);
+  sliderRow(c3, '开始降温温度', 'TH_HIGH', 40, 95, 55, '℃', '超过此温度开始温和压频', true);
   sliderRow(c3, '热保护温度', 'TH_PROTECT', 40, 100, 60, '℃', '达到此温度强力保护，0 = 关', true);
   sliderRow(c3, '压频起始温度', 'FSM_TEMP_IN', 40, 95, 54, '℃', '主动调频进入冷却档的温度', true);
   sliderRow(c3, '松手温度', 'FSM_TEMP_OUT', 35, 94, 50, '℃', '降到该温度以下才退出热控', true);
 
   section('系统优化（WiFi / 网络 / 内存）');
   var c4 = card();
-  swRow(c4, 'WiFi / 网络 / 内存调优', 'KIN_SYS_TUNE', 1, '当前核心未接入', false);
-  swRow(c4, '开机精简', 'KIN_BOOT_TRIM', 0, '当前核心未接入', false);
-  swRow(c4, '后台内存回收', 'KIN_BG_TRIM', 0, '当前核心未接入', false);
+  swRow(c4, 'WiFi / 网络 / 内存调优', 'SYS_TUNE', 1, 'VM / 网络 / WiFi 低风险调优', true);
+  swRow(c4, '开机精简', 'BOOT_TRIM', 0, '停调试/遥测服务，关 WiFi 后台扫描', true);
+  swRow(c4, '后台内存回收', 'BG_TRIM', 0, '定期释放页缓存，不杀进程', true);
 
   section('触控加速');
   var c5 = card();
@@ -1757,7 +1757,7 @@ function renderSmartSettings(body) {
 
   section('高级阈值');
   var c6 = card();
-  swRow(c6, '高级阈值', 'KIN_ADV_THRESH', 0, '学习/热信号细节，一般不用动（当前核心未接入）', false);
+  swRow(c6, '高级阈值', 'ADV_THRESH', 0, '学习/热信号细节，一般不用动', true);
 }
 
 function catLine(cat) {

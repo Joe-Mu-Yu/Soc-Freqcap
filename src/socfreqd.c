@@ -220,6 +220,9 @@ struct cfg {
   int quiet_night, quiet_night_s;
   int night_start, night_end;   /* 夜间安静起止小时（0..23），默认 0 / 7 */
   int auto_batt;                /* 低电自动省电，默认 1 */
+  int charge_saver;             /* 充电时也省电，默认 0 */
+  int cool_perf;                /* 低温性能，默认 1 */
+  int sys_tune, boot_trim, bg_trim, bg_trim_interval;
   int th_protect;               /* 热保护温度（℃），0 = 关 */
   /* DEEP_IDLE 背景 uclamp 上限（%，0/>=100 = 关） */
   int idle_uclamp;
@@ -686,6 +689,44 @@ static int read_mode(const char *path) {
 }
 
 /* 只有权限不足才临时 chmod 0644 重试；写完保留 0644，退出时按账本还原 mode。 */
+static int g_sys_tuned, g_boot_trimmed;
+static long g_bg_trim_last;
+
+/* 系统优化：VM / 网络 / WiFi（低风险，默认开） */
+static void sys_tune_tick(void) {
+  if (g_sys_tuned || !cfg.sys_tune) return;
+  g_sys_tuned = 1;
+  write_str("/proc/sys/vm/swappiness", "100");
+  write_str("/proc/sys/vm/dirty_ratio", "20");
+  write_str("/proc/sys/vm/dirty_background_ratio", "5");
+  write_str("/proc/sys/vm/vfs_cache_pressure", "50");
+  write_str("/proc/sys/net/core/rmem_max", "2097152");
+  write_str("/proc/sys/net/core/wmem_max", "2097152");
+  write_str("/proc/sys/net/ipv4/tcp_rmem", "4096 87380 2097152");
+  write_str("/proc/sys/net/ipv4/tcp_wmem", "4096 65536 2097152");
+  write_str("/sys/module/wlan/parameters/wlan_pm", "1");
+}
+
+/* 开机精简：停调试/遥测服务 + 关 WiFi 后台扫描（默认关） */
+static void boot_trim_tick(void) {
+  if (g_boot_trimmed || !cfg.boot_trim) return;
+  g_boot_trimmed = 1;
+  system("pm disable-user --user 0 com.android.traceur >/dev/null 2>&1");
+  system("pm disable-user --user 0 com.android.cts.verifier >/dev/null 2>&1");
+  system("pm disable-user --user 0 com.oplus.logkit >/dev/null 2>&1");
+  system("pm disable-user --user 0 com.coloros.logkit >/dev/null 2>&1");
+  system("settings put global wifi_scan_always_enabled 0 >/dev/null 2>&1");
+}
+
+/* 后台内存回收：只丢页缓存，不杀进程 */
+static void bg_trim_tick(long now) {
+  if (!cfg.bg_trim) return;
+  int iv = cfg.bg_trim_interval > 0 ? cfg.bg_trim_interval : 90;
+  if (g_bg_trim_last > 0 && now - g_bg_trim_last < iv) return;
+  g_bg_trim_last = now;
+  write_str("/proc/sys/vm/drop_caches", "1");
+}
+
 static int write_str_perm(const char *path, const char *val) {
   if (!write_str(path, val)) return 0;
   if (errno != EACCES && errno != EPERM) return -1;
@@ -1979,9 +2020,16 @@ static int lrn_alpha_now(int *out_raw, int *out_conf, int *out_bucket) {
   return a;
 }
 
+/* 最近一拍的充电/温度/电量，给 alpha 偏移用（fsm_caps_of 没有 adapt 参数） */
+static int g_chg_cache, g_temp_c_cache, g_batt_cache;
+
 static int fsm_alpha_eff(void) {
-  if (!cfg.fsm_learn) return cfg.fsm_alpha;   /* 关学习：固定配置值 */
-  return lrn_alpha_now(NULL, NULL, NULL);
+  int a = cfg.fsm_learn ? lrn_alpha_now(NULL, NULL, NULL) : cfg.fsm_alpha;
+  if (cfg.charge_saver && g_chg_cache) a += 100;          /* 充电也往省电推 */
+  if (cfg.cool_perf && g_temp_c_cache > 0 && g_temp_c_cache <= 42) a -= 50;  /* 凉快时放开一点 */
+  if (a < 0) a = 0;
+  if (a > 1000) a = 1000;
+  return a;
 }
 
 /* 方向信号（可单测）：极热/热/掉电/持续重载/热否决推省电，干净凉快拉回放开 */
@@ -6420,6 +6468,9 @@ static long gpu_target(void) {
   /* 充电地板同样抬 GPU：只抬 CPU 不抬 GPU，插电打游戏仍会被 GPU 上限 */
   /* GPU 只吃"收紧"项：温控 + 电量阶梯。PSI 是 CPU 排队信号 */
   int d = -(a.th_steps * cfg.ad.th_step) - (cfg.auto_batt ? a.batt_cut : 0);
+  if (cfg.ad.th_high > 0 && a.temp_m >= cfg.ad.th_high * 1000 &&
+      (cfg.th_protect <= 0 || a.temp_m < cfg.th_protect * 1000))
+    d -= cfg.ad.th_step;
   if (cfg.th_protect > 0 && a.temp_m >= cfg.th_protect * 1000) d -= cfg.ad.th_step * 2;
   if (cfg.strategy == 1) d = cfg.auto_batt ? -a.batt_cut : 0;
   /* 应用 GPU 档是用户明确设的，电量阶梯不往下盖它。 */
@@ -8481,6 +8532,8 @@ static void load_cfg(void) {
   cfg.quiet_night = 1; cfg.quiet_night_s = 300;
   cfg.night_start = 0; cfg.night_end = 7;
   cfg.auto_batt = 1; cfg.th_protect = 0;
+  cfg.charge_saver = 0; cfg.cool_perf = 1;
+  cfg.sys_tune = 1; cfg.boot_trim = 0; cfg.bg_trim = 0; cfg.bg_trim_interval = 90;
   cfg.idle_uclamp = 18;
   cfg.app_profile = 1;
   cfg.camera_hold = 1; cfg.camera_hold_pct = 80; cfg.camera_pkgs[0] = 0;
@@ -8757,6 +8810,17 @@ static void load_cfg(void) {
   if (cfg_get("AUTO_BATT", v) == 0)
     cfg.auto_batt = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
   if (cfg_get("TH_PROTECT", v) == 0) cfg.th_protect = clampi(atoi(v), 0, 110, 0);
+  if (cfg_get("CHARGE_SAVER", v) == 0)
+    cfg.charge_saver = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("COOL_PERF", v) == 0)
+    cfg.cool_perf = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("SYS_TUNE", v) == 0)
+    cfg.sys_tune = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("BOOT_TRIM", v) == 0)
+    cfg.boot_trim = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("BG_TRIM", v) == 0)
+    cfg.bg_trim = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("BG_TRIM_INTERVAL", v) == 0) cfg.bg_trim_interval = clampi(atoi(v), 30, 600, 90);
   if (cfg_get("IDLE_UCLAMP", v) == 0) cfg.idle_uclamp = clampi(atoi(v), 0, 100, 18);
   if (cfg_get("APP_PROFILE", v) == 0)
     cfg.app_profile = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
@@ -9844,6 +9908,9 @@ int main(int argc, char **argv) {
     }
     /* 灯亮才算一拍：熄屏轻巡检直接 continue，tick 不涨 */
     g_tick_n++;
+    sys_tune_tick();
+    boot_trim_tick();
+    bg_trim_tick((long)time(NULL));
     /* 实时偏移：每轮读一次 PSI / 最热温度传感器 / 充电态。 */
     {
       long anow = mono_sec();
@@ -9857,6 +9924,13 @@ int main(int argc, char **argv) {
       /* 智能模式整条冻结 PSI：它已经按逐簇负载给了目标，PSI 再借额度 */
       struct adapt_cfg ac = cfg.ad;
       if (cfg.strategy == 1) { ac.psi = 0; ac.th = 0; }
+      {
+        struct adapt ac_now;
+        adapt_snapshot(&ac_now);
+        g_chg_cache = ac_now.charging;
+        g_temp_c_cache = ac_now.temp_m / 1000;
+        g_batt_cache = ac_now.capacity;
+      }
       if (adapt_tick_ex(&ac, adt, base_ok, adv)) {
         struct adapt a;
         adapt_snapshot(&a);
