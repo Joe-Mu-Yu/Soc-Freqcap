@@ -628,13 +628,9 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
     <div class="seg scene" id="sceneSeg" role="tablist" aria-label="使用场景">
       <button type="button" data-scene="sav" role="tab">省电</button>
       <button type="button" data-scene="bal" role="tab">均衡</button>
-      <button type="button" data-scene="perf" role="tab">性能</button>
       <button type="button" data-scene="custom" role="tab" disabled>自定义</button>
     </div>
-    <p class="seghint" id="sceneHint">按适配置表写入各簇上限</p>
-
-    <div class="secttl">快捷</div>
-    <div class="card list" id="quickList"></div>
+    <p class="seghint" id="sceneHint">省电 / 均衡是作者预设，改动任意上限后自动变自定义</p>
 
     <div class="secttl">当前策略</div>
     <div class="card list" id="policyList"></div>
@@ -1238,9 +1234,6 @@ function presetNum(mode, key) {
 
 function sceneOf() {
   var c = store.conf || {};
-  var all100 = SCENE_KEYS.every(function (p) { return num(c['CPU_PCT_' + p[0]], 0) === 100; }) &&
-    num(c.GPU_PCT, 0) === 100;
-  if (all100) return 'perf';
   var savHit = 0, savN = 0, balHit = 0, balN = 0;
   SCENE_KEYS.forEach(function (p) {
     var v = num(c['CPU_PCT_' + p[0]], null);
@@ -1264,21 +1257,14 @@ function renderScene() {
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
   var hint = $('#sceneHint');
-  if (store.preset.none === '1') hint.textContent = '这台芯片没有适配预设，场景按当前配置推断';
-  else if (cur === 'custom') hint.textContent = '当前是自定义值，点一个场景会覆盖各簇上限';
-  else hint.textContent = '点场景写入整组上限；高级里可单独调';
+  if (store.preset.none === '1') hint.textContent = '这台芯片没有适配预设，点省电按当前值等比下压';
+  else if (cur === 'custom') hint.textContent = '当前为自定义，点省电或均衡会覆盖各簇上限';
+  else hint.textContent = '省电 / 均衡是作者预设；改动任意上限后自动变自定义';
 }
 
 function applyScene(scene) {
   if (scene === 'custom') return;
   if (DEMO) { toast('预览模式：场景未写入'); return; }
-  if (scene === 'perf') {
-    commit({
-      CPU_PCT_BIG: 100, CPU_PCT_MID2: 100, CPU_PCT_MID: 100, CPU_PCT_LITTLE: 100,
-      GPU_PCT: 100, BG_LIGHT: 0, TH_CAP: 0, SUPPRESS: 0, STRATEGY: 'cap'
-    });
-    return;
-  }
   if (store.preset.none === '1' && scene === 'sav') {
     var c = store.conf;
     var patch = {};
@@ -1927,8 +1913,7 @@ function renderPolicy() {
   }
   item('调度策略', c.STRATEGY === 'smart' ? '智能' : '固定封顶');
   item('前台来源', s.fgsrc && s.fgsrc !== 'none' ? s.fgsrc : '未上报', 'off');
-  item('后台压制', c.BG_LIGHT === '1' ? '开' : '关', c.BG_LIGHT === '1' ? '' : 'off');
-  item('主动温控', c.TH_CAP === '1' ? '开' : '关', c.TH_CAP === '1' ? '' : 'off');
+  item('后台压制', '固定开');
   item('守护', s.ver ? 'V' + s.ver : '—', 'off');
 }
 
@@ -2615,7 +2600,6 @@ var ADV_GROUPS = {
     advDef('TH_STEP', '每步降幅', '%', 'num', { min: 1, max: 50 }),
     advDef('PSI_ADAPT', 'PSI 自适应', '排队高时主动降频', 'switch'),
     advDef('SUPPRESS', '动态封顶', '静置时压到低功耗', 'switch'),
-    advDef('SUP_STYLE', '省电风格', '均衡 / 省电', 'seg', { options: [['bal', '均衡'], ['sav', '省电']] }),
     advDef('CHG_UNCAP', '充电不限频', '插电抬到满速', 'switch'),
     advDef('CHG_PCT', '充电上限', '%', 'num', { min: 1, max: 100 }),
     advDef('BATT_LOW', '低电量阈值', '%', 'num', { min: 1, max: 100 }),
@@ -3000,6 +2984,7 @@ function renderAll() {
   renderMeter();
   renderScene();
   renderStrength();
+  renderPolicy();
   renderFuncGrid();
   renderDevice();
   if (route.tab === 'apps') renderApps();
