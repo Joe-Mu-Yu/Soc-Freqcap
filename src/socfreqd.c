@@ -219,6 +219,8 @@ struct cfg {
   /* 夜间静默轮询：夜间息屏时把巡检间隔拉长到 quiet_night_s */
   int quiet_night, quiet_night_s;
   int night_start, night_end;   /* 夜间安静起止小时（0..23），默认 0 / 7 */
+  int auto_batt;                /* 低电自动省电，默认 1 */
+  int th_protect;               /* 热保护温度（℃），0 = 关 */
   /* DEEP_IDLE 背景 uclamp 上限（%，0/>=100 = 关） */
   int idle_uclamp;
   /* 未显式配置的应用自动套用「其他」画像档 */
@@ -2879,7 +2881,7 @@ static int smart_tick(int app_switch, int game_hint) {
 static int effective_delta(const struct adapt *a) {
   if (cfg.strategy != 1) return a->delta;
   /* 智能模式：温控交给 FSM，实时偏移只保留电量收紧。 */
-  int d = -a->batt_cut;
+  int d = cfg.auto_batt ? -a->batt_cut : 0;
   if (d > cfg.ad.up_max) d = cfg.ad.up_max;
   if (d < -cfg.ad.down_max) d = -cfg.ad.down_max;
   return d;
@@ -6417,8 +6419,9 @@ static long gpu_target(void) {
   adapt_snapshot(&a);
   /* 充电地板同样抬 GPU：只抬 CPU 不抬 GPU，插电打游戏仍会被 GPU 上限 */
   /* GPU 只吃"收紧"项：温控 + 电量阶梯。PSI 是 CPU 排队信号 */
-  int d = -(a.th_steps * cfg.ad.th_step) - a.batt_cut;
-  if (cfg.strategy == 1) d = -a.batt_cut;
+  int d = -(a.th_steps * cfg.ad.th_step) - (cfg.auto_batt ? a.batt_cut : 0);
+  if (cfg.th_protect > 0 && a.temp_m >= cfg.th_protect * 1000) d -= cfg.ad.th_step * 2;
+  if (cfg.strategy == 1) d = cfg.auto_batt ? -a.batt_cut : 0;
   /* 应用 GPU 档是用户明确设的，电量阶梯不往下盖它。 */
   if (g_app_gpu > 0) d += a.batt_cut;
   /* 和 CPU 同一口径：有收紧时不抬充电地板 */
@@ -8477,6 +8480,7 @@ static void load_cfg(void) {
   cfg.probe_cadence = 1;
   cfg.quiet_night = 1; cfg.quiet_night_s = 300;
   cfg.night_start = 0; cfg.night_end = 7;
+  cfg.auto_batt = 1; cfg.th_protect = 0;
   cfg.idle_uclamp = 18;
   cfg.app_profile = 1;
   cfg.camera_hold = 1; cfg.camera_hold_pct = 80; cfg.camera_pkgs[0] = 0;
@@ -8750,6 +8754,9 @@ static void load_cfg(void) {
   if (cfg_get("QUIET_NIGHT_S", v) == 0) cfg.quiet_night_s = clampi(atoi(v), 60, 1800, 300);
   if (cfg_get("QUIET_NIGHT_START", v) == 0) cfg.night_start = clampi(atoi(v), 0, 23, 0);
   if (cfg_get("QUIET_NIGHT_END", v) == 0)   cfg.night_end   = clampi(atoi(v), 0, 23, 7);
+  if (cfg_get("AUTO_BATT", v) == 0)
+    cfg.auto_batt = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
+  if (cfg_get("TH_PROTECT", v) == 0) cfg.th_protect = clampi(atoi(v), 0, 110, 0);
   if (cfg_get("IDLE_UCLAMP", v) == 0) cfg.idle_uclamp = clampi(atoi(v), 0, 100, 18);
   if (cfg_get("APP_PROFILE", v) == 0)
     cfg.app_profile = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;

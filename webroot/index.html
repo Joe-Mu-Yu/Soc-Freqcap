@@ -1732,7 +1732,7 @@ function renderSmartSettings(body) {
 
   section('自动省电 / 夜间安静');
   var c2 = card();
-  swRow(c2, '低电自动省电', 'KIN_AUTO_BATT', 1, '电量低于阈值时自动省电（当前核心未接入）', false);
+  swRow(c2, '低电自动省电', 'AUTO_BATT', 1, '电量低于阈值时自动省电', true);
   sliderRow(c2, '低电触发量', 'BATT_LOW', 5, 30, 20, '%', '电量 ≤ 此值开始省电', true);
   swRow(c2, '夜间安静', 'QUIET_NIGHT', 1, '夜间拉长巡检，减少唤醒', true);
   sliderRow(c2, '夜间开始', 'QUIET_NIGHT_START', 0, 23, 0, ' 时', '几点进入夜间', true);
@@ -1741,7 +1741,7 @@ function renderSmartSettings(body) {
   section('温度控制');
   var c3 = card();
   sliderRow(c3, '开始降温温度', 'KIN_TH_HIGH', 40, 95, 55, '℃', '超过此温度开始逐步压频（当前核心未接入）', false);
-  sliderRow(c3, '热保护温度', 'KIN_TH_PROTECT', 40, 100, 60, '℃', '达到此温度强力保护（当前核心未接入）', false);
+  sliderRow(c3, '热保护温度', 'TH_PROTECT', 40, 100, 60, '℃', '达到此温度强力保护，0 = 关', true);
   sliderRow(c3, '压频起始温度', 'FSM_TEMP_IN', 40, 95, 54, '℃', '主动调频进入冷却档的温度', true);
   sliderRow(c3, '松手温度', 'FSM_TEMP_OUT', 35, 94, 50, '℃', '降到该温度以下才退出热控', true);
 
