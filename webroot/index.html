@@ -1734,6 +1734,8 @@ function renderSmartSettings(body) {
   var c2 = card();
   swRow(c2, '低电自动省电', 'AUTO_BATT', 1, '电量低于阈值时自动省电', true);
   sliderRow(c2, '低电触发量', 'BATT_LOW', 5, 30, 20, '%', '电量 ≤ 此值开始省电', true);
+  sliderRow(c2, '极低电阈值', 'BATT_CRIT', 1, 20, 10, '%', '低于此值进入极低电保护', true);
+  sliderRow(c2, '极低电降档', 'BATT_CRIT_CUT', 0, 30, 10, '%', '极低电时额外收紧', true);
   swRow(c2, '夜间安静', 'QUIET_NIGHT', 1, '夜间拉长巡检，减少唤醒', true);
   sliderRow(c2, '夜间开始', 'QUIET_NIGHT_START', 0, 23, 0, ' 时', '几点进入夜间', true);
   sliderRow(c2, '夜间结束', 'QUIET_NIGHT_END', 0, 23, 7, ' 时', '几点退出夜间', true);
