@@ -1797,28 +1797,29 @@ function renderCapStrategy(body) {
 }
 
 function renderGlobalSettings(body) {
-  cfgSection(body, '低电与夜间');
-  var g2 = cfgCard(body);
-  cfgSwitch(g2, '低电自动省电', 'AUTO_BATT', 1, '电量低于阈值时自动省电', true);
-  cfgSlider(g2, '低电触发量', 'BATT_LOW', 5, 30, 20, '%', '电量 ≤ 此值开始省电', true);
-  cfgSlider(g2, '极低电阈值', 'BATT_CRIT', 1, 20, 10, '%', '低于此值进入极低电保护', true);
-  cfgSlider(g2, '极低电降档', 'BATT_CRIT_CUT', 0, 30, 10, '%', '极低电时额外收紧', true);
-  cfgSwitch(g2, '夜间安静', 'QUIET_NIGHT', 1, '夜间拉长巡检，减少唤醒', true);
-  cfgSlider(g2, '夜间巡检间隔', 'QUIET_NIGHT_S', 10, 3600, 300, ' s', '夜间多久巡检一次', true);
-  cfgSlider(g2, '夜间开始', 'QUIET_NIGHT_START', 0, 23, 0, ' 时', '几点进入夜间', true);
-  cfgSlider(g2, '夜间结束', 'QUIET_NIGHT_END', 0, 23, 7, ' 时', '几点退出夜间', true);
+  cfgSection(body, '辅助调速器');
+  var g1 = cfgCard(body);
+  cfgSwitch(g1, '辅助调速器', 'LIMITER', 0, '按需求频率 + 固定余量接管上限', true);
+  cfgSwitch(g1, '在 APP 中启用', 'LIMITER_APPS', 0, '亮屏常态生效', true);
+  cfgSwitch(g1, '在游戏中启用', 'LIMITER_GAMES', 0, '游戏内交还系统', true);
+  cfgSlider(g1, '采样方式', 'LIMITER_SAMPLE', 1, 3, 3, '', '1 perf / 2 stat / 3 自动', true);
 
-  cfgSection(body, '温度控制');
+  cfgSection(body, '日用调速');
+  var g2 = cfgCard(body);
+  cfgSlider(g2, '大核上限', 'CPU_PCT_BIG', 1, 100, 65, '%', '日常封顶的基准', true);
+  cfgSlider(g2, '小核上限', 'CPU_PCT_LITTLE', 1, 100, 65, '%', '', true);
+  cfgSlider(g2, 'GPU 上限', 'GPU_PCT', 1, 100, 100, '%', '', true);
+
+  cfgSection(body, '低电与夜间');
   var g3 = cfgCard(body);
-  cfgSlider(g3, '开始降温温度', 'TH_HIGH', 40, 95, 55, '℃', '超过此温度开始温和压频', true);
-  cfgSlider(g3, '热保护温度', 'TH_PROTECT', 40, 100, 60, '℃', '达到此温度强力保护，0 = 关', true);
-  cfgSlider(g3, '压频起始温度', 'FSM_TEMP_IN', 40, 95, 54, '℃', '智能模式进入冷却档的温度', true);
-  cfgSlider(g3, '松手温度', 'FSM_TEMP_OUT', 35, 94, 50, '℃', '降到该温度以下才退出热控', true);
-  cfgSlider(g3, '冷静温度', 'WARM_TEMP', 30, 90, 45, '℃', '低于此温度视为凉快', true);
-  cfgSlider(g3, '清凉温度', 'COOL_TEMP', 30, 100, 55, '℃', '学习判干净的上限', true);
-  cfgSlider(g3, '高温阈值', 'HOT_TEMP', 40, 100, 70, '℃', '进入热压档', true);
-  cfgSlider(g3, '极热阈值', 'VHOT_TEMP', 40, 110, 80, '℃', '极热强压', true);
-  cfgSlider(g3, '热否决温度', 'VETO_TEMP', 30, 110, 60, '℃', '超过后不再学习放开', true);
+  cfgSwitch(g3, '低电自动省电', 'AUTO_BATT', 1, '电量低于阈值时自动省电', true);
+  cfgSlider(g3, '低电触发量', 'BATT_LOW', 5, 30, 20, '%', '电量 ≤ 此值开始省电', true);
+  cfgSlider(g3, '极低电阈值', 'BATT_CRIT', 1, 20, 10, '%', '低于此值进入极低电保护', true);
+  cfgSlider(g3, '极低电降档', 'BATT_CRIT_CUT', 0, 30, 10, '%', '极低电时额外收紧', true);
+  cfgSwitch(g3, '夜间安静', 'QUIET_NIGHT', 1, '夜间拉长巡检，减少唤醒', true);
+  cfgSlider(g3, '夜间巡检间隔', 'QUIET_NIGHT_S', 10, 3600, 300, ' s', '夜间多久巡检一次', true);
+  cfgSlider(g3, '夜间开始', 'QUIET_NIGHT_START', 0, 23, 0, ' 时', '几点进入夜间', true);
+  cfgSlider(g3, '夜间结束', 'QUIET_NIGHT_END', 0, 23, 7, ' 时', '几点退出夜间', true);
 
   cfgSection(body, '系统优化（WiFi / 网络 / 内存）');
   var g4 = cfgCard(body);
