@@ -1,7 +1,0 @@
-修四处 UI 问题：缩放、空标题、强度卡消失、本机簇不显示
-
-- viewport 加 maximum-scale=1,user-scalable=no（WebView 已关 zoom，是页面允许了缩放）
-- 高级阈值：唯一开关 ADV_THRESH 核心不读，删掉后只剩空标题，整段移除
-- 强度卡：从 #p-perf 搬走后 querySelector 查不到，第二次进入永久消失 → 缓存节点引用
-- 本机簇：hz 的键是 CPU_PCT_BIG/LITTLE，代码按 big/little 取值，永远命中不了
-- 场景切换：选中态按百分比比出来，只改 SUP_STYLE 不够，先把预设值写进 store.conf

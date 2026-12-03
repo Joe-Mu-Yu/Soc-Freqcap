@@ -1495,7 +1495,8 @@ function renderFuncGrid() {
       ['smart', 'tune2', '智能设置', '开关、学习、温度控制']
     ]},
     { title: '限频模式', items: [
-      ['capstrategy', 'wrench', '限频策略', '强度、封顶、游戏、熄屏、核心控制']
+      ['capstrategy', 'wrench', '限频策略', '强度、游戏、熄屏、核心控制'],
+      ['suppress', 'speed', '动态封顶', '按负载自动压低天花板']
     ]},
     { title: '其他', items: [
       ['apps', 'apps', '应用策略', '场景、名单'],
@@ -1543,7 +1544,8 @@ var FUNC_ICONS = {
 };
 
 var ADV_ENTRIES = [
-  { id: 'capstrategy', label: '限频策略', hint: '强度、封顶、游戏、熄屏、核心控制' },
+  { id: 'capstrategy', label: '限频策略', hint: '强度、游戏、熄屏、核心控制' },
+  { id: 'suppress', label: '动态封顶', hint: '按负载自动压低天花板' },
   { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
   { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
   { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
@@ -1822,6 +1824,34 @@ function renderSmartSettings(body) {
   cfgSlider(c1, '智能省电偏向', 'FSM_ALPHA', 0, 1000, 0, '', '整体往省电推，仅影响智能档', smart);
   cfgSlider(c1, '高耗电判定', 'DRAIN_HIGH', 5, 40, 14, '%/h', '掉电超过该速率视为耗电偏高', smart);
   cfgSlider(c1, '决策周期', 'FSM_TICK_S', 1, 60, 2, ' s', '智能模式多久重新决策一次', smart);
+}
+
+function renderSuppress(body) {
+  var c = store.conf || {};
+  var on = c.SUPPRESS === '1';
+  var limiter = c.LIMITER === '1';
+
+  cfgSection(body, '动态封顶');
+  var c1 = cfgCard(body);
+  cfgSwitch(c1, '动态封顶', 'SUPPRESS', 0,
+            '按负载每秒重算天花板：轻载放、重载压，默认关', true);
+  c1.appendChild(makeRow('与辅助调速器互斥',
+    limiter ? '辅助调速器已开启，动态封顶不会运行' : '两者同时开启时，动态封顶让位',
+    el('span', 'tag' + (limiter ? ' bad' : ''), limiter ? '当前互斥' : '互斥')));
+
+  cfgSection(body, '它会做什么');
+  var c2 = cfgCard(body);
+  [['轻载', '天花板放到 100%，按你设的强度上限跑'],
+   ['中载', '收到 85%，给突发留一点余量'],
+   ['重载 / 发热', '压到 70%，优先保续航和温度']].forEach(function (r) {
+    c2.appendChild(makeRow(r[0], r[1], el('span', 'tag', '自动')));
+  });
+
+  cfgSection(body, '说明');
+  var c3 = cfgCard(body);
+  c3.appendChild(el('p', 'seghint',
+    '动态封顶只压上限、不抬下限；它和「性能强度」里的固定百分比是两个层次：' +
+    '固定百分比是基准，动态封顶在此基础上按负载再乘系数。'));
 }
 
 function renderCapStrategy(body) {
@@ -2694,6 +2724,7 @@ function renderAdvGroup(id) {
   if (id === 'smart') { renderSmartSettings(body); return; }
   if (id === 'global') { renderGlobalSettings(body); return; }
   if (id === 'capstrategy') { renderCapStrategy(body); return; }
+  if (id === 'suppress') { renderSuppress(body); return; }
 
   var swKeys = id === 'sleep' ? ['bg'] : [];
   if (swKeys.length) {
