@@ -218,6 +218,7 @@ struct cfg {
   int probe_cadence;
   /* 夜间静默轮询：夜间息屏时把巡检间隔拉长到 quiet_night_s */
   int quiet_night, quiet_night_s;
+  int night_start, night_end;   /* 夜间安静起止小时（0..23），默认 0 / 7 */
   /* DEEP_IDLE 背景 uclamp 上限（%，0/>=100 = 关） */
   int idle_uclamp;
   /* 未显式配置的应用自动套用「其他」画像档 */
@@ -1658,9 +1659,15 @@ static int night_ready(void) {
 }
 
 static int night_active(long now) {
-  if (!night_ready()) return 0;
   int m = minute_of_day(now);
   if (m < 0) return 0;
+  /* 用户配置的夜间窗口优先（QUIET_NIGHT_START/END），起止相同视为关闭 */
+  if (cfg.night_start != cfg.night_end) {
+    int from = (cfg.night_start * 60) % 1440;
+    int to = (cfg.night_end * 60) % 1440;
+    return min_in_window(m, from, to);
+  }
+  if (!night_ready()) return 0;
   int from = (g_nt_sleep - NIGHT_MARGIN_PRE + 1440) % 1440;
   int to = (g_nt_wake - NIGHT_MARGIN_POST + 1440) % 1440;
   return min_in_window(m, from, to);
@@ -8469,6 +8476,7 @@ static void load_cfg(void) {
   cfg.fsm_learn_rate = 100;
   cfg.probe_cadence = 1;
   cfg.quiet_night = 1; cfg.quiet_night_s = 300;
+  cfg.night_start = 0; cfg.night_end = 7;
   cfg.idle_uclamp = 18;
   cfg.app_profile = 1;
   cfg.camera_hold = 1; cfg.camera_hold_pct = 80; cfg.camera_pkgs[0] = 0;
@@ -8740,6 +8748,8 @@ static void load_cfg(void) {
   if (cfg_get("QUIET_NIGHT", v) == 0)
     cfg.quiet_night = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
   if (cfg_get("QUIET_NIGHT_S", v) == 0) cfg.quiet_night_s = clampi(atoi(v), 60, 1800, 300);
+  if (cfg_get("QUIET_NIGHT_START", v) == 0) cfg.night_start = clampi(atoi(v), 0, 23, 0);
+  if (cfg_get("QUIET_NIGHT_END", v) == 0)   cfg.night_end   = clampi(atoi(v), 0, 23, 7);
   if (cfg_get("IDLE_UCLAMP", v) == 0) cfg.idle_uclamp = clampi(atoi(v), 0, 100, 18);
   if (cfg_get("APP_PROFILE", v) == 0)
     cfg.app_profile = (!strcmp(v, "0") || !strcasecmp(v, "false")) ? 0 : 1;
