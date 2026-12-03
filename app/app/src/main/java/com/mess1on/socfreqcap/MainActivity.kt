@@ -656,13 +656,13 @@ private fun TopBar(
             StatusDot(statusColor, 8)
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
+                /* 模块名交给网页品牌头显示，这里只报运行状态，避免同一个名字出现两次 */
                 Text(
-                    "Soc智能限频",
+                    state.status,
                     color = Miuix.text(dark),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
                 )
-                Text(state.status, color = Miuix.text2(dark), fontSize = 11.sp)
             }
             GlassIconButton("↻", dark, backdrop) { onAction(Action.Reload) }
             Spacer(Modifier.width(8.dp))

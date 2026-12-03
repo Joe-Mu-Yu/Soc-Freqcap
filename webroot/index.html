@@ -6,6 +6,14 @@
 <meta name="color-scheme" content="light dark">
 <title>Soc 智能限频</title>
 <style>
+.appbar-logo{ width:34px; height:34px; flex:0 0 34px; border-radius:11px; background:#fff;
+  display:flex; align-items:center; justify-content:center; margin-right:10px;
+  box-shadow:0 1px 6px rgba(20,40,90,.08); }
+.appbar-logo svg{ width:20px; height:20px; }
+.verpill{ display:inline-block; margin-left:2px; padding:1px 8px; border-radius:999px;
+  background:rgba(47,107,255,.12); color:#2f6bff; font-size:11px; font-weight:650;
+  vertical-align:1px; }
+
 /* ═══════════════════════════════════════════════════════════
    Soc 智能限频 · miuix × Liquid Glass
    tokens / base / 组件
@@ -78,6 +86,7 @@ svg{ width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.75;
 .app{ min-height:100dvh; }
 
 /* ── appbar ─────────────────────────────────────────────── */
+[data-embed="app"] .appbar{ padding-top:10px; }
 .appbar{
   position:sticky; top:0; z-index:30;
   display:flex; align-items:flex-end; gap:12px;
@@ -474,9 +483,8 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 }
 
 /* APK 内嵌：原生顶栏与原生玻璃底栏接管，WebUI 隐藏自己的标题与 tabbar */
-[data-embed="app"] .appbar{ display:none; }
 [data-embed="app"] .tabbar{ display:none; }
-[data-embed="app"] main{ padding-top:12px; padding-bottom:110px; }
+[data-embed="app"] main{ padding-top:0; padding-bottom:110px; }
 [data-embed="app"][data-theme="light"]{ --bg:#E9EDF3; }
 [data-embed="app"] #uninstallBtn{ display:none; }
 
@@ -594,9 +602,13 @@ window.addEventListener('error', function (e) {
   <button class="iconbtn" id="backBtn" type="button" aria-label="返回" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
   </button>
+  <div class="appbar-logo" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#2f6bff" stroke-width="2.2"
+         stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg>
+  </div>
   <div class="appbar-t">
-    <h1 id="pageTitle">概览</h1>
-    <div class="appbar-s" id="pageSub">Soc 智能限频</div>
+    <h1 id="pageTitle">Soc智能限频</h1>
+    <div class="appbar-s" id="pageSub">梦笙Mess1on &amp; Ktwo · <span class="verpill" id="verPill">V2.5 Beta7</span></div>
   </div>
   <button class="iconbtn" id="themeBtn" type="button" aria-label="切换主题">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -2633,6 +2645,8 @@ function renderDevice() {
   $('#devSoc').textContent = (s.soc ? String(s.soc).toUpperCase() : (deviceInfo.platform || '未知 SoC')) +
     (s.ncores ? ' · ' + s.ncores + ' 核' : '');
   $('#devVer').textContent = s.ver ? 'V' + s.ver : '—';
+  var vp = $('#verPill');
+  if (vp && s.ver) vp.textContent = 'V' + s.ver;
   $('#devPid').textContent = s.pid || '—';
   $('#devState').textContent = stateInfo(s).t;
   $('#aboutVer').textContent = 'V' + (s.ver || '—') + ' · miuix 界面';
@@ -2862,8 +2876,8 @@ function go(tab, opts) {
   var sec = document.getElementById(pid);
   if (!sec) return;
   sec.classList.add('on');
-  $('#pageTitle').textContent = sec.getAttribute('data-title') || '';
-  $('#pageSub').textContent = sec.getAttribute('data-sub') || '';
+  /* 头部固定成品牌条（图标 + 名字 + 作者 + 版本），不再跟随页面标题 */
+
   $$('#tabbar button').forEach(function (b) {
     b.classList.toggle('on', b.getAttribute('data-p') === tab);
     if (b.getAttribute('data-p') === tab) b.setAttribute('aria-current', 'page');
@@ -2891,8 +2905,7 @@ function openAdv(id, replace) {
   sec.classList.add('on');
   var back = $('#backBtn');
   if (back) back.hidden = false;
-  $('#pageTitle').textContent = label;
-  $('#pageSub').textContent = '改动立即生效';
+  /* 同上：二级页也不改头部文案，只靠返回按钮和底部导航区分 */
   $$('#tabbar button').forEach(function (b) { b.classList.remove('on'); });
   if (!replace) {
     try { history.pushState({ tab: 'adv', adv: id }, '', '#adv/' + id); } catch (e) {}
