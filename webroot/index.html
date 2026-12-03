@@ -1337,7 +1337,10 @@ function applyScene(scene) {
   }
   api('preset_apply', scene).then(function () {
     // preset_apply 固定关主动温控；省电档按场景语义再打开
-    return api('conf_set_many', 'TH_CAP=' + (scene === 'sav' ? 1 : 0));
+    /* 场景要同时改核心的压制风格：只改预设的话，选"均衡"而 SUP_STYLE 还是 sav，
+       核心照旧按省电的限速/温控跑——界面上选了等于没选。 */
+    return api('conf_set_many', 'TH_CAP=' + (scene === 'sav' ? 1 : 0) +
+                               ' SUP_STYLE=' + (scene === 'sav' ? 'sav' : 'bal'));
   }).then(function () {
     return refreshConf();
   }).then(function () {
