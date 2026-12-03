@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light" data-style="miuix">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Soc 智能限频</title>
 <style>
@@ -1342,6 +1342,16 @@ function applyScene(scene) {
      等它回来再变色就会"点了半天没反应"。数据回来后 renderAll 会再刷一次，
      万一写失败也会被 catch 里的 toast 报出来。 */
   store.conf.SUP_STYLE = scene === 'sav' ? 'sav' : 'bal';
+  /* 选中态是按"当前百分比 == 预设值"比出来的（sceneOf），只改 SUP_STYLE 没用，
+     得把预设值也先算进 store.conf，界面才会立刻跳到省电/均衡。 */
+  if (store.preset && store.preset.none !== '1') {
+    SCENE_KEYS.forEach(function (p) {
+      var v = presetNum(scene, p[1]);
+      if (v != null) store.conf['CPU_PCT_' + p[0]] = v;
+    });
+    var gv = presetNum(scene, 'gpu');
+    if (gv != null) store.conf.GPU_PCT = gv;
+  }
   renderAll();
   toast(scene === 'sav' ? '已切到省电' : '已切到均衡');
 
@@ -1400,7 +1410,7 @@ function renderClusterSliders() {
   box.innerHTML = '';
   var shown = 0;
   defs.forEach(function (d) {
-    var hw = hz[d[2]];
+    var hw = hz['CPU_PCT_' + d[0]];
     if (!hw) return;
     shown++;
     var cur = num(store.conf['CPU_PCT_' + d[0]], 0);
@@ -1817,8 +1827,14 @@ function renderSmartSettings(body) {
 function renderCapStrategy(body) {
   var smart = store.conf.STRATEGY === 'smart';
   /* 性能强度卡（总滑杆 + 分簇 + GPU）是唯一的百分比入口；不再重复「常态封顶」 */
-  var strength = document.querySelector('#p-perf .card.strength');
-  if (strength && strength.parentNode !== body) body.appendChild(strength);
+  /* 这张卡是从「性能策略」页搬过来的。搬走之后 #p-perf 里就没有它了，
+     下次再进这个页面 querySelector 找不到 → 卡片永久消失（"出来又进去就不见了"）。
+     缓存节点引用，之后一直复用同一个。 */
+  var strength = window.__strengthCard || document.querySelector('#p-perf .card.strength');
+  if (strength) {
+    window.__strengthCard = strength;
+    if (strength.parentNode !== body) body.appendChild(strength);
+  }
 
   cfgSection(body, '场景');
   var c2 = cfgCard(body);
@@ -1865,8 +1881,6 @@ function renderGlobalSettings(body) {
   cfgSwitch(g4, '后台内存回收', 'BG_TRIM', 0, '定期释放页缓存，不杀进程', true);
   cfgSlider(g4, '回收间隔', 'BG_TRIM_INTERVAL', 30, 600, 90, ' s', '多久回收一次', true);
 
-  cfgSection(body, '高级阈值');
-  var g5 = cfgCard(body);
 }
 
 function catLine(cat) {
@@ -3221,7 +3235,7 @@ function paintStrengthPreview() {
   box.innerHTML = '';
   var shown = 0;
   defs.forEach(function (d) {
-    var v = hz[d[2]];
+    var v = hz['CPU_PCT_' + d[0]];   // hz 的键是 CPU_PCT_BIG/LITTLE，不是 big/little
     if (!v) return;                 // 本机没有这一簇就不显示
     shown++;
     var pct = strengthPct(strVal, d[2]);
