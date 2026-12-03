@@ -1414,6 +1414,7 @@ function renderSwitches() {
 }
 
 var ADV_ENTRIES = [
+  { id: 'capstrategy', label: '限频策略', hint: '常态封顶、游戏、熄屏、低电、温控' },
   { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
   { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
   { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
@@ -1446,7 +1447,8 @@ function renderFuncGrid() {
       ['fsm', 'auto', '智能策略', '包络、门限、驻留'],
       ['smart', 'tune2', '智能设置', '开关、学习、温度、电流']
     ]},
-    { title: '限频策略', items: [
+    { title: '限频模式', items: [
+      ['capstrategy', 'wrench', '限频策略', '常态封顶、游戏、熄屏、低电、温控'],
       ['perf', 'speed', '性能策略', '强度、分簇频率、GPU'],
       ['power', 'thermo', '温控与省电', '温度、PSI、电量'],
       ['sleep', 'moon', '后台与休眠', '熄屏、深睡、唤醒']
@@ -1656,9 +1658,15 @@ function renderSmartStrategy(body) {
         return;
       }
       openWrap = el('div', 'expand');
-      [['大核上限', 'FSM_CPU_' + n[0] + '_BIG', big], ['其他核上限', 'FSM_CPU_' + n[0] + '_OTHER', other], ['GPU 上限', 'FSM_GPU_' + n[0], gpu]].forEach(function (it) {
-        openWrap.appendChild(advSlider(it[0], it[1], it[2], 0, 100));
+      var hz = clusterHzMap(store.status || {});
+      [['big', '超大核'], ['mid2', '大核'], ['mid', '中核'], ['little', '小核']].forEach(function (cl) {
+        if (!hz[cl[0]]) return;
+        var key = cl[0] === 'big' ? 'FSM_CPU_' + n[0] + '_BIG' : 'FSM_CPU_' + n[0] + '_OTHER';
+        var val = cl[0] === 'big' ? big : other;
+        openWrap.appendChild(advSlider(cl[1] + '上限', key, val, 0, 100));
       });
+      openWrap.appendChild(advSlider('GPU 上限', 'FSM_GPU_' + n[0], gpu, 0, 100));
+      openWrap.appendChild(el('p', 'seghint', '核心按「超大核 / 其余核心」两档包络，大核、中核、小核共用同一上限。'));
       row.parentNode.insertBefore(openWrap, row.nextSibling);
       row.classList.add('open');
     };
@@ -1734,33 +1742,56 @@ function cfgSlider(cardEl, label, key, min, max, def, unit, desc, enabled, step)
 }
 
 function renderSmartSettings(body) {
+  var smart = store.conf.STRATEGY === 'smart';
   var c0 = cfgCard(body);
   cfgSwitch(c0, '智能模式', 'STRATEGY', 0, '开启后按学习结果在省电/均衡/性能之间自动切换', true);
   c0.appendChild(el('p', 'seghint', '下面的开关用来微调它的脾气；关掉即固定按比例封顶。'));
 
   cfgSection(body, '智能 / 自适应');
   var c1 = cfgCard(body);
-  cfgSwitch(c1, '主动调频', 'FSM_BOUNDS', 1, '按负载实时调整 CPU/GPU 上限', true);
-  cfgSwitch(c1, '低温性能', 'COOL_PERF', 1, '凉快且轻载时放开一点', true);
-  cfgSwitch(c1, '充电时也省电', 'CHARGE_SAVER', 0, '充电时也把策略往省电推', true);
-  cfgSlider(c1, '学习强度', 'FSM_LEARN_RATE', 10, 1000, 100, '', '学习量越大，影响越大', true);
-  cfgSlider(c1, '智能省电偏向', 'FSM_ALPHA', 0, 1000, 0, '', '整体往省电推，仅影响智能档', true);
-  cfgSlider(c1, '高耗电判定', 'DRAIN_HIGH', 5, 40, 14, '%/h', '掉电超过该速率视为耗电偏高', true);
-  cfgSlider(c1, '决策周期', 'FSM_TICK_S', 1, 60, 2, ' s', '智能模式多久重新决策一次', true);
+  cfgSwitch(c1, '主动调频', 'FSM_BOUNDS', 1, '按负载实时调整 CPU/GPU 上限', smart);
+  cfgSwitch(c1, '低温性能', 'COOL_PERF', 1, '凉快且轻载时放开一点', smart);
+  cfgSwitch(c1, '充电时也省电', 'CHARGE_SAVER', 0, '充电时也把策略往省电推', smart);
+  cfgSlider(c1, '学习强度', 'FSM_LEARN_RATE', 10, 1000, 100, '', '学习量越大，影响越大', smart);
+  cfgSlider(c1, '智能省电偏向', 'FSM_ALPHA', 0, 1000, 0, '', '整体往省电推，仅影响智能档', smart);
+  cfgSlider(c1, '高耗电判定', 'DRAIN_HIGH', 5, 40, 14, '%/h', '掉电超过该速率视为耗电偏高', smart);
+  cfgSlider(c1, '决策周期', 'FSM_TICK_S', 1, 60, 2, ' s', '智能模式多久重新决策一次', smart);
+}
+
+function renderCapStrategy(body) {
+  var smart = store.conf.STRATEGY === 'smart';
+  body.appendChild(el('p', 'seghint', smart
+    ? '当前为智能模式，限频参数只读；切换模式请到「智能设置 → 智能模式」。'
+    : '限频模式：按固定百分比封顶，场景命中时交还或降档。'));
+  cfgSection(body, '常态封顶');
+  var c1 = cfgCard(body);
+  cfgSlider(c1, '大核上限', 'CPU_PCT_BIG', 1, 100, 65, '%', '', !smart);
+  cfgSlider(c1, '小核上限', 'CPU_PCT_LITTLE', 1, 100, 65, '%', '', !smart);
+  cfgSlider(c1, 'GPU 上限', 'GPU_PCT', 1, 100, 100, '%', '', !smart);
+
+  cfgSection(body, '场景');
+  var c2 = cfgCard(body);
+  var gameRow = makeRow('游戏', '命中名单交还系统，不限制', el('span', 'tag', '不限制'));
+  c2.appendChild(gameRow);
+  var screenOn = store.conf.SCREEN_POLICY !== 'uncap';
+  var screenRow = makeRow('熄屏保持封顶', '关掉则熄屏交还系统',
+    makeSwitch(screenOn, function (v) {
+      if (smart) { toast('智能模式下只读'); return; }
+      setK('SCREEN_POLICY', v ? 'cap' : 'uncap');
+    }));
+  if (smart) screenRow.classList.add('offrow');
+  c2.appendChild(screenRow);
+  cfgSlider(c2, '低电降档', 'BATT_LOW_CUT', 0, 30, 5, '%', '低电时额外收紧', !smart);
+  cfgSlider(c2, '热保护温度', 'TH_PROTECT', 40, 100, 60, '℃', '达到温度强力压频', !smart);
+
+  cfgSection(body, '核心控制');
+  var c3 = cfgCard(body);
+  cfgSwitch(c3, '超大核离线', 'BIG_OFFLINE', 0, '常态关闭最高频簇，游戏时自动拉回', !smart);
+  cfgSwitch(c3, '超大核最低频', 'BIG_MIN', 0, '不关核，只压到最低频点', !smart);
+  cfgSwitch(c3, 'CPU 下限锁', 'CPU_MIN_LOCK', 0, '各簇最低频压到硬件最低', !smart);
 }
 
 function renderGlobalSettings(body) {
-  cfgSection(body, '游戏与后台');
-  var g1 = cfgCard(body);
-  cfgSwitch(g1, '游戏时放开', 'FSM_GAME_HINT', 1, '识别到游戏交还系统调度', true);
-  cfgSwitch(g1, '后台压制', 'BG_LIGHT', 1, '后台应用收窄到小核', true);
-
-  cfgSection(body, '核心控制');
-  var g0 = cfgCard(body);
-  cfgSwitch(g0, '超大核离线', 'BIG_OFFLINE', 0, '常态关闭最高频簇，游戏时自动拉回', true);
-  cfgSwitch(g0, '超大核最低频', 'BIG_MIN', 0, '不关核，只压到最低频点', true);
-  cfgSwitch(g0, 'CPU 下限锁', 'CPU_MIN_LOCK', 0, '各簇最低频压到硬件最低', true);
-
   cfgSection(body, '低电与夜间');
   var g2 = cfgCard(body);
   cfgSwitch(g2, '低电自动省电', 'AUTO_BATT', 1, '电量低于阈值时自动省电', true);
@@ -1804,7 +1835,7 @@ function catLine(cat) {
   return '小核 ' + (little || '不限') + '% · 大核 ' + (big || '不限') + '% · GPU ' + (gpu || '不限');
 }
 
-function advSlider(label, key, value, lo, hi, onCommit) {
+function advSlider(label, key, value, lo, hi, onCommit, disabled) {
   var row = el('div', 'advrow');
   var l = el('div', 'lbl');
   l.appendChild(el('b', null, label));
@@ -1823,11 +1854,13 @@ function advSlider(label, key, value, lo, hi, onCommit) {
     val.textContent = rg.value + '%';
   };
   rg.onchange = function () {
+    if (disabled) { toast('当前模式下只读'); return; }
     var v = num(rg.value, value);
     val.textContent = v + '%';
     if (onCommit) onCommit(v);
     else if (key) setK(key, v);
   };
+  if (disabled) { rg.disabled = true; row.classList.add('offrow'); }
   row.appendChild(rg);
   row.appendChild(val);
   return row;
@@ -2551,6 +2584,7 @@ function renderAdvGroup(id) {
   if (id === 'fsm') { renderSmartStrategy(body); return; }
   if (id === 'smart') { renderSmartSettings(body); return; }
   if (id === 'global') { renderGlobalSettings(body); return; }
+  if (id === 'capstrategy') { renderCapStrategy(body); return; }
 
   var swKeys = id === 'sleep' ? ['bg'] : [];
   if (swKeys.length) {

@@ -8903,6 +8903,8 @@ static void load_cfg(void) {
   cfg.fsm_adpf_hi = 0;
   cfg.fsm_hr_soft = 70;
   cfg.fsm_hr_hard = 45;
+  cfg.fsm_game_hint = 1;   /* 游戏放开固定开 */
+  cfg.bg_light = 1;        /* 后台压制固定开 */
 
   /* 实时偏移。区间故意收窄：这些数直接决定"最坏能比设定值宽/严多少" */
   if (cfg_get("PSI_ADAPT", v) == 0)
