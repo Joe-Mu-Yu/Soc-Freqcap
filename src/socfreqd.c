@@ -8914,7 +8914,7 @@ static void load_cfg(void) {
   if (cfg_get("PSI_HOLD", v) == 0) cfg.ad.psi_hold = clampi(atoi(v), 5, 600, 30);
   if (cfg_get("PSI_BACK", v) == 0) cfg.ad.psi_back = clampi(atoi(v), 5, 600, 15);
   /* 主动温控已从产品中移除：固定关闭，交给内核热管理 */
-  (void)cfg_get("TH_CAP", v);
+  /* 不再读 conf：规范第二条要求"UI 删掉的入口，核心必须停用"。 */
   cfg.ad.th = 0;
   if (cfg_get("TH_HIGH", v) == 0) cfg.ad.th_high = clampi(atoi(v), 35, 110, 75);
   if (cfg_get("TH_LOW", v) == 0)  cfg.ad.th_low = clampi(atoi(v), 30, 105, 68);
@@ -8922,7 +8922,6 @@ static void load_cfg(void) {
   if (cfg_get("TH_MAX", v) == 0)  cfg.ad.th_max = clampi(atoi(v), 0, 60, 25);
   if (cfg_get("TH_BACK", v) == 0) cfg.ad.th_back = clampi(atoi(v), 5, 600, 20);
   /* 充电不限制已从产品中移除：固定关闭 */
-  (void)cfg_get("CHG_UNCAP", v);
   cfg.ad.chg = 0;
   if (cfg_get("CHG_PCT", v) == 0) cfg.ad.chg_pct = clampi(atoi(v), 20, 100, 100);
   if (cfg_get("ADAPT_UP_MAX", v) == 0) cfg.ad.up_max = clampi(atoi(v), 0, 100, 15);
