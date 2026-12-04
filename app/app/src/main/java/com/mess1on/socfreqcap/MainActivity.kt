@@ -580,7 +580,7 @@ private fun AppScreen(
     onAction: (Action) -> Unit
 ) {
     val backdrop = rememberLayerBackdrop()
-    val topBarHeight = 56.dp
+    val topBarHeight = 86.dp
     val tabBarSpace = 96.dp
     Box(Modifier.fillMaxSize().background(Miuix.bg(dark))) {
         // 采样层只放静态背景：WebView 每帧变化，放进来会让 layer 每帧重录、玻璃闪烁。
@@ -653,16 +653,46 @@ private fun TopBar(
                 .padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StatusDot(statusColor, 8)
-            Spacer(Modifier.width(8.dp))
+            /* 头部按旧版排：圆角图标 + 模块名 + 作者行（带版本胶囊）+ 状态小字 */
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White),
+                contentAlignment = Alignment.Center
+            ) {
+                WaveMark(Color(0xFF2F6BFF), Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     "Soc智能限频",
                     color = Miuix.text(dark),
-                    fontSize = 15.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(state.status, color = Miuix.text2(dark), fontSize = 11.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("梦笙Mess1on & Ktwo ·", color = Miuix.text2(dark), fontSize = 11.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0x1A2F6BFF))
+                            .padding(horizontal = 7.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            moduleVersion(),
+                            color = Color(0xFF2F6BFF),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusDot(statusColor, 6)
+                    Spacer(Modifier.width(5.dp))
+                    Text(state.status, color = Miuix.text2(dark), fontSize = 10.sp)
+                }
             }
             GlassIconButton("↻", dark, backdrop) { onAction(Action.Reload) }
             Spacer(Modifier.width(8.dp))
@@ -962,5 +992,42 @@ private fun TabGlyph(kind: String, color: Color, modifier: Modifier = Modifier) 
                 )
             }
         }
+    }
+}
+
+
+/** 从 assets/module/module.prop 读版本号；读不到就退回常量。 */
+private fun moduleVersion(): String {
+    return try {
+        MainActivity.CUR?.assets?.open("module/module.prop")?.bufferedReader()?.useLines { lines ->
+            lines.firstOrNull { it.startsWith("version=") }?.removePrefix("version=")?.trim()
+        }?.let { "V$it" } ?: "V2.5 Beta7"
+    } catch (e: Throwable) {
+        "V2.5 Beta7"
+    }
+}
+
+/** 头部那条波形图标：和网页里的 path 同形。 */
+@Composable
+private fun WaveMark(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val p = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.10f, h * 0.50f)
+            lineTo(w * 0.28f, h * 0.50f)
+            lineTo(w * 0.40f, h * 0.18f)
+            lineTo(w * 0.55f, h * 0.82f)
+            lineTo(w * 0.68f, h * 0.50f)
+            lineTo(w * 0.90f, h * 0.50f)
+        }
+        drawPath(
+            p, color,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = h * 0.12f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
     }
 }
