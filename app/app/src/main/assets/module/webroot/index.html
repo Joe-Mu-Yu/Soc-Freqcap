@@ -1124,8 +1124,16 @@ function flush() {
     renderScene();
     renderStrength();
   }).catch(function (e) {
-    /* 回包不明（超时/断连）时，服务端可能已经落盘。先 conf_get 对账，
-       再决定回滚——否则会把已经生效的值改回旧值。 */
+    var msg = String((e && e.message) || e || '');
+    /* 明确的拒绝（值域/权限）说明没写进去，直接回滚；
+       超时/断连属于"结果待确认"，不能当失败回滚，也不能据此放行同键下一批。 */
+    if (/timeout|超时|timed out|ECONN|network|无响应|E_BRIDGE|busy/i.test(msg)) {
+      toast('结果待确认，稍后自动对账', { bad: true });
+      setTimeout(function () {
+        refreshConf().then(renderAll).catch(function () {});
+      }, 1500);
+      return;
+    }
     return refreshConf().catch(function () {}).then(function () {
       var back = {};
       Object.keys(old).forEach(function (k) {

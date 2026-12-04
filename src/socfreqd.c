@@ -784,23 +784,31 @@ static int journal_parse(const char *line, char *node, size_t nn, long *v, int *
 
 static int journal_lookup(const char *file, const char *node, long *val, int *mode) {
   FILE *f = fopen(file, "r");
-  if (!f) return J_MISSING;          /* 文件不存在 = 确实没记过 */
+  if (!f) {
+    /* 只有"不存在"才算没记过账。EACCES/EIO 说明账本可能有、只是读不到，
+       这时补记当前值会把模块压过的值当原值。 */
+    return (errno == ENOENT) ? J_MISSING : J_BAD;
+  }
   char line[512], p[512];
   long v;
   int m;
   int bad = 0, found = 0;
+  long fv = 0;
+  int fm = 0;
+  /* 扫到 EOF：匹配行之后如果有坏行/读错误，这本账同样不可信 */
   while (fgets(line, sizeof line, f)) {
     if (!journal_parse(line, p, sizeof p, &v, &m)) { bad = 1; continue; }
-    if (!strcmp(p, node)) {
-      if (val) *val = v;
-      if (mode) *mode = m;
-      found = 1;
-      break;
-    }
+    if (!found && !strcmp(p, node)) { fv = v; fm = m; found = 1; }
   }
-  fclose(f);
-  if (found) return J_FOUND;
-  return bad ? J_BAD : J_MISSING;
+  if (ferror(f)) bad = 1;
+  if (fclose(f)) bad = 1;
+  if (bad) return J_BAD;
+  if (found) {
+    if (val) *val = fv;
+    if (mode) *mode = fm;
+    return J_FOUND;
+  }
+  return J_MISSING;
 }
 
 static int journal_has(const char *file, const char *node) {
@@ -7910,7 +7918,10 @@ void limiter_tick(void) {
 
     /* #7 影子探针：只落日志、不参与决策。SF_LIM_PROBE=1 时才输出，
        用来核对采样单位、归一化与"贴帽"判断，跑一天再定判据。 */
-    if (g_lim_probe < 0) g_lim_probe = getenv("SF_LIM_PROBE") ? 1 : 0;
+    if (g_lim_probe < 0) {
+      const char *pv = getenv("SF_LIM_PROBE");
+      g_lim_probe = (pv && !strcmp(pv, "1")) ? 1 : 0;
+    }
     if (g_lim_probe)
       log("WIN t_ns=%lld policy=%d hw_khz=%ld cap_khz=%ld cur_khz=%ld load=%ld src=%d",
           (long long)mono_ms() * 1000000LL, i,
@@ -7963,8 +7974,8 @@ void limiter_tick(void) {
       /* 没有真实档位就别写：写下去的是百分比算出来的假频点 */
       continue;
     }
-    g_lim_applied[i] = want;
-    g_lim_target[i] = want;
+    /* 先不要登记"已接管"：写失败/回读不符时，caps_patrol 会误以为这簇归 limiter 管，
+       从而整簇跳过巡检。登记放到写后确认的位置。 */
 
     /* 下限联动：关键档 min=max，其余按档位比例跟目标（prime 50 / mid 60 / little 70）。
      * Scene/FAS 这么做是为了收敛频率区间，避免 min 还挂在厂商值上乱跳。
@@ -7984,11 +7995,25 @@ void limiter_tick(void) {
       if (want_min > 0 && want_min != cur_min)
         write_journaled(NODES_JOURNAL, mpath, want_min);
     }
-    if (want == now_max) continue;
+    if (want == now_max) {
+      /* 已经等于目标：视为持有（没有写动作，但状态一致） */
+      g_lim_applied[i] = want;
+      g_lim_target[i] = want;
+      continue;
+    }
     if (!write_journaled(NODES_JOURNAL, path, want)) {
+      long got = read_num(path);
       g_pol[i].last_cap = want;
-      g_pol[i].last_got = read_num(path);
+      g_pol[i].last_got = got;
       be_apply_max(&g_pol[i], want);
+      if (got == want) {
+        g_lim_applied[i] = want;
+        g_lim_target[i] = want;
+      } else {
+        /* 写入被拒或平台夹回：不登记所有权，巡检照常接手 */
+        g_lim_applied[i] = 0;
+        g_lim_target[i] = 0;
+      }
     }
   }
   if (g_lim_src != 1) {
