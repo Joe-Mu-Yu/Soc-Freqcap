@@ -1098,16 +1098,26 @@ function flush() {
   var args = ['conf_set_many'];
   Object.keys(patch).forEach(function (k) { args.push(k + '=' + patch[k]); });
   api.apply(null, args).then(function () {
-    Object.keys(patch).forEach(function (k) { store.conf[k] = patch[k]; });
+    /* 只确认没有新草稿的键：保存期间又拖动过的键，值是新的，
+       不能拿这次回包把它盖回旧值。 */
+    Object.keys(patch).forEach(function (k) {
+      if (!(k in pending)) store.conf[k] = patch[k];
+    });
     toast('已保存', { undo: function () { commit(old, { toast: false }); } });
     renderScene();
     renderStrength();
   }).catch(function (e) {
-    Object.keys(old).forEach(function (k) { store.conf[k] = old[k]; });
-    applyLocal(old);
+    var back = {};
+    Object.keys(old).forEach(function (k) { if (!(k in pending)) back[k] = old[k]; });
+    Object.keys(back).forEach(function (k) { store.conf[k] = back[k]; });
+    applyLocal(back);
     toast(humanize(e), { bad: true });
     renderAll();
-  }).then(function () { saving = false; });
+  }).then(function () {
+    saving = false;
+    /* 保存期间攒下的改动要立刻接着发，否则"最后一次拖动"永远留在队列里 */
+    if (Object.keys(pending).length) flush();
+  });
 }
 
 function setK(k, v) {

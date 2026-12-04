@@ -762,12 +762,17 @@ static int journal_has(const char *file, const char *node) {
   FILE *f = fopen(file, "r");
   if (!f) return 0;
   char line[512], p[512];
+  long v;
+  unsigned m;
   int found = 0;
-  while (fgets(line, sizeof line, f))
-    if (sscanf(line, "%511s", p) == 1 && !strcmp(p, node)) {
+  while (fgets(line, sizeof line, f)) {
+    /* 必须三段都解析出来：残缺行（写到一半断电）不能当成"已记账"，
+       否则 write_journaled 会跳过记账直接改节点。 */
+    if (sscanf(line, "%511s %ld %o", p, &v, &m) == 3 && !strcmp(p, node)) {
       found = 1;
       break;
     }
+  }
   fclose(f);
   return found;
 }
@@ -807,13 +812,17 @@ static int journal_value(const char *file, const char *node, long *out) {
   return ret;
 }
 
-static void journal_add(const char *file, const char *node, long val, int mode) {
+/* 记账返回 0 成功 / -1 失败。打开、写入、刷盘、关闭任一步失败都算失败——
+   之前这些返回值全被丢弃，账本没写进去也照改节点，暂停时就还原不回去了。 */
+static int journal_add(const char *file, const char *node, long val, int mode) {
   FILE *f = fopen(file, "a");
-  if (!f) return;
-  fprintf(f, "%s %ld %o\n", node, val, mode);
-  fflush(f);
-  fsync(fileno(f));
-  fclose(f);
+  if (!f) return -1;
+  int ok = 1;
+  if (fprintf(f, "%s %ld %o\n", node, val, mode) < 0) ok = 0;
+  if (ok && fflush(f)) ok = 0;
+  if (ok && fsync(fileno(f))) ok = 0;
+  if (fclose(f)) ok = 0;
+  return ok ? 0 : -1;
 }
 
 /* 数值节点写入：先记账原值+权限，再写。val<0 表示只记不改 */
@@ -822,7 +831,11 @@ static int write_journaled(const char *file, const char *node, long val) {
   if (!journal_has(file, node)) {
     long orig = read_num(node);
     if (orig < 0) return -1;
-    journal_add(file, node, orig, read_mode(node));
+    /* 账本没落盘就不要动节点：宁可这次不生效，也不能留下还原不了的改动 */
+    if (journal_add(file, node, orig, read_mode(node))) {
+      log("WARN 记账失败，跳过写 %s", node);
+      return -1;
+    }
   }
   if (val < 0) return 0;
   return write_num_perm(node, val);
@@ -1094,8 +1107,14 @@ static long __attribute__((unused)) snap_from_list(const char *list, long want) 
   return v > 0 ? v : want;
 }
 
+/* snap_freq 最后一次是否"没命中频点表"。
+   没命中时它返回的是按百分比算出来的值，不是真实 OPP——这种值不能往节点里写，
+   否则等于在猜频点（空表、表里没有低于目标的档位时都会发生）。 */
+static int g_snap_miss;
+
 /* 把期望值吸附到 <= 它的最高可用频点：封顶语义要求实际永远不超过意图。 */
 static long snap_freq(const struct policy *p, long want) {
+  g_snap_miss = 0;
   if (p->hw_max > 0 && want >= p->hw_max) return p->hw_max;
   char b[4096], path[224];
   long best = 0;
@@ -1106,7 +1125,12 @@ static long snap_freq(const struct policy *p, long want) {
     long v = snap_best_from_list(b, want);
     if (v > best) best = v;
   }
-  return best > 0 ? best : want;
+  if (best <= 0) {
+    /* 两张表都没读到、或没有 <= want 的档位：标记未命中，交给写入边界决定 */
+    g_snap_miss = 1;
+    return want;
+  }
+  return best;
 }
 
 /* M 簇封顶下限：只作用于最低频档（2 簇机的 LITTLE/M 簇）。 */
@@ -5576,6 +5600,8 @@ static void apply_governor(const struct policy *p) {
 }
 
 static void snapshot_governors(void) {
+  /* 已有账本就说明还欠着还原，绝不能用当前值覆盖原值 */
+  if (!access(GOV_JOURNAL, F_OK)) return;
   unlink(GOV_JOURNAL);
   for (int i = 0; i < g_npol; i++) {
     char path[224], cur[64];
@@ -5613,7 +5639,7 @@ static int restore_governors_core(int keep) {
     int before = read_mode(node);
     chmod(node, 0644);
     /* 写不进去（该调速器本机不可用 / 只读）：跳过，不能因为它让整本账永远删不掉 */
-    if (write_str(node, gov)) skipped++;
+    if (write_str(node, gov)) { skipped++; failed = 1; }
     else count++;
     if (chmod(node, before)) skipped++;
   }
@@ -6784,6 +6810,16 @@ static void sup_cancel(void) {
 }
 
 /* 退出压制并回到生效封顶：留在常态的暂停点（熄屏、配置关闭）用。 */
+/* 只清压制状态，不碰任何节点。
+   交权（游戏/满血/充电/暂停）期间改配置时用它：sup_exit() 会写 CPU max 和后端帽，
+   而同一个游戏不会每轮重新 unlock_game()，写一次就把交权废掉了。 */
+static void sup_exit_soft(void) {
+  sup_cancel();
+  suppress_boost_restore();
+  suppress_smooth_restore();
+  suppress_gov_restore();
+}
+
 static void sup_exit(void) {
   sup_cancel();
   suppress_boost_restore();
@@ -7752,7 +7788,10 @@ void limiter_tick(void) {
     if (want > cap) want = cap;
     if (want < g_pol[i].hw_min) want = g_pol[i].hw_min;
     want = snap_freq(&g_pol[i], want);
-    if (want <= 0) continue;
+    if (want <= 0 || g_snap_miss) {
+      /* 没有真实档位就别写：写下去的是百分比算出来的假频点 */
+      continue;
+    }
     g_lim_applied[i] = want;
     g_lim_target[i] = want;
 
@@ -7770,6 +7809,7 @@ void limiter_tick(void) {
       if (want_min < g_pol[i].hw_min) want_min = g_pol[i].hw_min;
       if (want_min > want) want_min = want;
       want_min = snap_freq(&g_pol[i], want_min);
+      if (g_snap_miss) want_min = 0;
       if (want_min > 0 && want_min != cur_min)
         write_journaled(NODES_JOURNAL, mpath, want_min);
     }
@@ -8112,8 +8152,13 @@ static void hand_back_full(const char *why) {
       log("  %-8s 保留厂商上限 %ld（模块帽 %ld）", g_pol[i].name, cur, own);
       continue;
     }
-    if (!write_journaled(NODES_JOURNAL, path, snap_freq(&g_pol[i], cap_base(&g_pol[i]))))
-      log("  %-8s -> 厂商上限 %ld", g_pol[i].name, cap_base(&g_pol[i]));
+    long target = snap_freq(&g_pol[i], cap_base(&g_pol[i]));
+    if (g_snap_miss) {
+      log("  %-8s 跳过：读不到频点表，不猜目标", g_pol[i].name);
+      continue;
+    }
+    if (!write_journaled(NODES_JOURNAL, path, target))
+      log("  %-8s -> 厂商上限 %ld", g_pol[i].name, target);
   }
   if (g_gpu.ok) {
     if (g_gpu.ged) {
@@ -9872,11 +9917,15 @@ int main(int argc, char **argv) {
   idle_uclamp_restore();            /* 上次熄屏时留下的 background uclamp 原值 */
   bg_light_restore();               /* 上次被 kill -9 时留下的后台分组原值 */
   perms_restore();
-  restore_governors();
-  if (access(GOV_JOURNAL, F_OK))
-    log("WARN 调速器快照未还原，保留到下次启动重试");
-  else
+  /* 有账本 → 先还原（失败就留着，下次再试）；没账本 → 才新建快照。
+     原来的判断是反的：账本存在时反而调用会先 unlink 的快照函数，
+     等于把厂商原值直接抹掉，重启后会把模块写过的值当成原值。 */
+  if (access(GOV_JOURNAL, F_OK)) {
+    if (restore_governors_core(0) < 0)
+      log("WARN 调速器快照未还原，保留到下次启动重试");
+  } else {
     snapshot_governors();
+  }
 
   load_game_pkgs();
   load_app_modes();
@@ -10083,9 +10132,15 @@ int main(int argc, char **argv) {
       assign_pct(g_pol, g_npol);
       /* 配置变更时压制收口一次：天花板/下限回到新封顶，压制随后 */
       if (cfg_changed) {
-        sup_exit();
-        /* 进阶最低频改了：先按账本还原旧下限，再让巡逻按新目标写一次 */
-        cpu_min_restore_user();
+        if (reclaim_caps_allowed()) {
+          sup_exit();
+          /* 进阶最低频改了：先按账本还原旧下限，再让巡逻按新目标写一次 */
+          cpu_min_restore_user();
+        } else {
+          /* 已经交权给游戏/后端：只更新内部状态，节点留给交权方 */
+          sup_exit_soft();
+          log("配置已更新，当前处于交权态，暂不写节点");
+        }
         cpu_min_refresh();
       }
       /* 全局分档刚被重算，生效中的应用专属档位要盖回去 */

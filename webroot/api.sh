@@ -508,27 +508,9 @@ cfg_set() {
 # 一次保存所有键：逐键 conf_set 是三十多次 root IPC，要十几秒。
 cmd_conf_set_many() {
   [ "$#" -gt 0 ] || die "BAD_ARGS"
-  _n=0
-  for _kv in "$@"; do
-    case "$_kv" in
-      *=*) ;;
-      *) die "BAD_KV" ;;
-    esac
-    _k=${_kv%%=*}
-    _v=${_kv#*=}
-    [ -n "$_k" ] || die "BAD_KV"
-    # 键名必须先验：conf_read 是把键原样拼进 sed 程序的，键里带换行就能
-    is_key "$_k" || [ "$_k" = CPU_GOVERNOR ] || die "BAD_KEY"
-    _n=$((_n + 1))
-    # 值没变就不动文件：既省写入，也不会因为"原样保存"误改配置。
-    [ "$(conf_read "$_k")" = "$_v" ] && continue
-    _err=$( ( cfg_set "$_k" "$_v" ) 2>&1 >/dev/null )
-    if [ $? -ne 0 ]; then
-      printf '%s %s\n' "${_err:-E/WRITE}" "$_k" >&2
-      return 7
-    fi
-  done
-  printf 'OK %s\n' "$_n"
+  # 逐键写主文件会在中途失败时留下"半份新配置"：UI 报错回退，核心却已经读到
+  # 新值。改成在临时副本上写完、全部校验通过后只 mv 一次（同 import_many）。
+  cmd_conf_import_many "$@"
 }
 
 # 导入参数：先在一份临时副本上逐项验证/写入，全部成功才原子替换。
