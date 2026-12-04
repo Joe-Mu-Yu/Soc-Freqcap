@@ -644,7 +644,7 @@ private fun TopBar(
                     )
                 }
             )
-            .background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))
+            .background(Miuix.bg(dark).copy(alpha = if (dark) 0.90f else 0.92f))
     ) {
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
         Row(
@@ -1001,7 +1001,7 @@ private fun moduleVersion(): String {
     return try {
         MainActivity.CUR?.assets?.open("module/module.prop")?.bufferedReader()?.useLines { lines ->
             lines.firstOrNull { it.startsWith("version=") }?.removePrefix("version=")?.trim()
-        }?.let { "V$it" } ?: "V2.5 Beta7"
+        }?.let { v -> if (v.startsWith("V")) v else "V$v" } ?: "V2.5 Beta7"
     } catch (e: Throwable) {
         "V2.5 Beta7"
     }
