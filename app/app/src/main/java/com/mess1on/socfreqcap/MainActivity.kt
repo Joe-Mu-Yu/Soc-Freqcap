@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import com.kyant.backdrop.Backdrop
@@ -580,7 +581,12 @@ private fun AppScreen(
     onAction: (Action) -> Unit
 ) {
     val backdrop = rememberLayerBackdrop()
-    val topBarHeight = 86.dp
+    /* 顶栏高度不能写死：栏是 wrap_content，内容（状态栏占位 + 三行文字）一变，
+       写死的 86dp 就和实际对不上，差出来的那截会露出背后的装饰渐变，看着像一条色带。 */
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var topBarHeight by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(86.dp)
+    }
     val tabBarSpace = 96.dp
     Box(Modifier.fillMaxSize().background(Miuix.bg(dark))) {
         // 采样层只放静态背景：WebView 每帧变化，放进来会让 layer 每帧重录、玻璃闪烁。
@@ -592,13 +598,20 @@ private fun AppScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(top = topBarHeight, bottom = tabBarSpace)
+                /* 让网页顶部先钻进顶栏下沿 14dp：页面自己的底色/首卡边距会藏在
+                   玻璃栏后面，栏和内容之间就不会再露出一条背景色。 */
+                .padding(top = (topBarHeight - 14.dp).coerceAtLeast(0.dp), bottom = tabBarSpace)
         ) {
             if (webView != null) {
                 AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
             }
         }
-        TopBar(state, dark, backdrop, onAction)
+        TopBar(
+            state, dark, backdrop, onAction,
+            modifier = Modifier.onSizeChanged {
+                topBarHeight = with(density) { it.height.toDp() }
+            }
+        )
         GlassTabBar(
             backdrop = backdrop,
             dark = dark,
@@ -617,7 +630,8 @@ private fun TopBar(
     state: UiState,
     dark: Boolean,
     backdrop: Backdrop,
-    onAction: (Action) -> Unit
+    onAction: (Action) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val barShape = androidx.compose.foundation.shape.RoundedCornerShape(
         topStart = 0.dp, topEnd = 0.dp, bottomEnd = 20.dp, bottomStart = 20.dp
@@ -629,7 +643,7 @@ private fun TopBar(
         Level.MUTED -> Miuix.text2(dark)
     }
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(barShape)
             .drawBackdrop(
