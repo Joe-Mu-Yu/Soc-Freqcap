@@ -1,0 +1,11 @@
+修三处：均衡预设写不进去、图标卡顿、分类标签全显示默认
+
+1) preset_apply 的成对阈值校验依赖参数顺序（TH_HIGH 先于 TH_LOW），导致整批 E/TH_ORDER；
+   SUP_STYLE 却写进去了，于是百分比还是省电、界面跳回省电。
+   改为 import_many 先算本批最终值再校验。
+   验证：preset_apply bal -> OK 13，CPU_PCT_BIG=56 / TH_HIGH=75 / TH_LOW=68 / SUP_STYLE=bal
+
+2) loadIcons 一次 24 个图标并整页重绘 -> 改 12 个一批、间隔 16ms、原地更新 img[data-pkg]
+
+3) parseKV 覆盖同名键，页面拿不到 包名->分类；新增 catByPkg 解析 video=/social=/reading=
+   列表无单独档位时显示分类（抖音->视频、微信->社交）

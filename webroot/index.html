@@ -2260,8 +2260,18 @@ function loadApps() {
   });
 }
 
+var catByPkg = {};   /* 包名 → 分类（video/social/reading）。parseKV 会把同名键覆盖掉，单独解析 */
+
 function loadCat() {
-  return api('cat_get').then(function (t) { appData.cat = parseKV(t); });
+  return api('cat_get').then(function (t) {
+    appData.cat = parseKV(t);
+    var m = {};
+    String(t || '').split('\n').forEach(function (line) {
+      var mm = line.match(/^(video|social|reading|game)=(.+)$/);
+      if (mm) m[mm[2].trim()] = mm[1];
+    });
+    catByPkg = m;
+  });
 }
 
 function loadDoze() {
@@ -2275,18 +2285,39 @@ function loadDoze() {
   });
 }
 
+/* 图标分批取：一次 24 个要跑一条 root 命令，183 个应用会连续阻塞，
+   滑动时每批回来又整页重绘，就是"卡"的来源。改成小批量 + 原地替换 src。 */
+function patchIcons() {
+  Array.prototype.forEach.call(document.querySelectorAll('img[data-pkg]'), function (img) {
+    var u = store.icons[img.getAttribute('data-pkg')];
+    if (u && img.getAttribute('src') !== u) img.src = u;
+  });
+}
+
 function loadIcons(pkgs) {
-  var want = pkgs.filter(function (p) { return p && !store.icons[p]; }).slice(0, 24);
+  var want = pkgs.filter(function (p) { return p && !store.icons[p]; });
   if (!want.length) return Promise.resolve();
-  return api.apply(null, ['icons'].concat(want)).then(function (t) {
-    String(t || '').split('\n').forEach(function (line) {
-      var i = line.indexOf('\t');
-      if (i < 1) return;
-      var pkg = line.slice(0, i);
-      var uri = line.slice(i + 1).trim();
-      if (/^data:image\//.test(uri)) store.icons[pkg] = uri;
-    });
-  }).catch(function () {});
+  var i = 0;
+  return new Promise(function (resolve) {
+    function step() {
+      if (i >= want.length) { resolve(); return; }
+      var chunk = want.slice(i, i + 12);
+      i += 12;
+      api.apply(null, ['icons'].concat(chunk)).then(function (t) {
+        String(t || '').split('\n').forEach(function (line) {
+          var k = line.indexOf('\t');
+          if (k < 1) return;
+          var pkg = line.slice(0, k);
+          var uri = line.slice(k + 1).trim();
+          if (/^data:image\//.test(uri)) store.icons[pkg] = uri;
+        });
+        patchIcons();                       /* 只改 src，不重建列表 */
+      }).catch(function () {}).then(function () {
+        setTimeout(step, 16);               /* 让出一帧，滑动优先 */
+      });
+    }
+    step();
+  });
 }
 
 function loadLabels(pkgs) {
@@ -2346,6 +2377,7 @@ function appIcon(pkg) {
   var d = el('div', 'ico');
   if (store.icons[pkg]) {
     var img = el('img');
+    img.setAttribute('data-pkg', pkg);
     img.src = store.icons[pkg];
     img.alt = '';
     img.loading = 'lazy';
@@ -2353,6 +2385,7 @@ function appIcon(pkg) {
     d.appendChild(img);
   } else {
     d.textContent = pkgLetter(pkg);
+    d.setAttribute('data-icon', pkg);
   }
   return d;
 }
@@ -2449,7 +2482,10 @@ function renderApps() {
         var names = { game: '游戏', video: '视频', social: '社交', reading: '阅读', other: '其他' };
         row.appendChild(tag(names[m] || '其他', m === 'game' ? '' : 'sav'));
       } else {
-        row.appendChild(tag('默认', 'off'));
+        /* 没单独特设过就显示内置分类（视频/社交/阅读），而不是一律"默认" */
+        var cat = catByPkg[r.pkg];
+        var cnames = { game: '游戏', video: '视频', social: '社交', reading: '阅读' };
+        row.appendChild(cat ? tag(cnames[cat] || cat, 'sav') : tag('默认', 'off'));
       }
       if (selectMode) {
         row.classList.add('sel');
@@ -3085,7 +3121,11 @@ function go(tab, opts) {
   if (tab === 'apps') {
     if (DEMO) renderApps();
     else if (!appData.all || !appData.all.length) {
-      Promise.all([loadApps(), loadAllApps()]).then(renderApps).catch(function () {});
+      Promise.all([loadApps(), loadAllApps(), loadCat()]).then(renderApps).catch(function () {});
+    } else if (!Object.keys(catByPkg).length) {
+      /* 分类还没拉到：先渲染再补一次，标签不会停在"默认" */
+      renderApps();
+      loadCat().then(renderApps).catch(function () {});
     } else renderApps();
   }
   window.scrollTo(0, 0);

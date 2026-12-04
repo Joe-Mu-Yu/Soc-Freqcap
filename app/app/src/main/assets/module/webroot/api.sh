@@ -468,16 +468,16 @@ cfg_set() {
     esac
     # 温控的迟滞带：恢复线必须低于触发线，否则温度在阈值附近会逐档来回抖。
     if [ "$_k" = TH_LOW ]; then
-      _hi=$(conf_read TH_HIGH)
+      _hi=${TH_HIGH_FINAL:-$(conf_read TH_HIGH)}
       case "$_hi" in ''|*[!0-9]*) : ;; *) [ "$_v" -lt "$_hi" ] || die "TH_ORDER" ;; esac
     fi
     if [ "$_k" = TH_HIGH ]; then
-      _lo=$(conf_read TH_LOW)
+      _lo=${TH_LOW_FINAL:-$(conf_read TH_LOW)}
       case "$_lo" in ''|*[!0-9]*) : ;; *) [ "$_v" -gt "$_lo" ] || die "TH_ORDER" ;; esac
     fi
     # 电量两档必须错开：CRIT 必须低于 LOW，否则两刀会在同一区间叠加。
     if [ "$_k" = BATT_LOW ]; then
-      _cr=$(conf_read BATT_CRIT)
+      _cr=${BATT_CRIT_FINAL:-$(conf_read BATT_CRIT)}
       case "$_cr" in ''|*[!0-9]*) : ;; *) [ "$_v" -gt "$_cr" ] || die "BATT_ORDER" ;; esac
     fi
     # 0 = 关；非 0 时必须至少能凑出一整档，否则界面上填 5、实际一档 10。
@@ -502,7 +502,7 @@ cfg_set() {
       { [ "$_tm" -eq 0 ] || [ "$_v" -le "$_tm" ]; } || die "TH_ORDER"
     fi
     if [ "$_k" = BATT_CRIT ]; then
-      _lo=$(conf_read BATT_LOW)
+      _lo=${BATT_LOW_FINAL:-$(conf_read BATT_LOW)}
       case "$_lo" in ''|*[!0-9]*) : ;; *) [ "$_v" -lt "$_lo" ] || die "BATT_ORDER" ;; esac
     fi
   fi
@@ -526,6 +526,18 @@ cmd_conf_set_many() {
 # 和 conf_set_many 的区别是"失败不留半份"，导入一整份配置时，不能
 cmd_conf_import_many() {
   [ "$#" -gt 0 ] || die "BAD_ARGS"
+  # 成对阈值按"本批最终值"校验：逐键看临时文件时，结果会随参数顺序变化
+  # （preset_apply 先写 TH_HIGH，就会拿旧的 TH_LOW 比较，直接 E/TH_ORDER）。
+  TH_HIGH_FINAL= TH_LOW_FINAL= BATT_CRIT_FINAL= BATT_LOW_FINAL=
+  for _kv in "$@"; do
+    case "$_kv" in
+      TH_HIGH=*)   TH_HIGH_FINAL=${_kv#*=} ;;
+      TH_LOW=*)    TH_LOW_FINAL=${_kv#*=} ;;
+      BATT_CRIT=*) BATT_CRIT_FINAL=${_kv#*=} ;;
+      BATT_LOW=*)  BATT_LOW_FINAL=${_kv#*=} ;;
+    esac
+  done
+  export TH_HIGH_FINAL TH_LOW_FINAL BATT_CRIT_FINAL BATT_LOW_FINAL
   _tmp="$CONF.import.$$"
   cp -f "$CONF" "$_tmp" 2>/dev/null || die "WRITE" 5
   _orig="$CONF"
