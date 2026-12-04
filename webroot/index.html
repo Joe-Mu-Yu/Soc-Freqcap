@@ -1855,6 +1855,27 @@ function renderSuppress(body) {
     limiter ? '辅助调速器已开启，动态封顶不会运行' : '两者同时开启时，动态封顶让位',
     el('span', 'tag' + (limiter ? ' bad' : ''), limiter ? '当前互斥' : '互斥')));
 
+  /* 两档压制风格：省电档 mid 收到 85%，均衡档留 90%，核心按 SUP_STYLE 取 */
+  cfgSection(body, '压制档位');
+  var cSeg = cfgCard(body);
+  var seg = el('div', 'seg');
+  [['bal', '均衡 · 90%'], ['sav', '省电 · 85%']].forEach(function (o) {
+    var b = el('button', null, o[1]);
+    b.type = 'button';
+    b.className = c.SUP_STYLE === o[0] ? 'on' : '';
+    b.onclick = function () {
+      if (c.SUPPRESS !== '1') { toast('先打开动态封顶'); return; }
+      setK('SUP_STYLE', o[0]);
+      $$('#advBody .seg button').forEach(function (x) { x.className = ''; });
+      b.className = 'on';
+      toast(o[0] === 'sav' ? '已切到省电档' : '已切到均衡档');
+    };
+    seg.appendChild(b);
+  });
+  cSeg.appendChild(seg);
+  cSeg.appendChild(el('p', 'seghint',
+    '省电档：重载时天花板收到 85%，更早降档；均衡档：留 90%，掉帧更少。'));
+
   cfgSection(body, '它会做什么');
   var c2 = cfgCard(body);
   [['轻载', '天花板放到 100%，按你设的强度上限跑'],
