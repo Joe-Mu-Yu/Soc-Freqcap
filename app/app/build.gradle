@@ -85,8 +85,11 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
-            shrinkResources false
+            /* R8 + 资源压缩：dex 原来 22.5MB（未压缩），Compose 依赖全量打进来。
+               开混淆后一般能到 4~5MB，注意 JS 接口不能被改名。 */
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             // 没有 keystore.properties 时退回 debug 签名，保证换台机器也能先跑起来
             signingConfig kpFile.exists() ? signingConfigs.release : signingConfigs.debug
         }

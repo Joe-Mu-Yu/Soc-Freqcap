@@ -1,0 +1,11 @@
+# WebView 通过 @JavascriptInterface 反射调用，名字不能改
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.mess1on.socfreqcap.Bridge { *; }
+
+# WebView 里 addJavascriptInterface 挂的对象，类名也保留一份便于排查
+-keep class com.mess1on.socfreqcap.AssetClient { *; }
+
+# Compose 运行时自带的 consumer rules 已覆盖大部分，这里只关掉无关告警
+-dontwarn org.jetbrains.annotations.**
