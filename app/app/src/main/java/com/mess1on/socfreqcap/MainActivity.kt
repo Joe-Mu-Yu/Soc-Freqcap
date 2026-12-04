@@ -588,7 +588,7 @@ private fun AppScreen(
         androidx.compose.runtime.mutableStateOf(86.dp)
     }
     val tabBarSpace = 96.dp
-    Box(Modifier.fillMaxSize().background(Miuix.bg(dark))) {
+    Box(Modifier.fillMaxSize().background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))) {
         // 采样层只放静态背景：WebView 每帧变化，放进来会让 layer 每帧重录、玻璃闪烁。
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             DecorativeBackground(dark)
@@ -633,9 +633,9 @@ private fun TopBar(
     onAction: (Action) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    /* 通栏不透明：之前做成底部圆角的半透明玻璃卡，圆角外会露出背后的装饰色，
-       而且整块看着像浮在内容上面。现在直接铺满一条，颜色和页面底色一致。 */
-    val barShape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp)
+    val barShape = androidx.compose.foundation.shape.RoundedCornerShape(
+        topStart = 0.dp, topEnd = 0.dp, bottomEnd = 20.dp, bottomStart = 20.dp
+    )
     val statusColor = when (state.level) {
         Level.OK -> Miuix.ok(dark)
         Level.ERR -> Miuix.danger(dark)

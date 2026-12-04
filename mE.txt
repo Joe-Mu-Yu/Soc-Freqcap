@@ -1,8 +1,0 @@
-真正的原因：状态栏高度被算了两遍
-
-内容 Column 上是 statusBarsPadding().padding(top = topBarHeight)：statusBarsPadding 加一次，
-而实测的 topBarHeight 里已经含了状态栏占位，于是又多算一次。
-多出来的那截（约 38dp）露出背后的装饰渐变，看着就是一块卡片压在界面上。
-
-去掉 statusBarsPadding() 后，留白正好等于顶栏高度，栏和首卡贴合。
-顶栏同时改成通栏不透明（不再做底部圆角玻璃卡）。
