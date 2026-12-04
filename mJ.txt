@@ -1,5 +1,0 @@
-顶栏加深、锁竖屏、动态封顶补回两档
-
-- 顶栏渐变 0xCCEAF1FF/0xE6F7F9FF → 0xE0DCE9FF/0xF2EFF5FF（深色 0x80234A8F/0x440B1120）
-- MainActivity 加 android:screenOrientation=portrait，实测强制旋转后仍是 ROTATION_0
-- 动态封顶页补回压制档位：均衡 90% / 省电 85%，写 SUP_STYLE（核心 sup_mid() 按 sup_power 取 85/90）

@@ -2315,6 +2315,7 @@ static long g_cpu_prev_ms;
 static int g_cpu_overall = -1;
 /* 超大核（最高阶梯、tierkey==0）那一簇的平均占用；-1 = 无效，不向下钳。 */
 static int g_prime_busy = -1;
+static int g_core_peak;   /* 本拍单核占用峰值（%），用于快速退出静置 */
 /* 超大核自己的有效档：跟 smart_target 用同一套迟滞，避免占用在 8/30/60 */
 static int g_prime_state = -1;
 /* 1 = 本圈 smart_tick 走切前台预热（亮屏 / cap→smart，不靠 fg_changed）。 */
@@ -2460,7 +2461,7 @@ static int cpu_busy_pct_ex(int skip_cpu0) {
     return -1;
   }
   int sum[MAX_CORES] = {0}, cnt[MAX_CORES] = {0};
-  int all_sum = 0, all_cnt = 0;
+  int all_sum = 0, all_cnt = 0, peak = 0;
   /* CPU0 常年被系统/输入/WALT 占用，拿它判"簇忙不忙"会让静置永远进不了 */
   int skip0 = 0;
   if (skip_cpu0) {
@@ -2484,6 +2485,7 @@ static int cpu_busy_pct_ex(int skip_cpu0) {
     }
     int load = core_load_pct(total[c], idle[c],
                              g_cpu_prev_total[c], g_cpu_prev_idle[c]);
+    if (load > peak) peak = load;
     sum[pol] += load;
     all_sum += load;
     all_cnt++;
@@ -2492,6 +2494,7 @@ static int cpu_busy_pct_ex(int skip_cpu0) {
     g_cpu_prev_idle[c] = idle[c];
   }
   g_cpu_prev_ms = now;
+  g_core_peak = peak;
   g_cpu_overall = all_cnt ? all_sum / all_cnt : -1;
   g_prime_busy = prime_cluster_busy(sum, cnt);
   return cluster_max_load(sum, cnt, MAX_CORES);
@@ -5143,7 +5146,7 @@ static void gov_rate_for(int ri, int *up, int *down) {
   /* 省电风格的升频限速按簇分档：大核最窄（1000µs），小核最宽（2000µs），
      降频一律不限速——降得慢才是耗电的来源，不是降得快。
      这三个值就是"省电风格"的定义，别处不要再写第二份。 */
-  static const int sav_up[3] = {1000, 1500, 2000};
+  static const int sav_up[3] = {1000, 1250, 1500};
   static const int sav_dn[3] = {0, 0, 0};
   int u = cfg.gov_up_us[ri], d = cfg.gov_down_us[ri];
   int auto_u = (u == old_up[ri] || u == bal_up[ri]);
@@ -6318,7 +6321,8 @@ static int cat_lookup(const char *pkg) {
 
 static long cap_with_cat(const struct policy *p, long want) {
   if (g_screen_off) return want;
-  if (p->cat_cap > 0) return p->cat_cap;
+  /* 分类只收紧：分类帽比当前目标高时不要抬帽，否则一换应用就把动态档顶回去 */
+  if (p->cat_cap > 0 && (want <= 0 || p->cat_cap < want)) return p->cat_cap;
   return want;
 }
 
@@ -6545,18 +6549,54 @@ static int sup_profile_level(void) {
   return g_sup_level == SUP_MID_LV ? SUP_MID_LV : SUP_OPT;
 }
 
+/* 静置档的帽子按"本簇真实频点"选，不再依赖 960 MHz 一定存在，也不用 2×hw_min 猜。
+ *
+ *   lo   = max(scaling_min_freq, hw_min)     当前有效下限
+ *   mid  = 满足 lo < OPP <= base*85% 的最大频点
+ *   idle = 满足 lo < OPP <= mid 且 OPP >= 960MHz 的最小频点
+ *
+ * 读不到频点表、没有 mid：保持 base 不猜；有 mid 没有 idle：就用 mid。
+ * 静置帽不会超过 mid，也不会反向上抬（之前 2×hw_min 在低频机型上会抬到中间档之上）。 */
+static long sup_idle_cap(const struct policy *p, long base) {
+  long lo = p->hw_min > 0 ? p->hw_min : 0;
+  char b[4096], path[224];
+  snprintf(path, sizeof path, "%s/scaling_min_freq", p->dir);
+  long smin = read_num(path);
+  if (smin > lo) lo = smin;
+
+  snprintf(path, sizeof path, "%s/scaling_available_frequencies", p->dir);
+  if (read_file(path, b, sizeof b)) return base;
+
+  long v[96];
+  int n = 0;
+  char *save = NULL;
+  for (char *t = strtok_r(b, " \t\n", &save); t; t = strtok_r(NULL, " \t\n", &save)) {
+    if (!isdigit((unsigned char)*t)) continue;
+    long f = strtol(t, NULL, 10);
+    if (f <= 0) continue;
+    if (n < (int)(sizeof v / sizeof *v)) v[n++] = f;
+  }
+  if (n == 0) return base;
+
+  long ceiling = base > 0 ? base * 85 / 100 : 0;
+  long mid = 0;
+  for (int i = 0; i < n; i++)
+    if (v[i] > lo && ceiling > 0 && v[i] <= ceiling && v[i] > mid) mid = v[i];
+  if (mid <= 0) return base;
+
+  long idle = 0;
+  for (int i = 0; i < n; i++) {
+    if (v[i] <= lo || v[i] > mid || v[i] < 960000) continue;
+    if (idle == 0 || v[i] < idle) idle = v[i];
+  }
+  return idle > 0 ? idle : mid;
+}
+
 static long sup_cap_for(const struct policy *p) {
   if (g_sup_level <= SUP_OPT) return p->cap;
-  /* 静置档：超大核压到硬件最低。V2.2 只对 SM8750/8850 这么做，
-     但这套逻辑对任何 SoC 都成立——静置时没有前台重活，超大核留着也是空转。
-     中间档不动超大核，避免所有机型一开压制就掉爆发。 */
-  /* 静置档给超大核压到上限的 35%：压到 hw_min 会和下限重合（min==max），
-     表现就是"cpumax 锁死在最低"，又卡又费电。留出活动区间。 */
-  if (g_sup_level == SUP_FLOOR_LV && (p->tier & 3) == 0) {
-    long w = p->cap * 35 / 100;
-    if (p->hw_min > 0 && w < p->hw_min * 2) w = p->hw_min * 2;
-    return cap_floor_apply(p, snap_freq(p, w));
-  }
+  /* 静置档：所有簇一起按真实频点压，压不到合适的窗口就不强压 */
+  if (g_sup_level == SUP_FLOOR_LV)
+    return cap_floor_apply(p, sup_idle_cap(p, p->cap));
   long want = p->cap * sup_pct() / 100;
   if (p->hw_min > 0 && want < p->hw_min) want = p->hw_min;
   return cap_floor_apply(p, snap_freq(p, want));
@@ -6786,6 +6826,14 @@ static void suppress_tick(void) {
   int busy = cpu_busy_pct_ex(1);
   if (busy < 0) busy = SUP_FALL;           /* 无样本：按"不升不压"处理 */
   g_sup_last_busy = busy;
+  /* 快退：任一核 ≥80% 或最忙簇均值 ≥60%，立刻回最优解，不等 20 秒驻留。
+     无有效样本（busy<0）时不降档也不快退。 */
+  if (busy >= 0 && g_sup_level != SUP_OPT && (g_core_peak >= 80 || busy >= 60)) {
+    g_sup_level = SUP_OPT;
+    g_sup_level_at = nows;
+    g_sup_release_n = 0; g_sup_up_n = 0; g_sup_fall_n = 0;
+    log("动态封顶：检测到高负载（peak %d%% / 簇 %d%%），立即退出低档", g_core_peak, busy);
+  }
   int hungry = 0;
   int i;
   if (g_sup_level_at == 0) g_sup_level_at = nows;

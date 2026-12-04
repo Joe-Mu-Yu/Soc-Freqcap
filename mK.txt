@@ -1,0 +1,19 @@
+省电改造：静置档按真实频点选、升频限速收紧、高负载快速退档
+
+1) sup_idle_cap()：静置帽不再用 2×hw_min / BIG 35%
+   lo   = max(scaling_min_freq, hw_min)
+   mid  = lo < OPP <= base*85% 的最大频点
+   idle = lo < OPP <= mid 且 >=960MHz 的最小频点
+   读不到频点表或没有 mid 时保持 base；有 mid 无 idle 用 mid。
+   本机 BIG 频点：1017600 → 1209600（与方案里的例子一致）
+
+2) gov_rate_for()：省电升频 1000/1250/1500 µs（原 1000/1500/2000），降频全 0
+
+3) cap_with_cat()：分类只收紧——cat_cap 高于当前目标时不抬帽
+
+4) cpu_busy_pct_ex() 增加单核峰值 g_core_peak；suppress_tick() 里
+   任一核 >=80% 或最忙簇 >=60% 时立即回 SUP_OPT，不等 20 秒驻留
+
+真机验证（pid 23744）：
+  16:47:46 持续低载，收到 85%
+  16:48:04 检测到高负载（peak 88% / 簇 85%），立即退出低档
