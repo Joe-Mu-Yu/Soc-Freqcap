@@ -2218,16 +2218,19 @@ function loadModes() {
 }
 
 function loadAllApps() {
+  var native = [];
   if (typeof SOC_APP_NATIVE !== 'undefined' && SOC_APP_NATIVE && typeof SOC_APP_NATIVE.apps === 'function') {
     var t = '';
     try { t = SOC_APP_NATIVE.apps() || ''; } catch (e) { t = ''; }
-    appData.all = String(t).split('\n').map(function (line) {
+    native = String(t).split('\n').map(function (line) {
       var i = line.indexOf('\t');
       if (i < 1) return { pkg: line.trim(), label: '' };
       return { pkg: line.slice(0, i).trim(), label: line.slice(i + 1).trim() };
     }).filter(function (x) { return x.pkg; });
-    return Promise.resolve();
   }
+  if (native.length) { appData.all = native; return Promise.resolve(); }
+  /* 原生这条路拿不到东西（没授 QUERY_ALL_PACKAGES、或 ROM 限制）就退回 root 的 apps_list。
+     之前这里直接 return，结果界面只剩"已配置的应用"，用户以为模块读不到应用。 */
   return api('apps_list').then(function (t) {
     appData.all = String(t || '').split('\n').map(function (x) { return x.trim(); })
       .filter(Boolean).map(function (pkg) { return { pkg: pkg, label: '' }; });

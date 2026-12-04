@@ -455,6 +455,15 @@ cfg_set() {
       BATT_LOW_CUT)   [ "$_v" -ge 0 ] && [ "$_v" -le 30 ] || die "RANGE" ;;
       BATT_CRIT)      [ "$_v" -ge 1 ] && [ "$_v" -le 95 ] || die "RANGE" ;;
       BATT_CRIT_CUT)  [ "$_v" -ge 0 ] && [ "$_v" -le 30 ] || die "RANGE" ;;
+      # 下面这些键是开关或独立量纲，落到默认的 1-100 会被误判：
+      # 开关的 0 被拒、夜间间隔 60-1800 被夹到 100、耗电阈值 5 以下被拒。
+      AUTO_BATT|BG_TRIM|BOOT_TRIM|CHARGE_SAVER|COOL_PERF|SYS_TUNE)
+                      is_switch "$_v" || die "RANGE" ;;
+      QUIET_NIGHT_START|QUIET_NIGHT_END)
+                      [ "$_v" -ge 0 ] && [ "$_v" -le 23 ] || die "RANGE" ;;
+      BG_TRIM_INTERVAL) [ "$_v" -ge 30 ] && [ "$_v" -le 600 ] || die "RANGE" ;;
+      DRAIN_HIGH)     [ "$_v" -ge 5 ] && [ "$_v" -le 40 ] || die "RANGE" ;;
+      FSM_TICK_S)     [ "$_v" -ge 1 ] && [ "$_v" -le 60 ] || die "RANGE" ;;
       *)              [ "$_v" -ge 1 ] && [ "$_v" -le 100 ] || die "RANGE" ;;
     esac
     # 温控的迟滞带：恢复线必须低于触发线，否则温度在阈值附近会逐档来回抖。
