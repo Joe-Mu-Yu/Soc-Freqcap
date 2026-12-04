@@ -772,6 +772,13 @@ window.addEventListener('error', function (e) {
       <button class="row tap danger" id="uninstallBtn"><div class="lbl"><b>一键卸载模块</b><span>先还原节点，再删除模块与 App</span></div><i class="chev">›</i></button>
     </div>
 
+    <div class="secttl">赞助</div>
+    <div class="card list">
+      <button class="row tap" id="sponsorBtn">
+        <div class="lbl"><b>赞助作者</b><span>微信 / 支付宝，扫码即可</span></div><i class="chev">›</i>
+      </button>
+    </div>
+
     <div class="secttl">关于</div>
     <div class="card list">
       <div class="row"><div class="lbl"><b>Soc 智能限频</b><span id="aboutVer">—</span></div></div>
@@ -3114,9 +3121,37 @@ function importConf() {
   ]);
 }
 
+function openSponsor() {
+  var wrap = document.createElement('div');
+  wrap.style.cssText = 'display:flex;flex-direction:column;gap:14px;align-items:center';
+
+  [['微信', 'reward-wechat.jpg'], ['支付宝', 'reward-alipay.png']].forEach(function (it) {
+    var box = document.createElement('div');
+    box.style.cssText = 'width:100%;display:flex;flex-direction:column;align-items:center;gap:6px';
+    var img = document.createElement('img');
+    img.src = it[1];
+    img.alt = it[0] + '收款码';
+    img.style.cssText = 'width:56%;max-width:260px;border-radius:12px;display:block;background:#fff';
+    var cap = document.createElement('div');
+    cap.textContent = it[0];
+    cap.style.cssText = 'font-size:13px;color:var(--text-2,#666)';
+    box.appendChild(img);
+    box.appendChild(cap);
+    wrap.appendChild(box);
+  });
+
+  var tip = document.createElement('p');
+  tip.textContent = '量力而行，赞助不解锁任何功能。';
+  tip.style.cssText = 'font-size:12px;color:var(--text-3,#888);margin:2px 0 0;text-align:center';
+  wrap.appendChild(tip);
+
+  openSheet('赞助作者', wrap, [{ label: '关闭' }]);
+}
+
 function bindMeRows() {
   /* 直接扫全站 .row 按文字挂事件：不依赖容器 id，也不依赖渲染顺序。 */
   var map = [
+    ['赞助作者', function () { openSponsor(); }],
     ['导出配置', function () { exportConf(); }],
     ['导入配置', function () { importConf(); }],
     ['恢复默认', function () { resetAll(); }],
