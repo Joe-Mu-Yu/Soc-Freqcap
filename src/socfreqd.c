@@ -7646,6 +7646,64 @@ static void walt_follow_apply(void) {
 static long g_lim_target[MAX_POLICY];
 static int  g_lim_pct[MAX_POLICY];        /* 当前收紧百分比（100 = 不限制） */
 static long g_lim_applied[MAX_POLICY];
+
+/* ── 提交一：只记录"这条节点是不是 limiter 自己写的" ──
+   写前值 base、写后回读 last_readback、是否确认持有 owned。
+   同值未写不新建所有权：值相等不代表是我们写的（厂商也可能写同一个值）。 */
+struct lim_owner {
+  int  valid;          /* 有记录 */
+  int  owned;          /* 确认由 limiter 写入并回读一致 */
+  int  matched_nowrite;/* 值相等但没有写动作，仅用于诊断 */
+  long base;           /* 首次确认写入前的值 */
+  long last_readback;  /* 最近一次确认的读回 */
+};
+static struct lim_owner g_own_max[MAX_POLICY];
+static struct lim_owner g_own_min[MAX_POLICY];
+
+enum lim_write_result { LIM_NO_WRITE, LIM_WRITE_OK, LIM_WRITE_FAILED };
+
+/* before/readback < 0 表示未知。o 必须已按节点身份校验过。 */
+static void lim_observe(struct lim_owner *o, long before, long requested,
+                        enum lim_write_result result, long readback) {
+  if (!o) return;
+  if (result == LIM_WRITE_OK && before >= 0 && before != requested &&
+      readback == requested) {
+    if (!o->valid) {          /* 首次确认：记写前值 */
+      o->valid = 1;
+      o->owned = 1;
+      o->base = before;
+    } else {
+      o->owned = 1;           /* 后续只更新回读，不覆盖 base */
+    }
+    o->matched_nowrite = 0;
+    o->last_readback = readback;
+    return;
+  }
+  if (result == LIM_WRITE_FAILED) {
+    /* 拒写/夹值：不能新建所有权；旧记录只有在新鲜回读仍等于旧值时才保持 */
+    if (o->valid && readback >= 0 && readback == o->last_readback) {
+      o->owned = 1;
+    } else {
+      o->owned = 0;
+    }
+    return;
+  }
+  if (result == LIM_NO_WRITE) {
+    /* 值已经等于目标：记"匹配但未写"，不据此让路 */
+    if (o->valid && readback >= 0 && readback == o->last_readback) o->owned = 1;
+    else {
+      o->valid = 1;
+      o->owned = 0;
+      o->matched_nowrite = (readback == requested);
+      o->last_readback = readback;
+    }
+  }
+}
+
+/* 巡检让路/恢复判断用：有记录、确认持有、当前读回仍等于上次确认值 */
+static int lim_still_owns(const struct lim_owner *o, long cur) {
+  return o && o->valid && o->owned && cur >= 0 && cur == o->last_readback;
+}
 static int  g_lim_probe = -1;   /* SF_LIM_PROBE=1 才输出影子探针 */    /* 速率限制后的实际目标 */
 static int  g_lim_low_n[MAX_POLICY];      /* 连续低载计数 */
 static int  g_lim_high_n[MAX_POLICY];     /* 连续高载计数 */
@@ -7819,6 +7877,10 @@ static void limiter_release_nodes(void) {
     g_lim_target[i] = 0;
     g_lim_pct[i] = 100;
     g_lim_applied[i] = 0;
+    g_own_max[i].owned = 0;
+    g_own_max[i].valid = 0;
+    g_own_min[i].owned = 0;
+    g_own_min[i].valid = 0;
     long want = cap_with_cat(&g_pol[i], g_pol[i].cap);
     if (want <= 0) continue;
     char path[256];
@@ -7922,12 +7984,24 @@ void limiter_tick(void) {
       const char *pv = getenv("SF_LIM_PROBE");
       g_lim_probe = (pv && !strcmp(pv, "1")) ? 1 : 0;
     }
-    if (g_lim_probe)
-      log("WIN t_ns=%lld policy=%d hw_khz=%ld cap_khz=%ld cur_khz=%ld load=%ld src=%d",
-          (long long)mono_ms() * 1000000LL, i,
+    if (g_lim_probe) {
+      /* 影子探针：字段口径按复查要求区分
+         - hw_khz / cur_khz / max_read_khz 都是 kHz（不重复除 1000）
+         - cap_calc_khz 是算出来的目标，不是节点读回，不能用来判"贴帽"
+         - dt_ms 是两拍间隔，首版只做到毫秒级 */
+      static long long last_probe_ms;
+      long long nowms = (long long)mono_ms();
+      long long dtms = last_probe_ms ? nowms - last_probe_ms : 0;
+      last_probe_ms = nowms;
+      log("WIN t_ms=%lld dt_ms=%lld policy=%d hw_khz=%ld max_read_khz=%ld cur_khz=%ld "
+          "cap_calc_khz=%ld load=%ld src=%d valid=1",
+          nowms, dtms, i,
           g_pol[i].hw_max / 1000,
+          now_max / 1000,
+          cur / 1000,
           cap_with_cat(&g_pol[i], g_pol[i].cap) / 1000,
-          cur / 1000, load, g_lim_src);
+          load, g_lim_src);
+    }
 
     /* 百分比收紧：高载收 STEP、低载放 STEP，绝不低于 floor。
      * 这是 Scene 的实际做法（dore 逆向记录：DYN_HIGH 85 / DYN_LOW 45 /
@@ -7992,28 +8066,31 @@ void limiter_tick(void) {
       if (want_min > want) want_min = want;
       want_min = snap_freq(&g_pol[i], want_min);
       if (g_snap_miss) want_min = 0;
-      if (want_min > 0 && want_min != cur_min)
-        write_journaled(NODES_JOURNAL, mpath, want_min);
+      if (want_min > 0 && want_min != cur_min) {
+        int rc = write_journaled(NODES_JOURNAL, mpath, want_min);
+        lim_observe(&g_own_min[i], cur_min, want_min,
+                    rc ? LIM_WRITE_FAILED : LIM_WRITE_OK, read_num(mpath));
+      }
     }
     if (want == now_max) {
-      /* 已经等于目标：视为持有（没有写动作，但状态一致） */
-      g_lim_applied[i] = want;
+      /* 值已等于目标：没有写动作。只记"匹配未写"，不让路。 */
+      lim_observe(&g_own_max[i], -1, want, LIM_NO_WRITE, now_max);
       g_lim_target[i] = want;
+      g_lim_applied[i] = lim_still_owns(&g_own_max[i], now_max) ? want : 0;
       continue;
     }
     if (!write_journaled(NODES_JOURNAL, path, want)) {
       long got = read_num(path);
+      lim_observe(&g_own_max[i], now_max, want, LIM_WRITE_OK, got);
       g_pol[i].last_cap = want;
       g_pol[i].last_got = got;
       be_apply_max(&g_pol[i], want);
-      if (got == want) {
-        g_lim_applied[i] = want;
-        g_lim_target[i] = want;
-      } else {
-        /* 写入被拒或平台夹回：不登记所有权，巡检照常接手 */
-        g_lim_applied[i] = 0;
-        g_lim_target[i] = 0;
-      }
+      g_lim_target[i] = want;
+      g_lim_applied[i] = lim_still_owns(&g_own_max[i], got) ? want : 0;
+    } else {
+      /* 写失败：旧值就算还在也不能登记，否则巡检整簇跳过 */
+      lim_observe(&g_own_max[i], now_max, want, LIM_WRITE_FAILED, read_num(path));
+      g_lim_applied[i] = 0;
     }
   }
   if (g_lim_src != 1) {
@@ -8037,11 +8114,12 @@ static void caps_patrol(int force) {
      原来整段 return，limiter 只管一簇时其他簇的巡检也停了。 */
   int lim_on = limiter_active();
   for (int i = 0; i < g_npol; i++) {
-    if (lim_on && g_lim_applied[i] > 0) continue;
     char path[224];
     long cur;
     snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
     cur = read_num(path);
+    /* 只有"确认由 limiter 写入、且当前回读仍等于上次确认值"的簇才让路 */
+    if (lim_on && lim_still_owns(&g_own_max[i], cur)) continue;
     /* 每拍都喂一次高水位：厂商临时压低不会改它，真的放宽会抬上去。 */
     if (cur > 0) vendor_max_observe(&g_pol[i], cur);
     if (cur < 0) {

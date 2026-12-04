@@ -1,6 +1,0 @@
-账本读错误拒写、所有权确认后登记、探针严格开关、保存结果待确认
-
-- journal_lookup：只有 ENOENT 算缺失；EACCES/EIO 返回 J_BAD；扫到 EOF 并检查 ferror/fclose
-- limiter：g_lim_applied 只在写入且回读一致后登记；拒写/夹回清零，巡检不再误跳
-- 探针开关严格匹配 SF_LIM_PROBE=1（原来只要环境变量存在就开）
-- 保存失败区分拒绝与结果待确认：超时/断连不回滚，1.5s 后自动对账

@@ -1037,8 +1037,15 @@ var store = {
 var DEMO = false;
 
 var confirmed = {};   /* 服务端已确认值，刷新时更新 */
+/* 结果待确认的批次：超时/断连时写请求可能已落盘也可能没有。
+   在拿到终态前，不能发下一批（成对阈值也可能互相依赖）。 */
+var uncertain = null;
+var confGen = 0;
+
 function refreshConf() {
+  var my = ++confGen;
   return api('conf_get').then(function (t) {
+    if (my !== confGen) return store.conf;   /* 迟到的读回：丢弃 */
     var fresh = parseKV(t);
     /* confirmed 只能来自服务端：之前没初始化，缺键时 confConfirmed() 退回
        store.conf，而 store.conf 可能已经被乐观改过 —— 撤销就会回到错的值。 */
@@ -1103,8 +1110,26 @@ function confConfirmed(k) {
   return (k in confirmed) ? confirmed[k] : store.conf[k];
 }
 
+function reconcileUncertain() {
+  if (!uncertain) return Promise.resolve();
+  var want = uncertain.patch;
+  return refreshConf().then(function () {
+    var all = true;
+    Object.keys(want).forEach(function (k) {
+      if (String(store.conf[k]) !== String(want[k])) all = false;
+    });
+    if (all) {
+      uncertain = null;
+      toast('已确认写入');
+      if (Object.keys(pending).length) flush();
+    } else {
+      toast('写入未确认，请稍后手动重查', { bad: true });
+    }
+  }).catch(function () { /* 读也失败：保持待确认 */ });
+}
+
 function flush() {
-  if (saving) return;
+  if (saving || uncertain) return;   /* 有未确认批次时先对账，不发下一批 */
   var patch = pending;
   if (!Object.keys(patch).length) return;
   pending = {};
@@ -1127,11 +1152,11 @@ function flush() {
     var msg = String((e && e.message) || e || '');
     /* 明确的拒绝（值域/权限）说明没写进去，直接回滚；
        超时/断连属于"结果待确认"，不能当失败回滚，也不能据此放行同键下一批。 */
-    if (/timeout|超时|timed out|ECONN|network|无响应|E_BRIDGE|busy/i.test(msg)) {
-      toast('结果待确认，稍后自动对账', { bad: true });
-      setTimeout(function () {
-        refreshConf().then(renderAll).catch(function () {});
-      }, 1500);
+    if (/timeout|超时|timed out|ECONN|network|无响应|E_BRIDGE/i.test(msg)) {
+      /* 传输层不确定：不重发、不放行同键下一批，等终态或用户手动重查 */
+      uncertain = { patch: patch, at: Date.now() };
+      toast('结果待确认，正在对账…', { bad: true });
+      setTimeout(reconcileUncertain, 1500);
       return;
     }
     return refreshConf().catch(function () {}).then(function () {
@@ -3563,6 +3588,7 @@ function bindEvents() {
   });
 
   document.addEventListener('visibilitychange', function () {
+  if (!document.hidden && uncertain) reconcileUncertain();
     if (!document.hidden) { pollStatus(); pollLive(); }
   });
   if (window.matchMedia) {
