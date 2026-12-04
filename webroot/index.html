@@ -1411,6 +1411,12 @@ function sceneOf() {
 function renderScene() {
   if (!store.conf || !Object.keys(store.conf).length) return;
   var cur = sceneOf();
+  /* 没有预设表的机型，百分比永远对不上预设值，sceneOf() 只会返回 custom，
+     概览就会一直显示"自定义"——哪怕用户刚点了省电。这种机型按 SUP_STYLE 兜底。 */
+  if (cur === 'custom' && store.preset && store.preset.none === '1') {
+    var st = String(store.conf.SUP_STYLE || '').toLowerCase();
+    if (st === 'sav' || st === 'bal') cur = st;
+  }
   $$('#sceneSeg button').forEach(function (b) {
     var on = b.getAttribute('data-scene') === cur;
     b.classList.toggle('on', on);
@@ -1424,6 +1430,7 @@ function renderScene() {
 
 function applyScene(scene) {
   if (scene === 'custom') return;
+  store.sceneDirty = false;
   if (DEMO) { toast('预览模式：场景未写入'); return; }
   if (store.preset.none === '1' && scene === 'sav') {
     var c = store.conf;
@@ -1434,7 +1441,12 @@ function applyScene(scene) {
     });
     patch.GPU_PCT = Math.max(1, Math.round(num(c.GPU_PCT, 100) * 0.85));
     patch.STRATEGY = 'cap';
+    /* 这个分支原来只压百分比，没写 SUP_STYLE：动态封顶的"压制档位"会继续
+       显示上一次的风格，看着像切换没生效。 */
+    patch.SUP_STYLE = 'sav';
+    store.conf.SUP_STYLE = 'sav';
     commit(patch);
+    renderAll();
     return;
   }
   /* 先把选中态切过去：写配置要连 root 跑两三条命令（1–2 秒），
@@ -1487,13 +1499,27 @@ function strengthPct(s, key) {
   return clamp(lerp(bal, 100, (s - 60) / 40), 1, 100);
 }
 
+/* 强度标签：场景没被改动时跟"使用场景"一致，一旦拖过滑杆就按百分比算。
+   两处（滑杆 input / 整页渲染）共用这一份，避免各写一套阈值导致标签打架。 */
+function strengthTag() {
+  if (!store.sceneDirty) {
+    var st = String((store.conf && store.conf.SUP_STYLE) || '').toLowerCase();
+    var sc = sceneOf();
+    if (st === 'sav' || sc === 'sav') return '省电';
+    if (st === 'bal' || sc === 'bal') return '均衡';
+  }
+  return strVal <= 40 ? '省电' : strVal >= 85 ? '性能' : '均衡';
+}
+
 function renderStrength() {
   if (!store.conf || !Object.keys(store.conf).length) return;
   var inp = $('#strSlider');
   inp.value = strVal;
   inp.style.setProperty('--p', ((strVal - 30) / 70 * 100) + '%');
   $('#strVal').textContent = strVal;
-  var tag = strVal <= 40 ? '省电' : strVal >= 85 ? '性能' : '均衡';
+  /* 标签要跟"使用场景"一致：之前只看百分比，切到省电后各簇上限落在 41~84 区间，
+     标签仍显示"均衡"，跟概览页的选中项对不上。场景能判定时以场景为准。 */
+  var tag = strengthTag();
   $('#strTag').textContent = tag;
   $('#strLbl').textContent = '性能强度 · ' + tag;
 
@@ -1949,8 +1975,11 @@ function renderSuppress(body) {
     b.onclick = function () {
       if (c.SUPPRESS !== '1') { toast('先打开动态封顶'); return; }
       setK('SUP_STYLE', o[0]);
+      store.sceneDirty = false;
       $$('#advBody .seg button').forEach(function (x) { x.className = ''; });
       b.className = 'on';
+      /* 这里的档位和使用场景是同一个键，回头看一眼概览要跟着变 */
+      renderScene();
       toast(o[0] === 'sav' ? '已切到省电档' : '已切到均衡档');
     };
     seg.appendChild(b);
@@ -3300,10 +3329,12 @@ function bindEvents() {
   var sl = $('#strSlider');
   sl.addEventListener('input', function () {
     strVal = num(sl.value, 60);
+    store.sceneDirty = true;          /* 拖过滑杆就不是预设了 */
     sl.style.setProperty('--p', ((strVal - 30) / 70 * 100) + '%');
     $('#strVal').textContent = strVal;
-    $('#strTag').textContent = strVal <= 40 ? '省电' : strVal >= 85 ? '性能' : '均衡';
-    $('#strLbl').textContent = '性能强度 · ' + (strVal <= 40 ? '省电' : strVal >= 85 ? '性能' : '均衡');
+    var tg = strengthTag();
+    $('#strTag').textContent = tg;
+    $('#strLbl').textContent = '性能强度 · ' + tg;
     renderStrengthPreview();
   });
   sl.addEventListener('change', function () { applyStrength(num(sl.value, 60)); });

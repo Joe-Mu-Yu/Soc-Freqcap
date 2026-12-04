@@ -1,0 +1,10 @@
+修四处「设置了但界面不跟着变」的联动 bug
+
+1) 限频策略的强度标签只看百分比，切到省电后仍显示均衡
+   → 新增 strengthTag()：未拖滑杆时以场景/SUP_STYLE 为准，拖过才按百分比
+2) 无预设机型的省电分支只压百分比、不写 SUP_STYLE
+   → 补写 SUP_STYLE=sav 并 renderAll()，动态封顶档位不再停留在旧值
+3) 无预设机型概览永远显示「自定义」
+   → renderScene() 在 sceneOf 返回 custom 且无预设时用 SUP_STYLE 兜底
+4) 动态封顶切档位后概览不刷新
+   → 切完调用 renderScene()；拖滑杆置 store.sceneDirty，点场景清除
