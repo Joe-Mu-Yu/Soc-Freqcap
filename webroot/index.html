@@ -1122,26 +1122,68 @@ function hideToast() { toastEl.classList.remove('on'); }
 var sheetWrap = $('#sheetWrap');
 /* 弹层原本嵌在带裁剪的滚动容器里，position:fixed 被祖先的 transform/clip 收窄，
    结果只露出底部按钮那一条（导出配置看着"没内容"就是这个）。挂到 body 上脱离裁剪。 */
-try { document.body.appendChild(sheetWrap); } catch (e) {}
+/* 旧的 #sheetWrap 彻底摘掉：它带 position:fixed;inset:0，历史上被写成 display:flex
+   之后 closeSheet 只设 hidden，内联 display 覆盖了 [hidden]，于是一层透明全屏层
+   一直压在页面上，把下半部分的点击全吃了。新弹层自己造节点，不再需要它。 */
+try { if (sheetWrap && sheetWrap.parentNode) sheetWrap.parentNode.removeChild(sheetWrap); } catch (e) {}
+/* 弹层自己造一层，不再复用 #sheetWrap：
+   那套结构在 WebView 里高度会塌，且被历史样式/动画牵着走，改一处漏一处。
+   这里每次打开都新建一个 fixed 层，位置、高度、滚动全部内联写死。 */
+var g_sheet = null;
+
 function openSheet(title, bodyNode, actions) {
-  $('#sheetTitle').textContent = title;
-  var body = $('#sheetBody');
-  body.innerHTML = '';
+  closeSheet();
+
+  var mask = document.createElement('div');
+  mask.id = 'sfSheet';
+  mask.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:9999;' +
+    'background:rgba(0,0,0,.38);display:flex;align-items:flex-end';
+
+  var box = document.createElement('div');
+  box.style.cssText = 'width:100%;max-height:84vh;background:var(--surface,#fff);' +
+    'border-radius:18px 18px 0 0;padding:14px 16px calc(20px + env(safe-area-inset-bottom));' +
+    'box-sizing:border-box;display:flex;flex-direction:column;gap:12px;' +
+    'box-shadow:0 -12px 40px rgba(0,0,0,.18)';
+
+  var grab = document.createElement('div');
+  grab.style.cssText = 'width:36px;height:4px;border-radius:2px;background:#D6DAE3;margin:0 auto 2px';
+  box.appendChild(grab);
+
+  var h = document.createElement('div');
+  h.textContent = title;
+  h.style.cssText = 'font-size:17px;font-weight:700;color:var(--text,#111)';
+  box.appendChild(h);
+
+  var body = document.createElement('div');
+  body.style.cssText = 'flex:1 1 auto;min-height:0;overflow:auto';
   if (typeof bodyNode === 'string') body.innerHTML = bodyNode;
   else if (bodyNode) body.appendChild(bodyNode);
-  var acts = $('#sheetActs');
-  acts.innerHTML = '';
+  box.appendChild(body);
+
+  var acts = document.createElement('div');
+  acts.style.cssText = 'display:flex;gap:10px;flex:0 0 auto';
   (actions || []).forEach(function (a) {
-    var b = el('button', 'btn ' + (a.cls || ''), a.label);
+    var b = document.createElement('button');
     b.type = 'button';
+    b.textContent = a.label;
+    b.style.cssText = 'flex:1;height:46px;border-radius:13px;font-size:15px;font-weight:600;' +
+      'border:1px solid var(--line,#E3E6EE);background:var(--surface-2,#F4F6FA);color:var(--text,#111)';
+    if (a.cls === 'primary') b.style.cssText += ';background:#2f6bff;border-color:#2f6bff;color:#fff';
     b.onclick = function () { if (a.run) a.run(); if (a.keep !== true) closeSheet(); };
     acts.appendChild(b);
   });
-  sheetWrap.hidden = false;
-  var f = acts.querySelector('button') || body.querySelector('input,button');
-  if (f) setTimeout(function () { f.focus(); }, 30);
+  box.appendChild(acts);
+
+  mask.appendChild(box);
+  mask.addEventListener('click', function (e) { if (e.target === mask) closeSheet(); });
+  (document.body || document.documentElement).appendChild(mask);
+  g_sheet = mask;
 }
-function closeSheet() { sheetWrap.hidden = true; }
+function closeSheet() {
+  if (g_sheet && g_sheet.parentNode) g_sheet.parentNode.removeChild(g_sheet);
+  g_sheet = null;
+  sheetWrap.hidden = true;   /* 旧容器保持隐藏，避免历史和它抢层级 */
+}
 sheetWrap.addEventListener('click', function (e) {
   if (e.target && e.target.getAttribute('data-close')) closeSheet();
 });
@@ -2959,41 +3001,15 @@ function showLogs() {
 /* 独立的全屏文本面板：不依赖 .sheet 那套布局（它的高度会塌成一条，
    导出配置只看到"复制/关闭"就是这个原因）。自己铺满、自己滚动。 */
 function showTextPanel(title, text) {
-  /* 用 page 自带的 openSheet，但把它的定位/高度强行写死：
-     这套弹层在 WebView 里会塌成一条，只露出按钮，所以每次打开都补一次内联样式。 */
   var pre = document.createElement('pre');
   pre.textContent = text;
   pre.style.cssText = 'margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px;' +
     'line-height:1.65;font-family:ui-monospace,monospace;background:#f7f7f9;border-radius:12px;' +
-    'padding:12px;color:#111;height:40vh;min-height:180px;flex:0 0 auto;overflow:auto;' +
-    'box-sizing:border-box;display:block';
+    'padding:12px;color:#111;height:40vh;min-height:180px;overflow:auto;box-sizing:border-box';
   openSheet(title, pre, [
     { label: '复制', cls: 'primary', keep: true, run: function () { copyText(text); } },
     { label: '关闭' }
   ]);
-  var wrap = document.getElementById('sheetWrap');
-  if (wrap) {
-    wrap.hidden = false;
-    /* 用 flex 贴底，而不是让 .sheet 自己 bottom:0——容器高度在 WebView 里不可靠，
-       那样会让弹层顶端落在屏幕下沿之外，只剩一条边。 */
-    wrap.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;' +
-      'display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.35)';
-    var sh = wrap.querySelector('.sheet');
-    if (sh) sh.style.cssText = 'position:static;width:100%;max-height:82%;overflow:auto;' +
-      'background:#fff;border-radius:18px 18px 0 0;padding:16px 16px 28px;' +
-      'box-shadow:0 -12px 40px rgba(0,0,0,.18)';
-    var acts = document.getElementById('sheetActs');
-    if (sh && acts && pre.parentNode !== sh) sh.insertBefore(pre, acts);
-    /* openSheet 会把焦点丢给第一个按钮，浏览器为了露出它把整个弹层滚到了底部，
-       标题和正文就被滚出可视区——看起来"只有按钮"。开完立刻回滚到顶部。 */
-    setTimeout(function () {
-      try {
-        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-        sh.scrollTop = 0;
-        if (body) body.scrollTop = 0;
-      } catch (e) {}
-    }, 30);
-  }
 }
 
 function exportConf() {
@@ -3021,6 +3037,38 @@ function importConf() {
     },
     { label: '取消' }
   ]);
+}
+
+
+/* 「我的」页那几个入口（导出/导入/恢复/日志/重启/卸载）在重构后的页面里
+   没绑上事件——$() 找不到元素时返回的是空转替身，addEventListener 静默无效。
+   这里用 getElementById 再绑一次，带标记位避免重复触发。 */
+function bindMeRows() {
+  /* 直接扫全站 .row 按文字挂事件：不依赖容器 id、不依赖渲染顺序。
+     之前按 #p-me 委托没生效——这些行实际挂在别的容器里（页面重构后 DOM 变了）。 */
+  var map = [
+    ['导出配置', function () { exportConf(); }],
+    ['导入配置', function () { importConf(); }],
+    ['恢复默认', function () { resetAll(); }],
+    ['诊断日志', function () { showLogs(); }],
+    ['卸载模块', function () { uninstallModule(); }],
+    ['重启守护', function () {
+      api('restart').then(function () { toast('守护已重启'); })
+        .catch(function (err) { toast(humanize(err), { bad: true }); });
+    }]
+  ];
+  Array.prototype.forEach.call(document.querySelectorAll('.row'), function (row) {
+    if (row.__sfBound) return;
+    var t = (row.textContent || '').trim();
+    for (var i = 0; i < map.length; i++) {
+      if (t.indexOf(map[i][0]) === 0) {
+        row.__sfBound = 1;
+        row.style.cursor = 'pointer';
+        row.addEventListener('click', map[i][1]);
+        return;
+      }
+    }
+  });
 }
 
 function copyText(t) {
@@ -3476,7 +3524,14 @@ function boot() {
   pollLive();
 }
 
-window.__sfTab = function (tab) { go(tab); };
+window.__sfTab = function (tab) { go(tab); setTimeout(bindMeRows, 0); };
+/* 这些行是 boot() 渲染出来的，同步调用时 DOM 里还没有它们，绑不到。
+   用 MutationObserver 盯着，渲染完一轮就补绑（自带 __sfBound 去重）。 */
+setTimeout(bindMeRows, 300);
+try {
+  new MutationObserver(function () { bindMeRows(); })
+    .observe(document.body, { childList: true, subtree: true });
+} catch (e) {}
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
 else boot();
