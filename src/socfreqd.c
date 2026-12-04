@@ -758,20 +758,34 @@ static void trim(char *s) {
 
 /* journal：写之前先记账，恢复失败也不丢，下次启动再试                 */
 
+/* 严格解析一行账本："路径 值 权限\n"。
+   只 sscanf==3 不够：写到一半的行（无换行）、权限只写了半个八进制、
+   行尾还有垃圾，都能骗过 sscanf，然后被当成"已记账"，真正原值就丢了。 */
+static int journal_parse(const char *line, char *node, size_t nn, long *v, int *mode) {
+  int off = 0;
+  char p[512];
+  long val;
+  unsigned m;
+  if (sscanf(line, "%511s %ld %o%n", p, &val, &m, &off) != 3) return 0;
+  const char *t = line + off;
+  if (*t == '\r') t++;
+  if (*t != '\n') return 0;          /* 没有换行 = 残行；还有别的字符 = 垃圾 */
+  snprintf(node, nn, "%s", p);
+  *v = val;
+  *mode = (int)m;
+  return 1;
+}
+
 static int journal_has(const char *file, const char *node) {
   FILE *f = fopen(file, "r");
   if (!f) return 0;
   char line[512], p[512];
   long v;
-  unsigned m;
+  int m;
   int found = 0;
   while (fgets(line, sizeof line, f)) {
-    /* 必须三段都解析出来：残缺行（写到一半断电）不能当成"已记账"，
-       否则 write_journaled 会跳过记账直接改节点。 */
-    if (sscanf(line, "%511s %ld %o", p, &v, &m) == 3 && !strcmp(p, node)) {
-      found = 1;
-      break;
-    }
+    if (!journal_parse(line, p, sizeof p, &v, &m)) continue;
+    if (!strcmp(p, node)) { found = 1; break; }
   }
   fclose(f);
   return found;
@@ -1131,6 +1145,16 @@ static long snap_freq(const struct policy *p, long want) {
     return want;
   }
   return best;
+}
+
+/* 逐个目标取"是否命中真实 OPP"。g_snap_miss 是单值全局，
+   一个表达式里连续两次 snap 会互相覆盖，所以边界处一律用这个包装。 */
+static long snap_freq_chk(const struct policy *p, long want, int *ok) {
+  int saved = g_snap_miss;
+  long v = snap_freq(p, want);
+  if (ok) *ok = !g_snap_miss;
+  g_snap_miss = saved;      /* 不把本次结果留给后面的调用者 */
+  return v;
 }
 
 /* M 簇封顶下限：只作用于最低频档（2 簇机的 LITTLE/M 簇）。 */
@@ -3016,7 +3040,10 @@ static void assign_pct(struct policy *p, int n) {
          模型只在"不越过用户设定"的前提下决定状态给多少。 */
       long user_ceil = cap_from_pct(&p[i], eff_pct(cfg.pct[tierkey], 0));
       if (mx > user_ceil) mx = user_ceil;
-      p[i].cap = cap_floor_apply(&p[i], snap_freq(&p[i], mx));
+      int ok_snap = 0;
+      long snapped = snap_freq_chk(&p[i], mx, &ok_snap);
+      if (ok_snap) p[i].cap = cap_floor_apply(&p[i], snapped);
+      else if (p[i].cap <= 0) p[i].cap = cap_floor_apply(&p[i], p[i].hw_min);
       p[i].fsm_min_hz = mn;
       pct = p[i].hw_max > 0 ? (int)(p[i].cap * 100 / p[i].hw_max) : 1;
       if (pct < 1) pct = 1;
@@ -3025,7 +3052,10 @@ static void assign_pct(struct policy *p, int n) {
       p[i].tpct = pct;
       p[i].pct = eff;
     } else {
-      p[i].cap = cap_floor_apply(&p[i], snap_freq(&p[i], cap_from_pct(&p[i], eff)));
+      int ok_snap2 = 0;
+      long snapped2 = snap_freq_chk(&p[i], cap_from_pct(&p[i], eff), &ok_snap2);
+      if (ok_snap2) p[i].cap = cap_floor_apply(&p[i], snapped2);
+      else if (p[i].cap <= 0) p[i].cap = cap_floor_apply(&p[i], p[i].hw_min);
     }
     /* BIG_MIN = 压到最低频，不是 1%：1% 会算出 46MHz，低于硬件最低，
        写下去必被内核/平台拒（日志里"目标 46080 低于内核下限 768000"就是它） */
@@ -5887,6 +5917,7 @@ static long g_fast_ms;
 static int  g_fast_ready;
 static char g_last_good[PKG_LEN];
 static int  g_fast_black;
+static int  g_fast_ambig;
 static long g_last_good_ms;
 
 static int fg_valid_pkg(const char *p) {
@@ -5924,13 +5955,14 @@ static int fg_blacklisted(const char *p) {
 
 /* 扫一遍 top-app，返回最像前台的包；want != NULL 时额外报告它是否还在 top-app。 */
 static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *want,
-                           int *saw_black) {
+                           int *saw_black, int *ambig) {
   static const char *paths[] = {
     "/dev/cpuset/top-app/cgroup.procs",
     "/dev/cpuset/top-app/tasks",
   };
   if (want_found) *want_found = 0;
   if (saw_black) *saw_black = 0;
+  if (ambig) *ambig = 0;
   if (best && bn) best[0] = 0;
   for (size_t pi = 0; pi < sizeof paths / sizeof *paths; pi++) {
     int fd = open(paths[pi], O_RDONLY);
@@ -5966,11 +5998,15 @@ static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *w
       if (!best || !best[0]) {
         if (best && bn) snprintf(best, bn, "%s", cmd);
       } else if (strcmp(best, cmd)) {
-        if (bn) best[0] = 0;            /* 出现第二个候选：判为不明确 */
+        /* 出现第二个候选：歧义。和"只有黑名单"必须分开——
+           混为一谈会让调用方以为前台是桌面，直接跳过慢探测。 */
+        if (bn) best[0] = 0;
+        if (ambig) *ambig = 1;
         return -1;
       }
     }
-    if (best && best[0]) return 0;
+    /* 查询"某个包是否还在 top-app"时要扫完，不能撞到它就早退 */
+    if (!want && best && best[0]) return 0;
   }
   return best && best[0] ? 0 : -1;
 }
@@ -5985,10 +6021,12 @@ static int fg_top_app_fast(char *out, size_t n) {
   }
   g_fast_ready = 1;
   g_fast_ms = now;
-  int black = 0;
-  if (fg_scan_top_app(g_fast_pkg, sizeof g_fast_pkg, NULL, NULL, &black)) {
+  int black = 0, ambig = 0;
+  if (fg_scan_top_app(g_fast_pkg, sizeof g_fast_pkg, NULL, NULL, &black, &ambig)) {
     g_fast_pkg[0] = 0;
-    g_fast_black = black;      /* 只有桌面/输入法：别再去 dumpsys */
+    /* 歧义 ≠ 只有黑名单：歧义要继续走慢探测，黑名单才跳过 */
+    g_fast_black = ambig ? 0 : black;
+    g_fast_ambig = ambig;
     return -1;
   }
   g_fast_black = 0;
@@ -6095,7 +6133,7 @@ static int foreground_pkg_throttled_ex(char *out, int force) {
     if (g_last_good[0] && g_last_good_ms > 0 && now - g_last_good_ms < 2000) {
       int in_top = 0;
       char tmp[PKG_LEN];
-      fg_scan_top_app(tmp, sizeof tmp, &in_top, g_last_good, NULL);
+      fg_scan_top_app(tmp, sizeof tmp, &in_top, g_last_good, NULL, NULL);
       if (in_top) {                       /* 小窗盖住游戏时游戏仍在 top-app */
         snprintf(out, PKG_LEN, "%s", g_last_good);
         return 0;
@@ -9953,7 +9991,7 @@ int main(int argc, char **argv) {
   /* 有账本 → 先还原（失败就留着，下次再试）；没账本 → 才新建快照。
      原来的判断是反的：账本存在时反而调用会先 unlink 的快照函数，
      等于把厂商原值直接抹掉，重启后会把模块写过的值当成原值。 */
-  if (access(GOV_JOURNAL, F_OK)) {
+  if (access(GOV_JOURNAL, F_OK) == 0) {
     if (restore_governors_core(0) < 0)
       log("WARN 调速器快照未还原，保留到下次启动重试");
   } else {

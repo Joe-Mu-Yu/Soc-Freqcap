@@ -1087,19 +1087,27 @@ function commit(patch, opts) {
   return Promise.resolve();
 }
 
+/* 服务端已确认的值。之前把"发批时的乐观值"当原值，
+   连点两次都失败时会把界面回滚到第一次的值（65），而不是服务端的 55。 */
+var confirmed = {};
+function confConfirmed(k) {
+  return (k in confirmed) ? confirmed[k] : store.conf[k];
+}
+
 function flush() {
   if (saving) return;
   var patch = pending;
   if (!Object.keys(patch).length) return;
   pending = {};
-  var old = pendingOld;
+  var old = {};
+  Object.keys(patch).forEach(function (k) { old[k] = confConfirmed(k); });
   pendingOld = {};
   saving = true;
   var args = ['conf_set_many'];
   Object.keys(patch).forEach(function (k) { args.push(k + '=' + patch[k]); });
   api.apply(null, args).then(function () {
-    /* 只确认没有新草稿的键：保存期间又拖动过的键，值是新的，
-       不能拿这次回包把它盖回旧值。 */
+    /* 整批确认：即使同键有新草稿，服务端也已经落了这批值 */
+    Object.keys(patch).forEach(function (k) { confirmed[k] = patch[k]; });
     Object.keys(patch).forEach(function (k) {
       if (!(k in pending)) store.conf[k] = patch[k];
     });
@@ -1108,7 +1116,9 @@ function flush() {
     renderStrength();
   }).catch(function (e) {
     var back = {};
-    Object.keys(old).forEach(function (k) { if (!(k in pending)) back[k] = old[k]; });
+    Object.keys(old).forEach(function (k) {
+      if (!(k in pending)) back[k] = confConfirmed(k);
+    });
     Object.keys(back).forEach(function (k) { store.conf[k] = back[k]; });
     applyLocal(back);
     toast(humanize(e), { bad: true });
