@@ -597,10 +597,10 @@ private fun AppScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                /* 让网页顶部先钻进顶栏下沿 14dp：页面自己的底色/首卡边距会藏在
-                   玻璃栏后面，栏和内容之间就不会再露出一条背景色。 */
-                .padding(top = (topBarHeight - 14.dp).coerceAtLeast(0.dp), bottom = tabBarSpace)
+                /* 顶栏自己已经含了状态栏占位（实测高度里有 it），这里再 statusBarsPadding()
+                   就等于把状态栏高度算了两遍，多出来的那截正好露成一条色带。
+                   现在只按顶栏高度留白，并让网页钻进 14dp 藏在栏后面。 */
+                .padding(top = topBarHeight, bottom = tabBarSpace)
         ) {
             if (webView != null) {
                 AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
@@ -633,9 +633,9 @@ private fun TopBar(
     onAction: (Action) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val barShape = androidx.compose.foundation.shape.RoundedCornerShape(
-        topStart = 0.dp, topEnd = 0.dp, bottomEnd = 20.dp, bottomStart = 20.dp
-    )
+    /* 通栏不透明：之前做成底部圆角的半透明玻璃卡，圆角外会露出背后的装饰色，
+       而且整块看着像浮在内容上面。现在直接铺满一条，颜色和页面底色一致。 */
+    val barShape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp)
     val statusColor = when (state.level) {
         Level.OK -> Miuix.ok(dark)
         Level.ERR -> Miuix.danger(dark)
@@ -658,7 +658,7 @@ private fun TopBar(
                     )
                 }
             )
-            .background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))
+            .background(Miuix.bg(dark))
     ) {
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
         Row(
