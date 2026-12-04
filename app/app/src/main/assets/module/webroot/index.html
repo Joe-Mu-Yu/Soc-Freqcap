@@ -591,8 +591,17 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 window.addEventListener('error', function (e) {
   var t = e.target;
   if (t && t !== window && t.tagName) return;   /* 资源加载失败不是脚本错，忽略 */
-  console.log('[js-error] ' + (e.message || '') + ' @' + (e.filename || '') + ':' +
-              (e.lineno || 0) + ':' + (e.colno || 0) + '\n' + ((e.error && e.error.stack) || ''));
+  var msg = (e.message || '') + ' @' + (e.lineno || 0) + ':' + (e.colno || 0);
+  console.log('[js-error] ' + msg + '\n' + ((e.error && e.error.stack) || ''));
+  /* 出错直接显示在屏幕上：这个 WebView 的 console 抓不到，只能靠肉眼 */
+  try {
+    var d = document.createElement('div');
+    d.style.cssText = 'position:fixed;left:8px;right:8px;top:80px;z-index:99999;' +
+      'background:#ff4d4f;color:#fff;font:12px/1.5 monospace;padding:10px;border-radius:8px;' +
+      'white-space:pre-wrap;word-break:break-all';
+    d.textContent = '[JS] ' + msg;
+    document.body.appendChild(d);
+  } catch (err) {}
 });
 </script>
 </head>
@@ -1131,31 +1140,49 @@ try { if (sheetWrap && sheetWrap.parentNode) sheetWrap.parentNode.removeChild(sh
    这里每次打开都新建一个 fixed 层，位置、高度、滚动全部内联写死。 */
 var g_sheet = null;
 
+/* 视口高度：vh 在这个 WebView 里不可靠（会被算成 0），一律用实测像素。 */
+function vpHeight() {
+  var h = 0;
+  try { if (window.visualViewport && window.visualViewport.height) h = window.visualViewport.height; } catch (e) {}
+  if (!h) { try { h = window.innerHeight || 0; } catch (e) {} }
+  if (!h) { try { h = document.documentElement.clientHeight || 0; } catch (e) {} }
+  if (!h) {
+    /* 最后兜底：屏幕物理高度按 dpr 折成 CSS 像素，别直接用 3168 这种值 */
+    try {
+      var dpr = window.devicePixelRatio || 1;
+      h = Math.round(((window.screen && window.screen.height) || 800) / dpr);
+    } catch (e) { h = 800; }
+  }
+  /* 夹在合理区间：太小看不见、太大把页面撑开 */
+  return Math.max(320, Math.min(Math.round(h), 1200));
+}
+
 function openSheet(title, bodyNode, actions) {
   closeSheet();
+  var H = vpHeight();
 
   var mask = document.createElement('div');
   mask.id = 'sfSheet';
-  mask.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:9999;' +
-    'background:rgba(0,0,0,.38);display:flex;align-items:flex-end';
+  mask.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:' + H + 'px;' +
+    'z-index:9999;background:rgba(0,0,0,.38);display:flex;align-items:flex-end';
 
   var box = document.createElement('div');
-  box.style.cssText = 'width:100%;max-height:84vh;background:var(--surface,#fff);' +
-    'border-radius:18px 18px 0 0;padding:14px 16px calc(20px + env(safe-area-inset-bottom));' +
-    'box-sizing:border-box;display:flex;flex-direction:column;gap:12px;' +
+  box.style.cssText = 'width:100%;max-height:' + Math.round(H * 0.86) + 'px;' +
+    'background:var(--surface,#fff);border-radius:18px 18px 0 0;' +
+    'padding:14px 16px 20px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;' +
     'box-shadow:0 -12px 40px rgba(0,0,0,.18)';
 
   var grab = document.createElement('div');
-  grab.style.cssText = 'width:36px;height:4px;border-radius:2px;background:#D6DAE3;margin:0 auto 2px';
+  grab.style.cssText = 'width:36px;height:4px;border-radius:2px;background:#D6DAE3;margin:0 auto 4px;flex:0 0 auto';
   box.appendChild(grab);
 
   var h = document.createElement('div');
   h.textContent = title;
-  h.style.cssText = 'font-size:17px;font-weight:700;color:var(--text,#111)';
+  h.style.cssText = 'font-size:17px;font-weight:700;color:var(--text,#111);flex:0 0 auto';
   box.appendChild(h);
 
   var body = document.createElement('div');
-  body.style.cssText = 'flex:1 1 auto;min-height:0;overflow:auto';
+  body.style.cssText = 'flex:0 1 auto;min-height:0;overflow:auto';
   if (typeof bodyNode === 'string') body.innerHTML = bodyNode;
   else if (bodyNode) body.appendChild(bodyNode);
   box.appendChild(body);
@@ -1169,6 +1196,7 @@ function openSheet(title, bodyNode, actions) {
     b.style.cssText = 'flex:1;height:46px;border-radius:13px;font-size:15px;font-weight:600;' +
       'border:1px solid var(--line,#E3E6EE);background:var(--surface-2,#F4F6FA);color:var(--text,#111)';
     if (a.cls === 'primary') b.style.cssText += ';background:#2f6bff;border-color:#2f6bff;color:#fff';
+    if (a.cls === 'danger') b.style.cssText += ';background:#ff4d4f;border-color:#ff4d4f;color:#fff';
     b.onclick = function () { if (a.run) a.run(); if (a.keep !== true) closeSheet(); };
     acts.appendChild(b);
   });
@@ -1176,13 +1204,26 @@ function openSheet(title, bodyNode, actions) {
 
   mask.appendChild(box);
   mask.addEventListener('click', function (e) { if (e.target === mask) closeSheet(); });
-  (document.body || document.documentElement).appendChild(mask);
+  document.body.appendChild(mask);
   g_sheet = mask;
+  return { body: body, height: H };
 }
+
+/* 文本面板：高度按实测像素给，不用 50vh（vh=0 会压成一条） */
+function showTextPanel(title, text, actions) {
+  var h = Math.round(vpHeight() * 0.52);
+  var box = document.createElement('div');
+  box.textContent = text || '（空）';
+  box.style.cssText = 'height:' + h + 'px;overflow:auto;white-space:pre-wrap;word-break:break-all;' +
+    'font-family:ui-monospace,monospace;font-size:12px;line-height:1.65;' +
+    'background:#f7f7f9;color:#111;border-radius:12px;padding:12px;box-sizing:border-box';
+  openSheet(title, box, actions || [{ label: '关闭' }]);
+}
+
 function closeSheet() {
   if (g_sheet && g_sheet.parentNode) g_sheet.parentNode.removeChild(g_sheet);
   g_sheet = null;
-  sheetWrap.hidden = true;   /* 旧容器保持隐藏，避免历史和它抢层级 */
+  if (sheetWrap) sheetWrap.hidden = true;
 }
 sheetWrap.addEventListener('click', function (e) {
   if (e.target && e.target.getAttribute('data-close')) closeSheet();
@@ -1604,10 +1645,6 @@ var FUNC_ICONS = {
 var ADV_ENTRIES = [
   { id: 'capstrategy', label: '限频策略', hint: '强度、游戏、熄屏、核心控制' },
   { id: 'suppress', label: '动态封顶', hint: '按负载自动压低天花板' },
-  { id: 'export', label: '导出配置', hint: '生成 socfreq.conf 副本' },
-  { id: 'import', label: '导入配置', hint: '从文本粘贴键值' },
-  { id: 'reset', label: '恢复默认', hint: '重置百分比与分类' },
-  { id: 'logs', label: '诊断日志', hint: '守护 / 深睡 / 安装日志' },
   { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
   { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
   { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
@@ -1940,113 +1977,6 @@ function renderSuppress(body) {
 
 /* ── 工具页：导出 / 导入 / 恢复默认 / 日志 ──
    全部走 openAdv 的二级页，不再用底部弹层（那套在 WebView 里渲染不出来）。 */
-
-function toolTitle(body, text) {
-  var t = el('div', 'secttl', text);
-  body.appendChild(t);
-}
-
-function renderExportPage(body) {
-  toolTitle(body, '导出配置');
-  var c = el('div');
-  c.style.cssText = 'background:var(--surface,#fff);border-radius:16px;padding:14px;' +
-    'box-shadow:0 1px 3px rgba(0,0,0,.06)';
-  body.appendChild(c);
-  var pre = el('div', 'logbox', '读取中…');
-  /* 显式高度：只给 max-height 时，卡片里的 pre 会被压成一行 */
-  pre.style.cssText = 'height:50vh;max-height:50vh;overflow:auto;display:block;margin:0;' +
-    'white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,monospace;font-size:12px;' +
-    'line-height:1.6;background:#f7f7f9;color:#111;border-radius:12px;padding:12px;box-sizing:border-box'
-  c.appendChild(pre);
-  var row = el('div');
-  row.style.cssText = 'display:flex;gap:10px;margin-top:12px';
-  var cp = el('button', 'btn primary', '复制全部');
-  cp.type = 'button';
-  cp.onclick = function () { copyText(pre.textContent || ''); };
-  var back = el('button', 'btn ghost', '返回');
-  back.type = 'button';
-  back.onclick = function () { go(route.advParent || 'tune', { replace: true }); };
-  row.appendChild(cp); row.appendChild(back);
-  c.appendChild(row);
-  api('conf_get').then(function (t) {
-    pre.textContent = t || '（空）';
-    pre.scrollTop = 0;
-  }).catch(function (e) { pre.textContent = humanize(e); });
-}
-
-function renderImportPage(body) {
-  toolTitle(body, '导入配置');
-  var c = el('div');
-  c.style.cssText = 'background:var(--surface,#fff);border-radius:16px;padding:14px;' +
-    'box-shadow:0 1px 3px rgba(0,0,0,.06)';
-  body.appendChild(c);
-  var ta = el('textarea');
-  ta.style.cssText = 'width:100%;height:40vh;padding:12px;border-radius:12px;' +
-    'border:1px solid var(--line);background:var(--surface-2);color:var(--text-1);' +
-    'font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;box-sizing:border-box';
-  ta.placeholder = 'KEY=VALUE，一行一个';
-  c.appendChild(ta);
-  var row = el('div');
-  row.style.cssText = 'display:flex;gap:10px;margin-top:12px';
-  var ok = el('button', 'btn primary', '导入');
-  ok.type = 'button';
-  ok.onclick = function () {
-    var lines = String(ta.value || '').split('\n').map(function (x) { return x.trim(); })
-      .filter(function (x) { return x && x.indexOf('=') > 0 && x.charAt(0) !== '#'; });
-    if (!lines.length) return toast('没有可导入的行', { bad: true });
-    api.apply(null, ['conf_import_many'].concat(lines)).then(function () {
-      toast('已导入 ' + lines.length + ' 项');
-      return refreshConf().then(renderAll);
-    }).catch(function (e) { toast(humanize(e), { bad: true }); });
-  };
-  var back = el('button', 'btn ghost', '返回');
-  back.type = 'button';
-  back.onclick = function () { go(route.advParent || 'tune', { replace: true }); };
-  row.appendChild(ok); row.appendChild(back);
-  c.appendChild(row);
-}
-
-function renderResetPage(body) {
-  toolTitle(body, '恢复默认');
-  var c = el('div');
-  c.style.cssText = 'background:var(--surface,#fff);border-radius:16px;padding:14px;' +
-    'box-shadow:0 1px 3px rgba(0,0,0,.06)';
-  body.appendChild(c);
-  c.appendChild(el('p', 'seghint',
-    '会重置百分比、偏移、深睡、分应用档位与应用分类；游戏名单、词典、主题保留。'));
-  var row = el('div');
-  row.style.cssText = 'display:flex;gap:10px;margin-top:14px';
-  var go2 = el('button', 'btn danger', '确认恢复');
-  go2.type = 'button';
-  go2.onclick = function () {
-    api('reset_all').then(function () {
-      toast('已恢复默认');
-      return Promise.all([refreshConf(), refreshStatus()]).then(renderAll);
-    }).catch(function (e) { toast(humanize(e), { bad: true }); });
-  };
-  var back = el('button', 'btn ghost', '返回');
-  back.type = 'button';
-  back.onclick = function () { go(route.advParent || 'tune', { replace: true }); };
-  row.appendChild(go2); row.appendChild(back);
-  c.appendChild(row);
-}
-
-function renderLogsPage(body) {
-  toolTitle(body, '诊断日志');
-  var c = el('div');
-  c.style.cssText = 'background:var(--surface,#fff);border-radius:16px;padding:14px;' +
-    'box-shadow:0 1px 3px rgba(0,0,0,.06)';
-  body.appendChild(c);
-  var pre = el('div', 'logbox', '读取中…');
-  pre.style.cssText = 'height:56vh;max-height:56vh;overflow:auto;display:block;margin:0;' +
-    'white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,monospace;font-size:12px;' +
-    'line-height:1.6;background:#f7f7f9;color:#111;border-radius:12px;padding:12px;box-sizing:border-box'
-  c.appendChild(pre);
-  api('logs', 'all', 200).then(function (t) {
-    pre.textContent = t || '（没有日志）';
-    pre.scrollTop = pre.scrollHeight;
-  }).catch(function (e) { pre.textContent = humanize(e); });
-}
 
 function renderCapStrategy(body) {
   var smart = store.conf.STRATEGY === 'smart';
@@ -2919,10 +2849,6 @@ function renderAdvGroup(id) {
   if (id === 'global') { renderGlobalSettings(body); return; }
   if (id === 'capstrategy') { renderCapStrategy(body); return; }
   if (id === 'suppress') { renderSuppress(body); return; }
-  if (id === 'export') { renderExportPage(body); return; }
-  if (id === 'import') { renderImportPage(body); return; }
-  if (id === 'reset') { renderResetPage(body); return; }
-  if (id === 'logs') { renderLogsPage(body); return; }
 
   var swKeys = id === 'sleep' ? ['bg'] : [];
   if (swKeys.length) {
@@ -3036,7 +2962,7 @@ var route = { tab: 'home', adv: null };
 /* 给原生返回键用：有弹层先关弹层；在二级页就回一级；否则返回 false（交给系统退 App）。 */
 window.sfBack = function () {
   try {
-    if (typeof sheetWrap !== 'undefined' && sheetWrap && !sheetWrap.hidden) { closeSheet(); return true; }
+    if (sheetWrap && !sheetWrap.hidden) { closeSheet(); return true; }
     /* 用 DOM 判断更稳：二级页都带 .sub 类（#p-adv），
        光看 route.tab 会漏掉从卡片进入后再切分组的情况。 */
     var on = document.querySelector('.page.on');
@@ -3112,28 +3038,35 @@ window.__sfBack = function () {
 };
 
 /* ── 日志 / 导出 / 导入 / 维护 ──────────────────────────── */
-function showLogs() { openAdv('logs', false, 'me'); }
+function showLogs() {
+  var box = document.createElement('div');
+  box.textContent = '读取中…';
+  box.style.cssText = 'height:' + Math.round(vpHeight() * 0.56) + 'px;overflow:auto;' +
+    'white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,monospace;font-size:11.5px;' +
+    'line-height:1.6;background:#f7f7f9;color:#111;border-radius:12px;padding:12px;box-sizing:border-box';
+  openSheet('诊断日志', box, [{ label: '关闭' }]);
+  api('logs', 'all', 200).then(function (t) {
+    box.textContent = t || '（没有日志）';
+    box.scrollTop = box.scrollHeight;
+  }).catch(function (e) { box.textContent = humanize(e); });
+}
 
 /* 独立的全屏文本面板：不依赖 .sheet 那套布局（它的高度会塌成一条，
    导出配置只看到"复制/关闭"就是这个原因）。自己铺满、自己滚动。 */
-function showTextPanel(title, text) {
-  var pre = document.createElement('pre');
-  pre.textContent = text;
-  pre.style.cssText = 'margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px;' +
-    'line-height:1.65;font-family:ui-monospace,monospace;background:#f7f7f9;border-radius:12px;' +
-    'padding:12px;color:#111;height:40vh;min-height:180px;overflow:auto;box-sizing:border-box';
-  openSheet(title, pre, [
-    { label: '复制', cls: 'primary', keep: true, run: function () { copyText(text); } },
-    { label: '关闭' }
-  ]);
+function exportConf() {
+  api('conf_get').then(function (t) {
+    showTextPanel('导出配置', t, [
+      { label: '复制', cls: 'primary', keep: true, run: function () { copyText(t); } },
+      { label: '关闭' }
+    ]);
+  }).catch(function (e) { toast(humanize(e), { bad: true }); });
 }
 
-function exportConf() { openAdv('export', false, 'me'); }
-
-function importConf() { openAdv('import', false, 'me'); return;
-
-  var ta = el('textarea');
-  ta.style.cssText = 'width:100%;height:38vh;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);font-family:ui-monospace,monospace;font-size:12px;line-height:1.6';
+function importConf() {
+  var ta = document.createElement('textarea');
+  ta.style.cssText = 'width:100%;height:' + Math.round(vpHeight() * 0.42) + 'px;padding:12px;' +
+    'border-radius:12px;border:1px solid var(--line,#E3E6EE);background:var(--surface-2,#F4F6FA);' +
+    'font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;box-sizing:border-box';
   ta.placeholder = 'KEY=VALUE，一行一个';
   openSheet('导入配置', ta, [
     {
@@ -3152,13 +3085,8 @@ function importConf() { openAdv('import', false, 'me'); return;
   ]);
 }
 
-
-/* 「我的」页那几个入口（导出/导入/恢复/日志/重启/卸载）在重构后的页面里
-   没绑上事件——$() 找不到元素时返回的是空转替身，addEventListener 静默无效。
-   这里用 getElementById 再绑一次，带标记位避免重复触发。 */
 function bindMeRows() {
-  /* 直接扫全站 .row 按文字挂事件：不依赖容器 id、不依赖渲染顺序。
-     之前按 #p-me 委托没生效——这些行实际挂在别的容器里（页面重构后 DOM 变了）。 */
+  /* 直接扫全站 .row 按文字挂事件：不依赖容器 id，也不依赖渲染顺序。 */
   var map = [
     ['导出配置', function () { exportConf(); }],
     ['导入配置', function () { importConf(); }],
@@ -3197,7 +3125,20 @@ function copyText(t) {
   } catch (e) { toast('复制失败，请手动选择', { bad: true }); }
 }
 
-function resetAll() { openAdv('reset', false, 'me'); }
+function resetAll() {
+  openSheet('恢复默认', el('div', null,
+    '会重置百分比、偏移、深睡、分应用档位与应用分类；游戏名单、词典、主题保留。'), [
+    { label: '取消' },
+    {
+      label: '恢复', cls: 'danger', run: function () {
+        api('reset_all').then(function () {
+          toast('已恢复默认');
+          return Promise.all([refreshConf(), refreshStatus()]).then(renderAll);
+        }).catch(function (e) { toast(humanize(e), { bad: true }); });
+      }
+    }
+  ]);
+}
 
 function uninstallModule() {
   openSheet('卸载模块', el('div', null, '会先停止守护、按账本还原所有被改过的节点，再删除模块目录与本 App。卸载后需重新刷入才能限频。'), [

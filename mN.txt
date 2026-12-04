@@ -1,0 +1,8 @@
+弹层回到从底部弹出；根因是 vh 在这个 WebView 里恒为 0
+
+- 所有弹层尺寸改用 JS 实测像素（visualViewport → innerHeight → clientHeight → screen/dpr），
+  不再用 vh：vh=0 会把遮罩/文本区压成 0 高度，看起来就是「弹不出来」「只露一条边」
+- showTextPanel 恢复三参版本，高度按实测 52%，pre 换 div + pre-wrap
+- 导入/导出/日志/恢复默认全部回到 openSheet（整页版与 toolTitle 已删）
+- 删旧 showTextPanel 时误删 bindMeRows，已补回（这是启动报错、页面卡在「连接中」的真因）
+- 加了一个页面内红色错误条：JS 出错直接显示在屏幕上，不再只写 console
