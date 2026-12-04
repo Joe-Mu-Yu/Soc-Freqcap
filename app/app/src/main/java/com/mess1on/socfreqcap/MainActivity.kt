@@ -581,37 +581,30 @@ private fun AppScreen(
     onAction: (Action) -> Unit
 ) {
     val backdrop = rememberLayerBackdrop()
-    /* 顶栏高度不能写死：栏是 wrap_content，内容（状态栏占位 + 三行文字）一变，
-       写死的 86dp 就和实际对不上，差出来的那截会露出背后的装饰渐变，看着像一条色带。 */
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    var topBarHeight by androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf(86.dp)
-    }
+    val topBarHeight = 86.dp
     val tabBarSpace = 96.dp
     Box(Modifier.fillMaxSize().background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))) {
         // 采样层只放静态背景：WebView 每帧变化，放进来会让 layer 每帧重录、玻璃闪烁。
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-            DecorativeBackground(dark)
+            /* 这里原来画渐变色块 + 蓝色光斑。WebView 是不透明的，这层只在
+               「顶栏 + 顶栏与内容之间的空隙」里露脸——露出来就是一条蓝带。
+               换成页面同款纯色，透过去看就是一片底色，不再有异物感。 */
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                drawRect(Miuix.bg(dark))
+            }
         }
         // 内容层不参与采样；上下留出原生顶栏与底栏的位置
         Column(
             Modifier
                 .fillMaxSize()
-                /* 顶栏自己已经含了状态栏占位（实测高度里有 it），这里再 statusBarsPadding()
-                   就等于把状态栏高度算了两遍，多出来的那截正好露成一条色带。
-                   现在只按顶栏高度留白，并让网页钻进 14dp 藏在栏后面。 */
+                .statusBarsPadding()
                 .padding(top = topBarHeight, bottom = tabBarSpace)
         ) {
             if (webView != null) {
                 AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
             }
         }
-        TopBar(
-            state, dark, backdrop, onAction,
-            modifier = Modifier.onSizeChanged {
-                topBarHeight = with(density) { it.height.toDp() }
-            }
-        )
+        TopBar(state, dark, backdrop, onAction)
         GlassTabBar(
             backdrop = backdrop,
             dark = dark,
