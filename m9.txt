@@ -1,5 +1,0 @@
-修三处：版本双V、顶栏蓝色透光、网页图标变黑
-
-- module.prop 的 version 已是 V2.5 Beta7，代码又拼了个 V → 判断前缀再加
-- 顶栏玻璃 alpha 0.35→0.92，不再透出后面的蓝色装饰光斑
-- 网页全局规则 svg{stroke:currentColor} 会盖掉行内 stroke 属性，加 .appbar-logo svg 规则顶回去

@@ -644,7 +644,7 @@ private fun TopBar(
                     )
                 }
             )
-            .background(Miuix.bg(dark).copy(alpha = if (dark) 0.90f else 0.92f))
+            .background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))
     ) {
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
         Row(
