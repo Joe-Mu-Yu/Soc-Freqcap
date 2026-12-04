@@ -6051,6 +6051,9 @@ static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *w
       }
       /* Kin 的判定：只看"唯一候选"。原来后来者覆盖前者（last wins），
          上一个 App 的进程还活着时会被误当成前台，档位就挂错了 App。 */
+      /* 查询"某包是否还在 top-app"是成员判定，不是选前台：
+         这里遇到第二个候选就返回，A+B+want 的场景会漏判。 */
+      if (want) continue;
       if (!best || !best[0]) {
         if (best && bn) snprintf(best, bn, "%s", cmd);
       } else if (strcmp(best, cmd)) {
@@ -7634,7 +7637,8 @@ static void walt_follow_apply(void) {
 #define LIM_WIN 16
 static long g_lim_target[MAX_POLICY];
 static int  g_lim_pct[MAX_POLICY];        /* 当前收紧百分比（100 = 不限制） */
-static long g_lim_applied[MAX_POLICY];    /* 速率限制后的实际目标 */
+static long g_lim_applied[MAX_POLICY];
+static int  g_lim_probe = -1;   /* SF_LIM_PROBE=1 才输出影子探针 */    /* 速率限制后的实际目标 */
 static int  g_lim_low_n[MAX_POLICY];      /* 连续低载计数 */
 static int  g_lim_high_n[MAX_POLICY];     /* 连续高载计数 */
 static int  g_lim_load[MAX_POLICY];
@@ -7904,6 +7908,16 @@ void limiter_tick(void) {
     if (load > 100) load = 100;
     g_lim_load[i] = (int)load;
 
+    /* #7 影子探针：只落日志、不参与决策。SF_LIM_PROBE=1 时才输出，
+       用来核对采样单位、归一化与"贴帽"判断，跑一天再定判据。 */
+    if (g_lim_probe < 0) g_lim_probe = getenv("SF_LIM_PROBE") ? 1 : 0;
+    if (g_lim_probe)
+      log("WIN t_ns=%lld policy=%d hw_khz=%ld cap_khz=%ld cur_khz=%ld load=%ld src=%d",
+          (long long)mono_ms() * 1000000LL, i,
+          g_pol[i].hw_max / 1000,
+          cap_with_cat(&g_pol[i], g_pol[i].cap) / 1000,
+          cur / 1000, load, g_lim_src);
+
     /* 百分比收紧：高载收 STEP、低载放 STEP，绝不低于 floor。
      * 这是 Scene 的实际做法（dore 逆向记录：DYN_HIGH 85 / DYN_LOW 45 /
      * STEP 5 / FLOOR 25），比"算一个绝对频率"稳，也不依赖任何具体频点。 */
@@ -7994,9 +8008,11 @@ static void caps_patrol(int force) {
       suppress_uclamp_max_apply();
     }
   }
-  /* 辅助调速器接管 max 的时候，普通巡检让路，否则两边每秒互相覆盖 */
-  if (limiter_active()) return;
+  /* 辅助调速器接管 max 的时候，普通巡检让路——但只让被接管的那几簇。
+     原来整段 return，limiter 只管一簇时其他簇的巡检也停了。 */
+  int lim_on = limiter_active();
   for (int i = 0; i < g_npol; i++) {
+    if (lim_on && g_lim_applied[i] > 0) continue;
     char path[224];
     long cur;
     snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);

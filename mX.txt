@@ -1,0 +1,8 @@
+成员查询修正、巡检按簇让路、影子探针、失败先对账
+
+- fg_scan_top_app：want 非空时只做成员判定，遇到第二个候选不再提前返回
+  （原来 A+B+want 会漏判）
+- caps_patrol：不再整段 return，只跳过 limiter 实际接管的簇（g_lim_applied>0）
+- limiter 增加影子探针 SF_LIM_PROBE=1，输出 WIN 行（hw/cap/cur/load/src），
+  默认关闭，不参与任何决策
+- 保存失败先 refreshConf 对账再回滚，避免把已生效的值改回旧值

@@ -1124,14 +1124,18 @@ function flush() {
     renderScene();
     renderStrength();
   }).catch(function (e) {
-    var back = {};
-    Object.keys(old).forEach(function (k) {
-      if (!(k in pending)) back[k] = confConfirmed(k);
+    /* 回包不明（超时/断连）时，服务端可能已经落盘。先 conf_get 对账，
+       再决定回滚——否则会把已经生效的值改回旧值。 */
+    return refreshConf().catch(function () {}).then(function () {
+      var back = {};
+      Object.keys(old).forEach(function (k) {
+        if (!(k in pending)) back[k] = confConfirmed(k);
+      });
+      Object.keys(back).forEach(function (k) { store.conf[k] = back[k]; });
+      applyLocal(back);
+      toast(humanize(e), { bad: true });
+      renderAll();
     });
-    Object.keys(back).forEach(function (k) { store.conf[k] = back[k]; });
-    applyLocal(back);
-    toast(humanize(e), { bad: true });
-    renderAll();
   }).then(function () {
     saving = false;
     /* 保存期间攒下的改动要立刻接着发，否则"最后一次拖动"永远留在队列里 */
