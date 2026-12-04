@@ -485,7 +485,7 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 /* APK 内嵌：原生顶栏与原生玻璃底栏接管，WebUI 隐藏自己的标题与 tabbar */
 [data-embed="app"] .appbar{ display:none; }
 [data-embed="app"] .tabbar{ display:none; }
-[data-embed="app"] main{ padding-top:var(--sf-top, 96px); padding-bottom:110px; }
+[data-embed="app"] main{ padding-top:calc(var(--sf-top, 96px) + 10px); padding-bottom:110px; }
 [data-embed="app"][data-theme="light"]{ --bg:#E9EDF3; }
 [data-embed="app"] #uninstallBtn{ display:none; }
 
