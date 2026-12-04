@@ -1756,6 +1756,54 @@ cmd_ds_set() {
   printf 'OK %s=%s\n' "$_k" "$_v"
 }
 
+# 一键恢复内置深睡白名单：把 builtin_white.txt 里"本机装了、但还没在名单里"的包补上。
+# 装机时只补当时已装的包，用户后来装的视频/社交/小说应用不会自动进来。
+cmd_ds_seed_builtin() {
+  _f="$ROOT/scripts/builtin_white.txt"
+  [ -f "$_f" ] || die "NO_LIST" 1
+  _ds_conf_init || die "WRITE" 5
+  _inst="$RUN/.inst.$$"
+  pm list packages 2>/dev/null | sed -n 's/^package://p' | tr -d '\r' | sort -u > "$_inst" || : > "$_inst"
+  _add=0
+  while IFS= read -r _line; do
+    case "$_line" in ''|'#'*) continue ;; esac
+    _p=${_line%%#*}
+    _p=$(printf '%s' "$_p" | tr -d ' \t\r')
+    [ -n "$_p" ] || continue
+    grep -qxF -- "$_p" "$_inst" || continue
+    tr -d '\r' < "$DS_CONF" | grep -qxF -- "white=$_p" && continue
+    ensure_final_newline "$DS_CONF"
+    if printf 'white=%s\n' "$_p" >> "$DS_CONF"; then
+      timeout 2 dumpsys deviceidle whitelist "+$_p" >/dev/null 2>&1
+      _add=$((_add + 1))
+    fi
+  done < "$_f"
+  # 视频 / 社交 / 小说 这三类应用一起放行：这类应用在前台时本来就要保持联网与解码，
+  # 深睡压住它们会表现为"锁屏后视频断、消息延迟"。
+  _cat="$DATA/defaults/app_categories.conf"
+  [ -f "$_cat" ] || _cat="$ROOT/app_categories.conf"
+  if [ -f "$_cat" ]; then
+    while IFS= read -r _line; do
+      case "$_line" in
+        video=*|social=*|reading=*) ;;
+        *) continue ;;
+      esac
+      _p=${_line#*=}
+      _p=$(printf '%s' "$_p" | tr -d ' \t\r')
+      [ -n "$_p" ] || continue
+      grep -qxF -- "$_p" "$_inst" || continue
+      tr -d '\r' < "$DS_CONF" | grep -qxF -- "white=$_p" && continue
+      ensure_final_newline "$DS_CONF"
+      if printf 'white=%s\n' "$_p" >> "$DS_CONF"; then
+        timeout 2 dumpsys deviceidle whitelist "+$_p" >/dev/null 2>&1
+        _add=$((_add + 1))
+      fi
+    done < "$_cat"
+  fi
+  rm -f "$_inst"
+  printf 'OK %s\n' "$_add"
+}
+
 cmd_ds_white_add() {
   _p=${1:-}
   is_package "$_p" || die "BAD_PKG"
@@ -1872,7 +1920,7 @@ cmd_reset_all() {
 case "${1:-}" in
   conf_set|conf_set_many|conf_import_many|preset_apply|games_add|games_del|\
   modes_set|modes_del|cat_set|cat_move|reset_all|pkg|ovr_clear|ds_set|\
-  ds_white_add|ds_white_del|start|stop|restart|pause|resume|safemode_off)
+  ds_white_add|ds_white_del|ds_seed_builtin|start|stop|restart|pause|resume|safemode_off)
     api_write_lock ;;
 esac
 
@@ -1920,6 +1968,7 @@ case "${1:-}" in
   ds_state)   cmd_ds_state ;;
   ds_set)     cmd_ds_set "${2:-}" "${3:-}" ;;
   ds_white_add) cmd_ds_white_add "${2:-}" ;;
+  ds_seed_builtin) cmd_ds_seed_builtin ;;
   ds_white_del) cmd_ds_white_del "${2:-}" ;;
   start)      cmd_start ;;
   stop)       cmd_stop ;;

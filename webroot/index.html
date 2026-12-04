@@ -2631,6 +2631,25 @@ function renderApps() {
   emptyText.textContent = on ? '白名单为空，点下面添加需要放行的应用' : '深度睡眠未开启';
   add.hidden = !on;
   add.textContent = '＋ 添加白名单';
+  /* 内置白名单（视频/社交/小说/音乐等）装机时只补"当时已装"的包，
+     后来装的不会自动进来，这里给一个补录入口。 */
+  var seed = document.getElementById('dsSeedBtn');
+  if (!seed) {
+    seed = el('button', 'btn ghost sm', '补录内置白名单');
+    seed.id = 'dsSeedBtn';
+    seed.type = 'button';
+    seed.style.marginTop = '10px';
+    seed.onclick = function () {
+      seed.disabled = true;
+      api('ds_seed_builtin').then(function (t) {
+        toast('已补录 ' + (String(t).replace(/^OK\s*/, '') || '0') + ' 个');
+        return loadDoze().then(renderApps);
+      }).catch(function (e) { toast(humanize(e), { bad: true }); })
+        .then(function () { seed.disabled = false; });
+    };
+    if (add.parentNode) add.parentNode.insertBefore(seed, add.nextSibling);
+  }
+  if (seed) seed.hidden = !on;
   if (gotIconD) setTimeout(renderApps, 0);
 }
 

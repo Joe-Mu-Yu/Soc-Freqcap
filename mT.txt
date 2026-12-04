@@ -1,0 +1,7 @@
+恢复内置白名单（视频/社交/小说）补录
+
+- api.sh 新增 ds_seed_builtin：把 builtin_white.txt 里已安装但未入名单的包补上，
+  再按 app_categories.conf 的 video=/social=/reading= 映射补入视频/社交/小说应用
+- 休眠页新增「补录内置白名单」按钮，调用后刷新列表
+- 真机执行：OK 5，白名单 16 → 21（新增 com.ss.android.ugc.aweme、com.sina.weibo、
+  com.xingin.xhs、org.telegram.messenger、com.twitter.android）
