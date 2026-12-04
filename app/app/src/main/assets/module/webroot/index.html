@@ -1910,9 +1910,14 @@ function cfgSection(body, title) { body.appendChild(el('div', 'secttl', title));
 function cfgCard(body) { var c = el('div', 'card list'); body.appendChild(c); return c; }
 function cfgSwitch(cardEl, label, key, def, desc, enabled) {
   var conf = store.conf || {};
-  var on = conf[key] !== undefined ? conf[key] === '1' : def === 1;
+  /* def 传对象时用它自己的读写映射：STRATEGY 这种"不是 1/0 的开关"，
+     原来统一写 1/0 会被核心按 BAD_STRATEGY 拒掉，表现为"开关点不动"。 */
+  var map = (def && typeof def === 'object') ? def : null;
+  var on = map ? !!map.get(conf)
+               : (conf[key] !== undefined ? conf[key] === '1' : def === 1);
   var ctl = makeSwitch(on, function (v) {
     if (enabled === false) { toast('当前核心未接入'); return; }
+    if (map) { commit(map.patch(v)); return; }
     setK(key, v ? 1 : 0);
   });
   var row = makeRow(label, desc, ctl);
@@ -1954,7 +1959,10 @@ function cfgSlider(cardEl, label, key, min, max, def, unit, desc, enabled, step)
 function renderSmartSettings(body) {
   var smart = store.conf.STRATEGY === 'smart';
   var c0 = cfgCard(body);
-  cfgSwitch(c0, '智能模式', 'STRATEGY', 0, '开启后按学习结果在省电/均衡/性能之间自动切换', true);
+  cfgSwitch(c0, '智能模式', 'STRATEGY', {
+    get: function (c) { return c.STRATEGY === 'smart'; },
+    patch: function (on) { return { STRATEGY: on ? 'smart' : 'cap' }; }
+  }, '开启后按学习结果在省电/均衡/性能之间自动切换', true);
   c0.appendChild(el('p', 'seghint', '下面的开关用来微调它的脾气；关掉即固定按比例封顶。'));
 
   cfgSection(body, '智能 / 自适应');
@@ -2061,7 +2069,7 @@ function renderGlobalSettings(body) {
   cfgSwitch(g1, '辅助调速器', 'LIMITER', 0, '按需求频率 + 固定余量接管上限', true);
   cfgSwitch(g1, '在 APP 中启用', 'LIMITER_APPS', 0, '亮屏常态生效', true);
   cfgSwitch(g1, '在游戏中启用', 'LIMITER_GAMES', 0, '游戏内交还系统', true);
-  cfgSlider(g1, '采样方式', 'LIMITER_SAMPLE', 1, 3, 3, '', '1 perf / 2 stat / 3 自动', true);
+  cfgSlider(g1, '采样方式', 'LIMITER_SAMPLE', 1, 3, 3, '', '1 stat / 2 schedstat / 3 perf', true);
 
   cfgSection(body, '低电与夜间');
   var g3 = cfgCard(body);
@@ -2858,7 +2866,7 @@ var ADV_GROUPS = {
     advDef('LIMITER', '辅助调速器', '按需求频率 + 余量接管', 'switch'),
     advDef('LIMITER_APPS', '调速器·APP', '亮屏常态生效', 'switch'),
     advDef('LIMITER_GAMES', '调速器·游戏', '游戏内交还系统', 'switch'),
-    advDef('LIMITER_SAMPLE', '采样方式', '1 perf / 2 stat / 3 自动', 'num', { min: 1, max: 3 }),
+    advDef('LIMITER_SAMPLE', '采样方式', '1 stat / 2 schedstat / 3 perf', 'num', { min: 1, max: 3 }),
     advDef('BIG_MIN', '超大核最低频', '不关核，只压到最低', 'switch'),
     advDef('BIG_OFFLINE', '超大核离线', '常态关闭最高簇', 'switch'),
     advDef('CPU_MIN_LOCK', '下限锁到底', '各簇最低频', 'switch'),

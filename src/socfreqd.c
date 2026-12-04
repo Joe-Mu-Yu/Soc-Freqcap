@@ -5961,7 +5961,14 @@ static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *w
         if (saw_black) *saw_black = 1;
         continue;
       }
-      if (best && bn) snprintf(best, bn, "%s", cmd);
+      /* Kin 的判定：只看"唯一候选"。原来后来者覆盖前者（last wins），
+         上一个 App 的进程还活着时会被误当成前台，档位就挂错了 App。 */
+      if (!best || !best[0]) {
+        if (best && bn) snprintf(best, bn, "%s", cmd);
+      } else if (strcmp(best, cmd)) {
+        if (bn) best[0] = 0;            /* 出现第二个候选：判为不明确 */
+        return -1;
+      }
     }
     if (best && best[0]) return 0;
   }
@@ -6000,16 +6007,26 @@ static int fg_top_app_fast(char *out, size_t n) {
  * 当心跳。守护只读、不写；超过 TTL 没更新就认为服务被关了，回退原有探测。
  */
 #define FG_ACC_FILE "/data/user/0/com.mess1on.socfreqcap/files/fg_acc"
-#define FG_ACC_TTL_S 90
+/* Kin 的语义：推送只是"最近一次切换"，15 秒没更新就该让兜底接管。
+   90 秒会把"上一个 App"当成前台太久，分应用档位跟着错。 */
+#define FG_ACC_TTL_S 15
+/* Kin App 的无障碍服务把前台包名写在这里，App 不必常开。
+   /storage/emulated/0 走 FUSE，守护在 init 命名空间里可能读不到；
+   /data/media/0 是同一份数据的底层路径，root 一定能读。按顺序试。 */
+static const char *const FG_KIN_FILES[] = {
+  "/data/media/0/Android/Kin/topapp.txt",
+  "/storage/emulated/0/Android/Kin/topapp.txt",
+  "/sdcard/Android/Kin/topapp.txt",
+};
 static char g_fg_src[8] = "sys";
 
-static int fg_from_app(char *out, size_t n) {
-  if (!cfg.fg_acc) return -1;
+/* 读一个"推送文件"：mtime 在 15 秒内、内容合法才算数。 */
+static int fg_read_push(const char *path, char *out, size_t n) {
   struct stat st;
-  if (stat(FG_ACC_FILE, &st) != 0) return -1;
+  if (stat(path, &st) != 0) return -1;
   long now = (long)time(NULL);
   if (st.st_mtime <= 0 || now - (long)st.st_mtime > FG_ACC_TTL_S) return -1;
-  FILE *f = fopen(FG_ACC_FILE, "r");
+  FILE *f = fopen(path, "r");
   if (!f) return -1;
   char buf[128] = {0};
   size_t r = fread(buf, 1, sizeof buf - 1, f);
@@ -6017,9 +6034,24 @@ static int fg_from_app(char *out, size_t n) {
   if (!r) return -1;
   char *nl = strchr(buf, '\n');
   if (nl) *nl = 0;
+  for (char *c = buf; *c; c++) if (*c == '\r') *c = 0;
   if (!fg_valid_pkg(buf)) return -1;
+  if (fg_blacklisted(buf)) return -1;   /* 桌面/输入法不算前台 */
   snprintf(out, n, "%s", buf);
   return 0;
+}
+
+static int fg_from_app(char *out, size_t n) {
+  if (!cfg.fg_acc) return -1;
+  /* Kin 的推送优先：它是窗口切换的直接结果，比 cpuset 更接近"用户看到的界面" */
+  for (size_t i = 0; i < sizeof FG_KIN_FILES / sizeof *FG_KIN_FILES; i++) {
+    if (fg_read_push(FG_KIN_FILES[i], out, n) == 0) {
+      snprintf(g_fg_src, sizeof g_fg_src, "kin");
+      return 0;
+    }
+  }
+  if (fg_read_push(FG_ACC_FILE, out, n) == 0) return 0;
+  return -1;
 }
 
 /* 带节流的前台探测。语义与 foreground_pkg 相同：0 = 拿到包名，-1 = 没拿到。 */
@@ -6038,7 +6070,8 @@ static int foreground_pkg_throttled_ex(char *out, int force) {
     }
     if (c_ok) {
       snprintf(out, PKG_LEN, "%s", c_pkg);
-      snprintf(g_fg_src, sizeof g_fg_src, "acc");
+      /* fg_from_app 里已经把来源标成 kin 的，别在这里覆盖成 acc */
+      if (strcmp(g_fg_src, "kin")) snprintf(g_fg_src, sizeof g_fg_src, "acc");
       return 0;
     }
     snprintf(g_fg_src, sizeof g_fg_src, "sys");
