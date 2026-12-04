@@ -1039,21 +1039,21 @@ var DEMO = false;
 var confirmed = {};   /* 服务端已确认值，刷新时更新 */
 /* 结果待确认的批次：超时/断连时写请求可能已落盘也可能没有。
    在拿到终态前，不能发下一批（成对阈值也可能互相依赖）。 */
-var uncertain = null;
+var uncertain = null, reconciling = false;
 var confGen = 0;
 
 function refreshConf() {
   var my = ++confGen;
   return api('conf_get').then(function (t) {
-    if (my !== confGen) return store.conf;   /* 迟到的读回：丢弃 */
+    if (my !== confGen) return null;         /* 迟到的读回：明确 stale，不参与对账 */
     var fresh = parseKV(t);
-    /* confirmed 只能来自服务端：之前没初始化，缺键时 confConfirmed() 退回
-       store.conf，而 store.conf 可能已经被乐观改过 —— 撤销就会回到错的值。 */
-    for (var k in fresh) {
-      if (!(k in pending)) { confirmed[k] = fresh[k]; }
-    }
-    store.conf = fresh;
-    return store.conf;
+    /* confirmed 是服务端快照，不跳过 pending：界面显示 = confirmed + 草稿叠加，
+       否则"在用乐观值对账"的问题会一直在。 */
+    confirmed = fresh;
+    store.conf = {};
+    for (var k in confirmed) store.conf[k] = confirmed[k];
+    for (var dk in pending) store.conf[dk] = pending[dk];
+    return fresh;
   });
 }
 function refreshStatus() {
@@ -1111,21 +1111,25 @@ function confConfirmed(k) {
 }
 
 function reconcileUncertain() {
-  if (!uncertain) return Promise.resolve();
-  var want = uncertain.patch;
-  return refreshConf().then(function () {
+  if (!uncertain || reconciling) return Promise.resolve();
+  var batch = uncertain;
+  var want = batch.patch;
+  reconciling = true;
+  return refreshConf().then(function (snap) {
+    if (uncertain !== batch) return;          /* 批次已换：这次结果无关 */
+    if (!snap) return;                        /* stale 快照不能用来销账 */
     var all = true;
     Object.keys(want).forEach(function (k) {
-      if (String(store.conf[k]) !== String(want[k])) all = false;
+      if (String(snap[k]) !== String(want[k])) all = false;
     });
     if (all) {
       uncertain = null;
-      toast('已确认写入');
+      toast('已确认写入（当前配置匹配）');
       if (Object.keys(pending).length) flush();
     } else {
       toast('写入未确认，请稍后手动重查', { bad: true });
     }
-  }).catch(function () { /* 读也失败：保持待确认 */ });
+  }).catch(function () {}).then(function () { reconciling = false; });
 }
 
 function flush() {
@@ -1139,7 +1143,9 @@ function flush() {
   saving = true;
   var args = ['conf_set_many'];
   Object.keys(patch).forEach(function (k) { args.push(k + '=' + patch[k]); });
+  confGen++;                                  /* 写入代次推进：之前的读回一律作废 */
   api.apply(null, args).then(function () {
+    confGen++;                                /* 成功落盘也推进，挡住迟到读回 */
     /* 整批确认：即使同键有新草稿，服务端也已经落了这批值 */
     Object.keys(patch).forEach(function (k) { confirmed[k] = patch[k]; });
     Object.keys(patch).forEach(function (k) {
@@ -1538,6 +1544,7 @@ function applyScene(scene) {
   }
   renderAll();
 
+  if (uncertain) { toast('上一次写入待确认，请稍后重试', { bad: true }); return; }
   /* 先报成功、后写入：写失败时用户已经看到"已切到"，然后界面又跳回去。
      改成整批落盘并回读一致之后再提示。 */
   api('preset_apply', scene).then(function () {
@@ -3337,6 +3344,7 @@ function copyText(t) {
 }
 
 function resetAll() {
+  if (uncertain) { toast('上一次写入待确认，请稍后重试', { bad: true }); return; }
   openSheet('恢复默认', el('div', null,
     '会重置百分比、偏移、深睡、分应用档位与应用分类；游戏名单、词典、主题保留。'), [
     { label: '取消' },

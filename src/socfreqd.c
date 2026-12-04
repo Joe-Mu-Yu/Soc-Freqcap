@@ -7666,38 +7666,39 @@ enum lim_write_result { LIM_NO_WRITE, LIM_WRITE_OK, LIM_WRITE_FAILED };
 static void lim_observe(struct lim_owner *o, long before, long requested,
                         enum lim_write_result result, long readback) {
   if (!o) return;
-  if (result == LIM_WRITE_OK && before >= 0 && before != requested &&
-      readback == requested) {
-    if (!o->valid) {          /* 首次确认：记写前值 */
+
+  if (result == LIM_WRITE_OK) {
+    /* 只有"真实写入 + 回读等于请求值 + 写前值有效且不同"才算新建/续期。
+       回读不符或未知：这次写入没有形成可信所有权，作废旧会话。 */
+    if (before >= 0 && before != requested && readback == requested) {
+      if (!o->valid || !o->owned) o->base = before;   /* 新会话才取写前值 */
       o->valid = 1;
       o->owned = 1;
-      o->base = before;
-    } else {
-      o->owned = 1;           /* 后续只更新回读，不覆盖 base */
-    }
-    o->matched_nowrite = 0;
-    o->last_readback = readback;
-    return;
-  }
-  if (result == LIM_WRITE_FAILED) {
-    /* 拒写/夹值：不能新建所有权；旧记录只有在新鲜回读仍等于旧值时才保持 */
-    if (o->valid && readback >= 0 && readback == o->last_readback) {
-      o->owned = 1;
-    } else {
-      o->owned = 0;
-    }
-    return;
-  }
-  if (result == LIM_NO_WRITE) {
-    /* 值已经等于目标：记"匹配但未写"，不据此让路 */
-    if (o->valid && readback >= 0 && readback == o->last_readback) o->owned = 1;
-    else {
-      o->valid = 1;
-      o->owned = 0;
-      o->matched_nowrite = (readback == requested);
+      o->matched_nowrite = 0;
       o->last_readback = readback;
+    } else {
+      o->owned = 0;
     }
+    return;
   }
+
+  if (result == LIM_WRITE_FAILED) {
+    /* 保留旧所有权的前提：本来就持有、写前值与失败后回读都等于上次确认值。
+       不能把诊断记录升成 owner。 */
+    if (o->valid && o->owned &&
+        before >= 0 && before == o->last_readback &&
+        readback >= 0 && readback == o->last_readback) {
+      o->owned = 1;
+    } else {
+      o->owned = 0;
+    }
+    return;
+  }
+
+  /* LIM_NO_WRITE：值已等于目标，但没有发生写入。
+     只更新诊断位，绝不改 valid/base/last_readback，更不能取得所有权。 */
+  o->matched_nowrite = (o->valid && o->owned && readback >= 0 &&
+                        readback == o->last_readback) ? 1 : 0;
 }
 
 /* 巡检让路/恢复判断用：有记录、确认持有、当前读回仍等于上次确认值 */
@@ -7829,6 +7830,10 @@ static int lim_perf_open(void) {
     *(uint32_t *)(attr + 0) = 0;               /* PERF_TYPE_HARDWARE */
     *(uint32_t *)(attr + 4) = sizeof attr;     /* size */
     *(uint64_t *)(attr + 8) = 0;               /* PERF_COUNT_HW_CPU_CYCLES */
+    /* read_format = TOTAL_TIME_ENABLED | TOTAL_TIME_RUNNING（bit0|bit1）。
+       这样一次 read 能拿到 value/enabled/running 三个累计值，
+       用来判断采样覆盖（multiplex）是否可信。 */
+    *(uint64_t *)(attr + 32) = 0x3ULL;
     *(uint64_t *)(attr + 40) = (1ULL << 5) | (1ULL << 6);
     int fd = (int)syscall(SYS_perf_event_open, attr, -1, c, -1, 0);
     if (fd < 0) {
@@ -7846,8 +7851,14 @@ static int lim_perf_open(void) {
 }
 
 /* 读周期数（kHz 口径：周期/毫秒 ≈ kHz），按簇累加 */
+/* read_format 开了 ENABLED|RUNNING，单次读回 24 字节：
+   u64 value, u64 time_enabled, u64 time_running */
+struct perf_read3 { unsigned long long value, enabled, running; };
+
 static int lim_sample_perf(long *khz_out) {
   static unsigned long long prev[32];
+  static unsigned long long prev_en[32], prev_run[32];
+  static int have_prev[32];
   static long long prev_ns;
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -7855,19 +7866,39 @@ static int lim_sample_perf(long *khz_out) {
   long long dns = now - prev_ns;
   if (dns <= 0) return -1;
   for (int i = 0; i < MAX_POLICY; i++) khz_out[i] = 0;
+  int any = 0;
   for (int c = 0; c < 32; c++) {
     if (g_perf_fd[c] < 0) continue;
-    unsigned long long v = 0;
-    if (read(g_perf_fd[c], &v, sizeof v) != (ssize_t)sizeof v) continue;
-    unsigned long long d = v - prev[c];
-    prev[c] = v;
+    struct perf_read3 r;
+    memset(&r, 0, sizeof r);
+    ssize_t n = read(g_perf_fd[c], &r, sizeof r);
+    /* 短读/结构不符：这一窗该核作废，不用半截数据 */
+    if (n != (ssize_t)sizeof r) { have_prev[c] = 0; continue; }
+    if (!have_prev[c]) {                 /* 首样只建基线 */
+      prev[c] = r.value; prev_en[c] = r.enabled; prev_run[c] = r.running;
+      have_prev[c] = 1;
+      continue;
+    }
+    /* 先判倒退，再做差：倒过来减会下溢成天文数字 */
+    if (r.value < prev[c] || r.enabled < prev_en[c] || r.running < prev_run[c]) {
+      prev[c] = r.value; prev_en[c] = r.enabled; prev_run[c] = r.running;
+      continue;
+    }
+    unsigned long long dv = r.value - prev[c];
+    unsigned long long den = r.enabled - prev_en[c];
+    unsigned long long drun = r.running - prev_run[c];
+    prev[c] = r.value; prev_en[c] = r.enabled; prev_run[c] = r.running;
+    if (den == 0 || drun == 0) continue;   /* 本窗没跑过 */
     int i = lim_map_cpu(c);
     if (i < 0) continue;
-    /* 周期 / 毫秒 = kHz */
-    khz_out[i] += (long)((double)d * 1e6 / (double)dns);
+    /* 周期 / 毫秒 = kHz；覆盖不足（running/enabled 小）照样按实际运行时间算，
+       由上层决定要不要用这一窗。 */
+    double khz = (double)dv * 1e6 / (double)dns;
+    khz_out[i] += (long)khz;
+    any = 1;
   }
   prev_ns = now;
-  return 0;
+  return any ? 0 : -1;   /* 全是首样/坏窗：本窗不作决策 */
 }
 
 /* 关掉总开关时也要把节点交还：原来这里直接 return，
@@ -7947,6 +7978,7 @@ void limiter_tick(void) {
     else { if (lim_sample_stat(nb, nt)) return; }
   }
 
+  long long tick_ms = (long long)mono_ms();   /* 本拍采样边界，所有簇共用 */
   for (int i = 0; i < g_npol && i < MAX_POLICY; i++) {
     char path[256];
     snprintf(path, sizeof path, "%s/scaling_cur_freq", g_pol[i].dir);
@@ -7985,21 +8017,15 @@ void limiter_tick(void) {
       g_lim_probe = (pv && !strcmp(pv, "1")) ? 1 : 0;
     }
     if (g_lim_probe) {
-      /* 影子探针：字段口径按复查要求区分
-         - hw_khz / cur_khz / max_read_khz 都是 kHz（不重复除 1000）
-         - cap_calc_khz 是算出来的目标，不是节点读回，不能用来判"贴帽"
-         - dt_ms 是两拍间隔，首版只做到毫秒级 */
-      static long long last_probe_ms;
-      long long nowms = (long long)mono_ms();
-      long long dtms = last_probe_ms ? nowms - last_probe_ms : 0;
-      last_probe_ms = nowms;
-      log("WIN t_ms=%lld dt_ms=%lld policy=%d hw_khz=%ld max_read_khz=%ld cur_khz=%ld "
-          "cap_calc_khz=%ld load=%ld src=%d valid=1",
-          nowms, dtms, i,
-          g_pol[i].hw_max / 1000,
-          now_max / 1000,
-          cur / 1000,
-          cap_with_cat(&g_pol[i], g_pol[i].cap) / 1000,
+      /* 影子探针：频率一律输出 sysfs 原值，不做单位换算（避免"到底除没除 1000"的争议）；
+         cap_calc 是算出来的目标，不是节点读回；t_ms 是本拍采样边界，所有簇共用。 */
+      log("WIN t_ms=%lld policy=%d hw_raw=%ld max_read_raw=%ld cur_raw=%ld "
+          "cap_calc_raw=%ld load=%ld src=%d",
+          tick_ms, i,
+          g_pol[i].hw_max,
+          now_max,
+          cur,
+          cap_with_cat(&g_pol[i], g_pol[i].cap),
           load, g_lim_src);
     }
 
@@ -8118,8 +8144,13 @@ static void caps_patrol(int force) {
     long cur;
     snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
     cur = read_num(path);
-    /* 只有"确认由 limiter 写入、且当前回读仍等于上次确认值"的簇才让路 */
-    if (lim_on && lim_still_owns(&g_own_max[i], cur)) continue;
+    /* 确认由 limiter 写入、且当前回读仍等于上次确认值，才让路；
+       回读不符说明被外部改写，当场作废旧记录，后续重新接管取新的写前值。 */
+    if (lim_on) {
+      if (lim_still_owns(&g_own_max[i], cur)) continue;
+      g_own_max[i].owned = 0;
+      g_own_max[i].valid = 0;
+    }
     /* 每拍都喂一次高水位：厂商临时压低不会改它，真的放宽会抬上去。 */
     if (cur > 0) vendor_max_observe(&g_pol[i], cur);
     if (cur < 0) {
