@@ -1,0 +1,8 @@
+账本严格化收口、PSI/TH 成对校验、confirmed 来自服务端
+
+- journal_mode/journal_value/journal_restore 全部改用 journal_parse：
+  残缺行不再被当成 0006 权限；恢复遇到坏行整本保留不删
+- journal_add 首次建账本时 fsync 父目录，避免断电后目录项丢失
+- import_many 的批内最终值扩展到 PSI_GAIN/PSI_STEP、TH_MAX/TH_STEP
+  真机：PSI_STEP=8 PSI_GAIN=10 与 TH_STEP=8 TH_MAX=10 两种顺序均 OK 2
+- confirmed 只在 refreshConf 里由 conf_get 更新，不再退回界面乐观值

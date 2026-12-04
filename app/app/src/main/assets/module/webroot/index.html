@@ -1036,8 +1036,18 @@ var store = {
 };
 var DEMO = false;
 
+var confirmed = {};   /* 服务端已确认值，刷新时更新 */
 function refreshConf() {
-  return api('conf_get').then(function (t) { store.conf = parseKV(t); return store.conf; });
+  return api('conf_get').then(function (t) {
+    var fresh = parseKV(t);
+    /* confirmed 只能来自服务端：之前没初始化，缺键时 confConfirmed() 退回
+       store.conf，而 store.conf 可能已经被乐观改过 —— 撤销就会回到错的值。 */
+    for (var k in fresh) {
+      if (!(k in pending)) { confirmed[k] = fresh[k]; }
+    }
+    store.conf = fresh;
+    return store.conf;
+  });
 }
 function refreshStatus() {
   return api('status').then(function (t) {
@@ -1089,7 +1099,6 @@ function commit(patch, opts) {
 
 /* 服务端已确认的值。之前把"发批时的乐观值"当原值，
    连点两次都失败时会把界面回滚到第一次的值（65），而不是服务端的 55。 */
-var confirmed = {};
 function confConfirmed(k) {
   return (k in confirmed) ? confirmed[k] : store.conf[k];
 }

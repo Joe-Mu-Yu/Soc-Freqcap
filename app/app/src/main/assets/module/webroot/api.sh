@@ -482,22 +482,22 @@ cfg_set() {
     fi
     # 0 = 关；非 0 时必须至少能凑出一整档，否则界面上填 5、实际一档 10。
     if [ "$_k" = PSI_GAIN ] && [ "$_v" -gt 0 ]; then
-      _st=$(conf_read PSI_STEP)
+      _st=${PSI_STEP_FINAL:-$(conf_read PSI_STEP)}
       case "$_st" in ''|*[!0-9]*) _st=5 ;; esac
       [ "$_v" -ge "$_st" ] || die "PSI_ORDER"
     fi
     if [ "$_k" = PSI_STEP ]; then
-      _g=$(conf_read PSI_GAIN)
+      _g=${PSI_GAIN_FINAL:-$(conf_read PSI_GAIN)}
       case "$_g" in ''|*[!0-9]*) _g=10 ;; esac
       { [ "$_g" -eq 0 ] || [ "$_v" -le "$_g" ]; } || die "PSI_ORDER"
     fi
     if [ "$_k" = TH_MAX ] && [ "$_v" -gt 0 ]; then
-      _ts=$(conf_read TH_STEP)
+      _ts=${TH_STEP_FINAL:-$(conf_read TH_STEP)}
       case "$_ts" in ''|*[!0-9]*) _ts=5 ;; esac
       [ "$_v" -ge "$_ts" ] || die "TH_ORDER"
     fi
     if [ "$_k" = TH_STEP ]; then
-      _tm=$(conf_read TH_MAX)
+      _tm=${TH_MAX_FINAL:-$(conf_read TH_MAX)}
       case "$_tm" in ''|*[!0-9]*) _tm=25 ;; esac
       { [ "$_tm" -eq 0 ] || [ "$_v" -le "$_tm" ]; } || die "TH_ORDER"
     fi
@@ -529,15 +529,20 @@ cmd_conf_import_many() {
   # 成对阈值按"本批最终值"校验：逐键看临时文件时，结果会随参数顺序变化
   # （preset_apply 先写 TH_HIGH，就会拿旧的 TH_LOW 比较，直接 E/TH_ORDER）。
   TH_HIGH_FINAL= TH_LOW_FINAL= BATT_CRIT_FINAL= BATT_LOW_FINAL=
+  PSI_GAIN_FINAL= PSI_STEP_FINAL= TH_MAX_FINAL= TH_STEP_FINAL=
   for _kv in "$@"; do
     case "$_kv" in
       TH_HIGH=*)   TH_HIGH_FINAL=${_kv#*=} ;;
       TH_LOW=*)    TH_LOW_FINAL=${_kv#*=} ;;
       BATT_CRIT=*) BATT_CRIT_FINAL=${_kv#*=} ;;
       BATT_LOW=*)  BATT_LOW_FINAL=${_kv#*=} ;;
+      PSI_GAIN=*)  PSI_GAIN_FINAL=${_kv#*=} ;;
+      PSI_STEP=*)  PSI_STEP_FINAL=${_kv#*=} ;;
+      TH_MAX=*)    TH_MAX_FINAL=${_kv#*=} ;;
+      TH_STEP=*)   TH_STEP_FINAL=${_kv#*=} ;;
     esac
   done
-  export TH_HIGH_FINAL TH_LOW_FINAL BATT_CRIT_FINAL BATT_LOW_FINAL
+  export TH_HIGH_FINAL TH_LOW_FINAL BATT_CRIT_FINAL BATT_LOW_FINAL PSI_GAIN_FINAL PSI_STEP_FINAL TH_MAX_FINAL TH_STEP_FINAL
   _tmp="$CONF.import.$$"
   cp -f "$CONF" "$_tmp" 2>/dev/null || die "WRITE" 5
   _orig="$CONF"

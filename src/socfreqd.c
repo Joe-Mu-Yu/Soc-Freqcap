@@ -797,13 +797,13 @@ static int journal_mode(const char *file, const char *node) {
   if (!f) return -1;
   char line[512], p[512];
   long v;
-  unsigned m;
+  int m;
   int ret = -1;
-  while (fgets(line, sizeof line, f))
-    if (sscanf(line, "%511s %ld %o", p, &v, &m) == 3 && !strcmp(p, node)) {
-      ret = (int)m;
-      break;
-    }
+  while (fgets(line, sizeof line, f)) {
+    /* 和 journal_has 用同一套严格解析：残缺行里的"半个权限"不能被当成 0006 */
+    if (!journal_parse(line, p, sizeof p, &v, &m)) continue;
+    if (!strcmp(p, node)) { ret = m; break; }
+  }
   fclose(f);
   return ret;
 }
@@ -814,14 +814,12 @@ static int journal_value(const char *file, const char *node, long *out) {
   if (!f) return 0;
   char line[512], p[512];
   long v;
-  unsigned m;
+  int m;
   int ret = 0;
-  while (fgets(line, sizeof line, f))
-    if (sscanf(line, "%511s %ld %o", p, &v, &m) == 3 && !strcmp(p, node)) {
-      *out = v;
-      ret = 1;
-      break;
-    }
+  while (fgets(line, sizeof line, f)) {
+    if (!journal_parse(line, p, sizeof p, &v, &m)) continue;
+    if (!strcmp(p, node)) { *out = v; ret = 1; break; }
+  }
   fclose(f);
   return ret;
 }
@@ -829,6 +827,7 @@ static int journal_value(const char *file, const char *node, long *out) {
 /* 记账返回 0 成功 / -1 失败。打开、写入、刷盘、关闭任一步失败都算失败——
    之前这些返回值全被丢弃，账本没写进去也照改节点，暂停时就还原不回去了。 */
 static int journal_add(const char *file, const char *node, long val, int mode) {
+  int existed = (access(file, F_OK) == 0);
   FILE *f = fopen(file, "a");
   if (!f) return -1;
   int ok = 1;
@@ -836,6 +835,23 @@ static int journal_add(const char *file, const char *node, long val, int mode) {
   if (ok && fflush(f)) ok = 0;
   if (ok && fsync(fileno(f))) ok = 0;
   if (fclose(f)) ok = 0;
+  /* 第一次建账本时，文件内容 fsync 了但目录项还可能在页缓存里：
+     断电后账本"不存在"，原值就丢了。补一次父目录同步。 */
+  if (ok && !existed) {
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s", file);
+    char *slash = strrchr(dir, '/');
+    if (slash) {
+      *slash = 0;
+      int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+      if (dfd >= 0) {
+        if (fsync(dfd)) ok = 0;
+        close(dfd);
+      } else {
+        ok = 0;
+      }
+    }
+  }
   return ok ? 0 : -1;
 }
 
@@ -862,12 +878,14 @@ static int journal_restore(const char *file) {
   if (!f) return -1;
   char line[512], node[512];
   long val;
-  int mode, failed = 0, count = 0, clamped = 0, skipped = 0;
+  int mode, failed = 0, count = 0, clamped = 0, skipped = 0, bad = 0;
   /* 先还 max/普通节点，最后再还 min：内核要求 min <= max */
   for (int pass = 0; pass < 2; pass++) {
     rewind(f);
     while (fgets(line, sizeof line, f)) {
-      if (sscanf(line, "%511s %ld %o", node, &val, &mode) != 3) continue;
+      /* 坏行（残行/垃圾尾）不能当成"没有这一条"：账本里出现无法解析的记录，
+         说明它本身不可信，保留整本账，等人工或下次完整恢复。 */
+      if (!journal_parse(line, node, sizeof node, &val, &mode)) { bad = 1; continue; }
       int is_min = strstr(node, "/scaling_min_freq") ||
                    strstr(node, "/min_freq");
       if ((pass == 1) != !!is_min) continue;
@@ -891,6 +909,10 @@ static int journal_restore(const char *file) {
     }
   }
   fclose(f);
+  if (bad) {
+    log("WARN 账本里有无法解析的记录，整本保留不删");
+    failed = 1;
+  }
   if (failed) {
     log("WARN 恢复未完成（%d 节点），保留快照下次重试", count);
     return -1;
