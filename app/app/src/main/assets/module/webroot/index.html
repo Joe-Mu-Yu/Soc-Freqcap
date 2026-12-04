@@ -65,9 +65,9 @@ html{ -webkit-text-size-adjust:100%; }
 body{
   background-color:var(--bg);
   background-image:
-    radial-gradient(900px 620px at 16% 20%, rgba(147,197,253,.55), transparent 62%),
+    radial-gradient(900px 620px at 16% 6%, rgba(147,197,253,.55), transparent 62%),
     radial-gradient(720px 520px at 94% 78%, rgba(196,181,253,.45), transparent 62%),
-    linear-gradient(180deg, rgba(240,245,255,.45), rgba(247,247,249,0) 30%);
+    linear-gradient(180deg, rgba(240,245,255,.92), rgba(247,247,249,0) 42%);
   background-attachment:fixed;
   color:var(--text);
   font-family:system-ui,-apple-system,"MiSans","HarmonyOS Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif;
@@ -131,7 +131,7 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 [data-theme="dark"] body{
   background-color:#000;
   background-image:
-    radial-gradient(900px 620px at 16% 20%, rgba(37,99,235,.38), transparent 62%),
+    radial-gradient(900px 620px at 16% 6%, rgba(37,99,235,.38), transparent 62%),
     radial-gradient(720px 520px at 94% 78%, rgba(168,85,247,.30), transparent 62%),
     linear-gradient(180deg, rgba(11,17,32,.92), rgba(0,0,0,0) 42%);
 }
@@ -485,8 +485,7 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 /* APK 内嵌：原生顶栏与原生玻璃底栏接管，WebUI 隐藏自己的标题与 tabbar */
 [data-embed="app"] .appbar{ display:none; }
 [data-embed="app"] .tabbar{ display:none; }
-[data-embed="app"] main{ padding-top:0; padding-bottom:110px; }
-[data-embed="app"] .pillrow{ margin-top:0; }
+[data-embed="app"] main{ padding-top:var(--sf-top, 96px); padding-bottom:110px; }
 [data-embed="app"][data-theme="light"]{ --bg:#E9EDF3; }
 [data-embed="app"] #uninstallBtn{ display:none; }
 

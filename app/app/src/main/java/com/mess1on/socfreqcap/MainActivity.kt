@@ -581,30 +581,43 @@ private fun AppScreen(
     onAction: (Action) -> Unit
 ) {
     val backdrop = rememberLayerBackdrop()
-    val topBarHeight = 86.dp
+    /* 顶栏是 wrap_content，写死 86dp 会小于实际高度，栏就压到内容上。
+       这里用实测高度：栏多高，内容就从多高开始。 */
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var topBarHeight by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(86.dp)
+    }
     val tabBarSpace = 96.dp
     Box(Modifier.fillMaxSize().background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))) {
         // 采样层只放静态背景：WebView 每帧变化，放进来会让 layer 每帧重录、玻璃闪烁。
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-            /* 这里原来画渐变色块 + 蓝色光斑。WebView 是不透明的，这层只在
-               「顶栏 + 顶栏与内容之间的空隙」里露脸——露出来就是一条蓝带。
-               换成页面同款纯色，透过去看就是一片底色，不再有异物感。 */
-            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                drawRect(Miuix.bg(dark))
-            }
+            DecorativeBackground(dark)
         }
         // 内容层不参与采样；上下留出原生顶栏与底栏的位置
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .padding(top = topBarHeight, bottom = tabBarSpace)
+                .padding(top = 0.dp, bottom = tabBarSpace)
         ) {
             if (webView != null) {
                 AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
             }
         }
-        TopBar(state, dark, backdrop, onAction)
+        TopBar(
+            state, dark, backdrop, onAction,
+            modifier = Modifier.onSizeChanged {
+                val dp = with(density) { it.height.toDp() }
+                if (dp != topBarHeight) {
+                    topBarHeight = dp
+                    /* 网页顶部留白由页面自己画：这样顶栏是压在页面内容上的，
+                       玻璃后面透的是页面底色/渐变，不会出现一条纯背景色的断带。 */
+                    webView?.evaluateJavascript(
+                        "document.documentElement.style.setProperty('--sf-top','" + dp.value + "px')",
+                        null
+                    )
+                }
+            }
+        )
         GlassTabBar(
             backdrop = backdrop,
             dark = dark,
