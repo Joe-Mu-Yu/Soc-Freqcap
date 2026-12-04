@@ -2267,6 +2267,9 @@ function loadCat() {
     appData.cat = parseKV(t);
     var m = {};
     String(t || '').split('\n').forEach(function (line) {
+      /* 行尾带 \r（Windows 换行）：不剥掉的话包名会多一个不可见字符，
+         查表永远命中不了，界面就全显示"默认"。 */
+      line = String(line).replace(/\r$/, '').trim();
       var mm = line.match(/^(video|social|reading|game)=(.+)$/);
       if (mm) m[mm[2].trim()] = mm[1];
     });
