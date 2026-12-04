@@ -1,5 +1,0 @@
-我的页加回赞助入口（关于上方）
-
-- 维护 与 关于 之间新增「赞助 / 赞助作者」行
-- 弹层竖排两张码：reward-wechat.jpg（微信赞赏码）、reward-alipay.png（支付宝）
-- 图片用相对路径，App（appassets）与管理器 WebUI 都能读到
