@@ -1,6 +1,0 @@
-弹层重做 + 我的页入口补绑；定位到改动不生效的真因
-
-- openSheet 改为自建 fixed 层（不再复用会塌陷的 #sheetWrap）；旧容器从 DOM 移除
-- bindMeRows：全站扫 .row 按文字绑事件，MutationObserver 补绑渲染后的行
-- 真因：App 其实加载的是 /data/adb/modules/soc_freqcap/webroot/index.html，
-  只重编 APK 不 push 模块目录，改动永远不会生效。本轮已直接 push 验证

@@ -1,0 +1,7 @@
+导出/导入/恢复默认/日志改为整页，带返回
+
+- openAdv 支持 parent 参数，返回按钮和系统返回键都回到来源页（我的）
+- 新增 renderExportPage / renderImportPage / renderResetPage / renderLogsPage
+- exportConf/importConf/resetAll/showLogs 改为 openAdv('...', false, 'me')
+
+待解决：文本区高度仍被压成一行（height:50vh 不生效），下一步查 WebView 视口或缓存

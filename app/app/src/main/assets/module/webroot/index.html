@@ -1604,6 +1604,10 @@ var FUNC_ICONS = {
 var ADV_ENTRIES = [
   { id: 'capstrategy', label: '限频策略', hint: '强度、游戏、熄屏、核心控制' },
   { id: 'suppress', label: '动态封顶', hint: '按负载自动压低天花板' },
+  { id: 'export', label: '导出配置', hint: '生成 socfreq.conf 副本' },
+  { id: 'import', label: '导入配置', hint: '从文本粘贴键值' },
+  { id: 'reset', label: '恢复默认', hint: '重置百分比与分类' },
+  { id: 'logs', label: '诊断日志', hint: '守护 / 深睡 / 安装日志' },
   { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
   { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
   { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
@@ -1931,6 +1935,117 @@ function renderSuppress(body) {
   c3.appendChild(el('p', 'seghint',
     '动态封顶只压上限、不抬下限；它和「性能强度」里的固定百分比是两个层次：' +
     '固定百分比是基准，动态封顶在此基础上按负载再乘系数。'));
+}
+
+
+/* ── 工具页：导出 / 导入 / 恢复默认 / 日志 ──
+   全部走 openAdv 的二级页，不再用底部弹层（那套在 WebView 里渲染不出来）。 */
+
+function toolTitle(body, text) {
+  var t = el('div', 'secttl', text);
+  body.appendChild(t);
+}
+
+function renderExportPage(body) {
+  toolTitle(body, '导出配置');
+  var c = el('div');
+  c.style.cssText = 'background:var(--surface,#fff);border-radius:16px;padding:14px;' +
+    'box-shadow:0 1px 3px rgba(0,0,0,.06)';
+  body.appendChild(c);
+  var pre = el('div', 'logbox', '读取中…');
+  /* 显式高度：只给 max-height 时，卡片里的 pre 会被压成一行 */
+  pre.style.cssText = 'height:50vh;max-height:50vh;overflow:auto;display:block;margin:0;' +
+    'white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,monospace;font-size:12px;' +
+    'line-height:1.6;background:#f7f7f9;color:#111;border-radius:12px;padding:12px;box-sizing:border-box'
+  c.appendChild(pre);
+  var row = el('div');
+  row.style.cssText = 'display:flex;gap:10px;margin-top:12px';
+  var cp = el('button', 'btn primary', '复制全部');
+  cp.type = 'button';
+  cp.onclick = function () { copyText(pre.textContent || ''); };
+  var back = el('button', 'btn ghost', '返回');
+  back.type = 'button';
+  back.onclick = function () { go(route.advParent || 'tune', { replace: true }); };
+  row.appendChild(cp); row.appendChild(back);
+  c.appendChild(row);
+  api('conf_get').then(function (t) {
+    pre.textContent = t || '（空）';
+    pre.scrollTop = 0;
+  }).catch(function (e) { pre.textContent = humanize(e); });
+}
+
+function renderImportPage(body) {
+  toolTitle(body, '导入配置');
+  var c = el('div');
+  c.style.cssText = 'background:var(--surface,#fff);border-radius:16px;padding:14px;' +
+    'box-shadow:0 1px 3px rgba(0,0,0,.06)';
+  body.appendChild(c);
+  var ta = el('textarea');
+  ta.style.cssText = 'width:100%;height:40vh;padding:12px;border-radius:12px;' +
+    'border:1px solid var(--line);background:var(--surface-2);color:var(--text-1);' +
+    'font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;box-sizing:border-box';
+  ta.placeholder = 'KEY=VALUE，一行一个';
+  c.appendChild(ta);
+  var row = el('div');
+  row.style.cssText = 'display:flex;gap:10px;margin-top:12px';
+  var ok = el('button', 'btn primary', '导入');
+  ok.type = 'button';
+  ok.onclick = function () {
+    var lines = String(ta.value || '').split('\n').map(function (x) { return x.trim(); })
+      .filter(function (x) { return x && x.indexOf('=') > 0 && x.charAt(0) !== '#'; });
+    if (!lines.length) return toast('没有可导入的行', { bad: true });
+    api.apply(null, ['conf_import_many'].concat(lines)).then(function () {
+      toast('已导入 ' + lines.length + ' 项');
+      return refreshConf().then(renderAll);
+    }).catch(function (e) { toast(humanize(e), { bad: true }); });
+  };
+  var back = el('button', 'btn ghost', '返回');
+  back.type = 'button';
+  back.onclick = function () { go(route.advParent || 'tune', { replace: true }); };
+  row.appendChild(ok); row.appendChild(back);
+  c.appendChild(row);
+}
+
+function renderResetPage(body) {
+  toolTitle(body, '恢复默认');
+  var c = el('div');
+  c.style.cssText = 'background:var(--surface,#fff);border-radius:16px;padding:14px;' +
+    'box-shadow:0 1px 3px rgba(0,0,0,.06)';
+  body.appendChild(c);
+  c.appendChild(el('p', 'seghint',
+    '会重置百分比、偏移、深睡、分应用档位与应用分类；游戏名单、词典、主题保留。'));
+  var row = el('div');
+  row.style.cssText = 'display:flex;gap:10px;margin-top:14px';
+  var go2 = el('button', 'btn danger', '确认恢复');
+  go2.type = 'button';
+  go2.onclick = function () {
+    api('reset_all').then(function () {
+      toast('已恢复默认');
+      return Promise.all([refreshConf(), refreshStatus()]).then(renderAll);
+    }).catch(function (e) { toast(humanize(e), { bad: true }); });
+  };
+  var back = el('button', 'btn ghost', '返回');
+  back.type = 'button';
+  back.onclick = function () { go(route.advParent || 'tune', { replace: true }); };
+  row.appendChild(go2); row.appendChild(back);
+  c.appendChild(row);
+}
+
+function renderLogsPage(body) {
+  toolTitle(body, '诊断日志');
+  var c = el('div');
+  c.style.cssText = 'background:var(--surface,#fff);border-radius:16px;padding:14px;' +
+    'box-shadow:0 1px 3px rgba(0,0,0,.06)';
+  body.appendChild(c);
+  var pre = el('div', 'logbox', '读取中…');
+  pre.style.cssText = 'height:56vh;max-height:56vh;overflow:auto;display:block;margin:0;' +
+    'white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,monospace;font-size:12px;' +
+    'line-height:1.6;background:#f7f7f9;color:#111;border-radius:12px;padding:12px;box-sizing:border-box'
+  c.appendChild(pre);
+  api('logs', 'all', 200).then(function (t) {
+    pre.textContent = t || '（没有日志）';
+    pre.scrollTop = pre.scrollHeight;
+  }).catch(function (e) { pre.textContent = humanize(e); });
 }
 
 function renderCapStrategy(body) {
@@ -2795,8 +2910,8 @@ function renderAdvGroup(id) {
 
   var back = el('button', 'btn ghost sm backbtn');
   back.type = 'button';
-  back.textContent = '‹ 返回功能';
-  back.onclick = function () { go('tune', { replace: true }); };
+  back.textContent = '‹ 返回';
+  back.onclick = function () { go(route.advParent || 'tune', { replace: true }); };
   body.appendChild(back);
 
   if (id === 'fsm') { renderSmartStrategy(body); return; }
@@ -2804,6 +2919,10 @@ function renderAdvGroup(id) {
   if (id === 'global') { renderGlobalSettings(body); return; }
   if (id === 'capstrategy') { renderCapStrategy(body); return; }
   if (id === 'suppress') { renderSuppress(body); return; }
+  if (id === 'export') { renderExportPage(body); return; }
+  if (id === 'import') { renderImportPage(body); return; }
+  if (id === 'reset') { renderResetPage(body); return; }
+  if (id === 'logs') { renderLogsPage(body); return; }
 
   var swKeys = id === 'sleep' ? ['bg'] : [];
   if (swKeys.length) {
@@ -2921,8 +3040,11 @@ window.sfBack = function () {
     /* 用 DOM 判断更稳：二级页都带 .sub 类（#p-adv），
        光看 route.tab 会漏掉从卡片进入后再切分组的情况。 */
     var on = document.querySelector('.page.on');
-    if (on && on.classList && on.classList.contains('sub')) { go('tune', { replace: true }); return true; }
-    if (route && route.tab === 'adv') { go('tune', { replace: true }); return true; }
+    if (on && on.classList && on.classList.contains('sub')) {
+      go(route.advParent || 'tune', { replace: true });
+      return true;
+    }
+    if (route && route.tab === 'adv') { go(route.advParent || 'tune', { replace: true }); return true; }
   } catch (e) {}
   return false;
 };
@@ -2957,8 +3079,9 @@ function go(tab, opts) {
   window.scrollTo(0, 0);
 }
 
-function openAdv(id, replace) {
+function openAdv(id, replace, parent) {
   route.adv = id;
+  route.advParent = parent || 'tune';
   renderAdvGroup(id);
   var sec = $('#p-adv');
   var label = '高级';
@@ -2989,14 +3112,7 @@ window.__sfBack = function () {
 };
 
 /* ── 日志 / 导出 / 导入 / 维护 ──────────────────────────── */
-function showLogs() {
-  var pre = el('pre', 'logbox', '读取中…');
-  openSheet('诊断日志', pre, [{ label: '关闭' }]);
-  api('logs', 'all', 200).then(function (t) {
-    pre.textContent = t || '（没有日志）';
-    pre.scrollTop = pre.scrollHeight;
-  }).catch(function (e) { pre.textContent = humanize(e); });
-}
+function showLogs() { openAdv('logs', false, 'me'); }
 
 /* 独立的全屏文本面板：不依赖 .sheet 那套布局（它的高度会塌成一条，
    导出配置只看到"复制/关闭"就是这个原因）。自己铺满、自己滚动。 */
@@ -3012,13 +3128,10 @@ function showTextPanel(title, text) {
   ]);
 }
 
-function exportConf() {
-  api('conf_get').then(function (t) {
-    showTextPanel('导出配置', t);
-  }).catch(function (e) { toast(humanize(e), { bad: true }); });
-}
+function exportConf() { openAdv('export', false, 'me'); }
 
-function importConf() {
+function importConf() { openAdv('import', false, 'me'); return;
+
   var ta = el('textarea');
   ta.style.cssText = 'width:100%;height:38vh;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);font-family:ui-monospace,monospace;font-size:12px;line-height:1.6';
   ta.placeholder = 'KEY=VALUE，一行一个';
@@ -3084,19 +3197,7 @@ function copyText(t) {
   } catch (e) { toast('复制失败，请手动选择', { bad: true }); }
 }
 
-function resetAll() {
-  openSheet('恢复默认', el('div', null, '会重置百分比、偏移、深睡、分应用档位与应用分类；游戏名单、词典、主题保留。'), [
-    { label: '取消', cls: 'ghost' },
-    {
-      label: '恢复', cls: 'danger', run: function () {
-        api('reset_all').then(function () {
-          toast('已恢复默认');
-          return Promise.all([refreshConf(), refreshStatus()]).then(renderAll);
-        }).catch(function (e) { toast(humanize(e), { bad: true }); });
-      }
-    }
-  ]);
-}
+function resetAll() { openAdv('reset', false, 'me'); }
 
 function uninstallModule() {
   openSheet('卸载模块', el('div', null, '会先停止守护、按账本还原所有被改过的节点，再删除模块目录与本 App。卸载后需重新刷入才能限频。'), [
