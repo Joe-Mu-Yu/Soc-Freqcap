@@ -776,6 +776,33 @@ static int journal_parse(const char *line, char *node, size_t nn, long *v, int *
   return 1;
 }
 
+/* 三态查询：坏行不能当成"没记过账"，否则 write_journaled 会拿当前值
+   （可能已经是模块压过的值）冒充原值重新记账。 */
+#define J_BAD     (-1)
+#define J_MISSING 0
+#define J_FOUND   1
+
+static int journal_lookup(const char *file, const char *node, long *val, int *mode) {
+  FILE *f = fopen(file, "r");
+  if (!f) return J_MISSING;          /* 文件不存在 = 确实没记过 */
+  char line[512], p[512];
+  long v;
+  int m;
+  int bad = 0, found = 0;
+  while (fgets(line, sizeof line, f)) {
+    if (!journal_parse(line, p, sizeof p, &v, &m)) { bad = 1; continue; }
+    if (!strcmp(p, node)) {
+      if (val) *val = v;
+      if (mode) *mode = m;
+      found = 1;
+      break;
+    }
+  }
+  fclose(f);
+  if (found) return J_FOUND;
+  return bad ? J_BAD : J_MISSING;
+}
+
 static int journal_has(const char *file, const char *node) {
   FILE *f = fopen(file, "r");
   if (!f) return 0;
@@ -858,7 +885,14 @@ static int journal_add(const char *file, const char *node, long val, int mode) {
 /* 数值节点写入：先记账原值+权限，再写。val<0 表示只记不改 */
 static int write_journaled(const char *file, const char *node, long val) {
   if (access(node, F_OK)) return -1;
-  if (!journal_has(file, node)) {
+  int st = journal_lookup(file, node, NULL, NULL);
+  if (st == J_BAD) {
+    /* 账本里已有无法解析的记录：此刻再记一条会把坏尾粘住，
+       而且分不清这条是"没记过"还是"记坏了"。整本保留，本次不写。 */
+    log("WARN 账本存在坏记录，跳过写 %s", node);
+    return -1;
+  }
+  if (st == J_MISSING) {
     long orig = read_num(node);
     if (orig < 0) return -1;
     /* 账本没落盘就不要动节点：宁可这次不生效，也不能留下还原不了的改动 */
