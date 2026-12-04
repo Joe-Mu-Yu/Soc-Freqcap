@@ -1491,10 +1491,18 @@ function applyScene(scene) {
     if (gv != null) store.conf.GPU_PCT = gv;
   }
   renderAll();
-  toast(scene === 'sav' ? '已切到省电' : '已切到均衡');
 
-  api('preset_apply', scene).catch(function (e) {
-    console.log('[scene] preset_apply 失败：' + ((e && e.message) || e));
+  /* 先报成功、后写入：写失败时用户已经看到"已切到"，然后界面又跳回去。
+     改成整批落盘并回读一致之后再提示。 */
+  api('preset_apply', scene).then(function () {
+    return refreshConf();
+  }).then(function () {
+    toast(scene === 'sav' ? '已切到省电' : '已切到均衡');
+    renderAll();
+  }).catch(function (e) {
+    return refreshConf().then(renderAll).then(function () {
+      toast(humanize(e), { bad: true });
+    });
   }).then(function () {
     // preset_apply 固定关主动温控；省电档按场景语义再打开
     /* 场景要同时改核心的压制风格：只改预设的话，选"均衡"而 SUP_STYLE 还是 sav，
@@ -2088,7 +2096,7 @@ function renderGlobalSettings(body) {
   cfgSlider(g3, '极低电阈值', 'BATT_CRIT', 1, 20, 10, '%', '低于此值进入极低电保护', true);
   cfgSlider(g3, '极低电降档', 'BATT_CRIT_CUT', 0, 30, 10, '%', '极低电时额外收紧', true);
   cfgSwitch(g3, '夜间安静', 'QUIET_NIGHT', 1, '夜间拉长巡检，减少唤醒', true);
-  cfgSlider(g3, '夜间巡检间隔', 'QUIET_NIGHT_S', 10, 3600, 300, ' s', '夜间多久巡检一次', true);
+  cfgSlider(g3, '夜间巡检间隔', 'QUIET_NIGHT_S', 60, 1800, 300, ' s', '夜间多久巡检一次', true);
   cfgSlider(g3, '夜间开始', 'QUIET_NIGHT_START', 0, 23, 0, ' 时', '几点进入夜间', true);
   cfgSlider(g3, '夜间结束', 'QUIET_NIGHT_END', 0, 23, 7, ' 时', '几点退出夜间', true);
 
@@ -2913,7 +2921,7 @@ var ADV_GROUPS = {
     advDef('FSM_LEARN_RATE', '学习强度', '千分比，100 = 10%', 'num', { min: 10, max: 1000 }, 100),
     advDef('FSM_ALPHA', '电池偏置', '往省电推的力度', 'num', { min: 0, max: 1000 }, 0),
     advDef('QUIET_NIGHT', '夜间安静', '夜间拉长巡检', 'switch', {}, 1),
-    advDef('QUIET_NIGHT_S', '夜间巡检间隔', '秒', 'num', { min: 10, max: 3600 }, 60),
+    advDef('QUIET_NIGHT_S', '夜间巡检间隔', '秒', 'num', { min: 60, max: 1800 }, 300),
     advDef('BATT_LOW', '低电阈值', '%', 'num', { min: 1, max: 100 }, 15),
     advDef('BATT_LOW_CUT', '低电降档', '%', 'num', { min: 0, max: 100 }, 30)
   ],
@@ -2949,7 +2957,7 @@ var ADV_GROUPS = {
     advDef('SOFF_INTERVAL', '熄屏巡检', '秒', 'num', { min: 2, max: 600 }),
     advDef('IDLE_INTERVAL', '静置巡检', '秒', 'num', { min: 2, max: 600 }),
     advDef('QUIET_NIGHT', '夜间静默', '夜间拉长巡检', 'switch'),
-    advDef('QUIET_NIGHT_S', '夜间巡检', '秒', 'num', { min: 10, max: 3600 }),
+    advDef('QUIET_NIGHT_S', '夜间巡检', '秒', 'num', { min: 60, max: 1800 }, 300),
     advDef('GAME_DND', '游戏免打扰', '进入游戏切仅优先', 'switch'),
     advDef('GAME_CPUSET_FIX', '游戏 cpuset 修正', '修正游戏进程分组', 'switch')
   ],
@@ -3359,20 +3367,28 @@ function applyTrans(on) {
 }
 
 /* ── 轮询 ───────────────────────────────────────────────── */
+var pollBusy = false;
 function pollStatus() {
-  if (document.hidden) return;
+  if (document.hidden || pollBusy) return;   /* 单飞：上一轮没回来就跳过这一拍 */
+  pollBusy = true;
   refreshStatus().then(function () {
     renderStatus();
     renderMeter();
     renderPolicy();
     renderDevice();
     if (route.tab === 'monitor') renderMonitor();
-  }).catch(function () {});
+  }).catch(function () {}).then(function () { pollBusy = false; });
 }
 
+var coresBusy = false, lastCores = '';
 function pollLive() {
-  if (document.hidden) return;
+  if (document.hidden || coresBusy) return;
+  /* 只有用到实时频率的页面才发这条命令（每条都要过一次 root） */
+  if (route.tab !== 'home' && route.tab !== 'monitor') return;
+  coresBusy = true;
   api('cores').then(function (t) {
+    if (t === lastCores) return;      /* 没变化就不重绘 */
+    lastCores = t;
     var s = parseKV(t);
     var max = 0;
     for (var k in s) {
@@ -3383,7 +3399,7 @@ function pollLive() {
     }
     liveHz = max;
     renderMeter();
-  }).catch(function () {});
+  }).catch(function () {}).then(function () { coresBusy = false; });
 }
 
 /* ── 全量渲染 ───────────────────────────────────────────── */

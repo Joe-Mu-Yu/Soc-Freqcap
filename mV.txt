@@ -1,0 +1,7 @@
+夜间间隔归一、场景提示后置、轮询单飞、limiter 关闭交还
+
+- QUIET_NIGHT_S 三处入口统一 60-1800（核心就是这个范围）
+- applyScene 改为 preset_apply + 回读成功后才提示；失败提示错误并重读
+- pollStatus/pollLive 单飞，cores 只在首页/监控页请求，内容未变不重绘
+- limiter_tick 在关总开关/插电时补一次 limiter_release_nodes()：
+  交还 max 与 min、清 limt* 与 applied，实测日志 '辅助调速器：已关闭，节点交还常态帽'

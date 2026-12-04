@@ -7744,8 +7744,38 @@ static int lim_sample_perf(long *khz_out) {
   return 0;
 }
 
+/* 关掉总开关时也要把节点交还：原来这里直接 return，
+   max/min 和 limt* 历史值一直留着，下一次打开会从旧值继续。 */
+static void limiter_release_nodes(void) {
+  for (int i = 0; i < g_npol; i++) {
+    g_lim_target[i] = 0;
+    g_lim_pct[i] = 100;
+    g_lim_applied[i] = 0;
+    long want = cap_with_cat(&g_pol[i], g_pol[i].cap);
+    if (want <= 0) continue;
+    char path[256];
+    snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
+    if (read_num(path) != want)
+      write_journaled(NODES_JOURNAL, path, want);
+    long wmin = user_min_for(&g_pol[i]);
+    if (wmin <= 0) wmin = g_pol[i].hw_min;
+    if (wmin > 0 && wmin <= want) {
+      char mpath[256];
+      snprintf(mpath, sizeof mpath, "%s/scaling_min_freq", g_pol[i].dir);
+      if (read_num(mpath) != wmin)
+        write_journaled(NODES_JOURNAL, mpath, wmin);
+    }
+  }
+  log("辅助调速器：已关闭，节点交还常态帽");
+}
+
 void limiter_tick(void) {
-  if (!cfg.limiter) return;
+  static int lim_off_done;
+  if (!cfg.limiter) {
+    if (!lim_off_done) { lim_off_done = 1; limiter_release_nodes(); }
+    return;
+  }
+  lim_off_done = 0;
   if (!g_lim_ready) lim_build_map();
   static int was_active;
   if (!limiter_active()) {
@@ -10371,11 +10401,18 @@ int main(int argc, char **argv) {
     {
       struct adapt a;
       adapt_snapshot(&a);
+      static int lim_was_on;
       if (cfg.limiter && !a.chg_on) {
+        lim_was_on = 1;
         for (int k = 0; k < cfg.interval && !g_stop; k++) {
           limiter_tick();
           sleep(1);
         }
+      } else if (lim_was_on) {
+        /* 关总开关或插电：这一支原来直接跳过 tick，limiter 压过的 max/min
+           和 limt* 历史值就留在原地。这里补一次交还。 */
+        lim_was_on = 0;
+        limiter_release_nodes();
       } else if (suppress_on() && !a.chg_on) {
         if (g_sup_chg_pause) {
           g_sup_chg_pause = 0;
