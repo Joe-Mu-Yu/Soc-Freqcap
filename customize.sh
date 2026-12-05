@@ -734,18 +734,36 @@ ask_install_app() {
   ui_print "  │  音量下 = 不装 App，只装模块 │"
   ui_print "  │  12 秒无操作 = 按安装处理    │"
   ui_print "  └──────────────────────────────┘"
-  command -v getevent >/dev/null 2>&1 || { ui_print "  无 getevent，默认安装 App"; return 0; }
+  # 两件事必须防：
+  #   1) 不能依赖 timeout 命令——部分 ROM 的 busybox 没有它，命令瞬间失败会让
+  #      12 次循环在毫秒内跑完，表现为"还没到 12 秒就判定超时"。
+  #   2) 不能无限等——getevent 没有事件时会一直阻塞。
+  # 做法：后台起 getevent 写到临时文件，主循环每秒看一次，到点就杀掉。
+  if ! command -v getevent >/dev/null 2>&1; then
+    ui_print "  没有 getevent，按默认安装 App"
+    return 0
+  fi
+  _tmp=/dev/.sfkey.$$
   _i=0
   while [ "$_i" -lt 12 ]; do
-    _ev=$(timeout 1 getevent -qlc 1 2>/dev/null | tail -n 1)
+    : > "$_tmp" 2>/dev/null
+    getevent -qlc 1 > "$_tmp" 2>/dev/null &
+    _gp=$!
+    sleep 1
+    _ev=$(cat "$_tmp" 2>/dev/null)
+    kill "$_gp" 2>/dev/null
+    wait "$_gp" 2>/dev/null
     case "$_ev" in
-      *KEY_VOLUMEUP*DOWN*)   WANT_APP=1; ui_print "  已选择：安装 App"; return 0 ;;
-      *KEY_VOLUMEDOWN*DOWN*) WANT_APP=0; ui_print "  已选择：只装模块"; return 0 ;;
+      *KEY_VOLUMEUP*DOWN*)   rm -f "$_tmp"; WANT_APP=1; ui_print "  已选择：安装 App"; return 0 ;;
+      *KEY_VOLUMEDOWN*DOWN*) rm -f "$_tmp"; WANT_APP=0; ui_print "  已选择：只装模块"; return 0 ;;
     esac
     _i=$((_i + 1))
+    ui_print "  …还剩 $((12 - _i)) 秒"
   done
+  rm -f "$_tmp"
   ui_print "  超时，按默认安装 App"
 }
+
 ask_install_app
 
 install_app() {

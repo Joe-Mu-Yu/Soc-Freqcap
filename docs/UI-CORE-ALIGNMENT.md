@@ -30,7 +30,6 @@ CHG_UNCAP = 0        充电不限制（已移除功能）
 TH_CAP    = 0        主动温控（已移除功能）
 FSM_GAME_HINT = 1    游戏放开（固定开，不可配）
 BG_LIGHT  = 1        后台压制（固定开，不可配）
-LIMITER   = 0        默认关
 CAP_MIN_FOLLOW / CAP_MIN_LO/HI/PCT_LO/PCT_HI
 CPU_MIN_PCT_BIG/MID2/MID/LITTLE
 CPU_FLOOR_M / CAP_BACKEND
@@ -41,6 +40,10 @@ FSM_DWELL_HEAVY_S / GAME_S / SUSTAIN_S / FSM_THERMAL_HOLD_S
 FSM_JOINT / FSM_CUR_HEAVY / FSM_CUR_MOD
 FSM_SKIN_HI/LO / FSM_ADPF_HI / FSM_HR_SOFT / FSM_HR_HARD
 ```
+
+> **例外：`LIMITER` 不在这份清单里。** 它是活的配置项——界面「全局配置 → 辅助调速器」
+> 有开关，`load_cfg()` 会读 conf 覆盖默认值。默认 0 只表示"默认关"，不是"固定关"。
+> 早期版本把它误列进来，文档（说不读）和实现（在读）就打架了。
 
 ### 3. UI 放出来的开关，核心必须有实现
 

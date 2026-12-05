@@ -758,16 +758,70 @@ static void trim(char *s) {
 
 /* journal：写之前先记账，恢复失败也不丢，下次启动再试                 */
 
+/* 严格解析一行账本："路径 值 权限\n"。
+   只 sscanf==3 不够：写到一半的行（无换行）、权限只写了半个八进制、
+   行尾还有垃圾，都能骗过 sscanf，然后被当成"已记账"，真正原值就丢了。 */
+static int journal_parse(const char *line, char *node, size_t nn, long *v, int *mode) {
+  int off = 0;
+  char p[512];
+  long val;
+  unsigned m;
+  if (sscanf(line, "%511s %ld %o%n", p, &val, &m, &off) != 3) return 0;
+  const char *t = line + off;
+  if (*t == '\r') t++;
+  if (*t != '\n') return 0;          /* 没有换行 = 残行；还有别的字符 = 垃圾 */
+  snprintf(node, nn, "%s", p);
+  *v = val;
+  *mode = (int)m;
+  return 1;
+}
+
+/* 三态查询：坏行不能当成"没记过账"，否则 write_journaled 会拿当前值
+   （可能已经是模块压过的值）冒充原值重新记账。 */
+#define J_BAD     (-1)
+#define J_MISSING 0
+#define J_FOUND   1
+
+static int journal_lookup(const char *file, const char *node, long *val, int *mode) {
+  FILE *f = fopen(file, "r");
+  if (!f) {
+    /* 只有"不存在"才算没记过账。EACCES/EIO 说明账本可能有、只是读不到，
+       这时补记当前值会把模块压过的值当原值。 */
+    return (errno == ENOENT) ? J_MISSING : J_BAD;
+  }
+  char line[512], p[512];
+  long v;
+  int m;
+  int bad = 0, found = 0;
+  long fv = 0;
+  int fm = 0;
+  /* 扫到 EOF：匹配行之后如果有坏行/读错误，这本账同样不可信 */
+  while (fgets(line, sizeof line, f)) {
+    if (!journal_parse(line, p, sizeof p, &v, &m)) { bad = 1; continue; }
+    if (!found && !strcmp(p, node)) { fv = v; fm = m; found = 1; }
+  }
+  if (ferror(f)) bad = 1;
+  if (fclose(f)) bad = 1;
+  if (bad) return J_BAD;
+  if (found) {
+    if (val) *val = fv;
+    if (mode) *mode = fm;
+    return J_FOUND;
+  }
+  return J_MISSING;
+}
+
 static int journal_has(const char *file, const char *node) {
   FILE *f = fopen(file, "r");
   if (!f) return 0;
   char line[512], p[512];
+  long v;
+  int m;
   int found = 0;
-  while (fgets(line, sizeof line, f))
-    if (sscanf(line, "%511s", p) == 1 && !strcmp(p, node)) {
-      found = 1;
-      break;
-    }
+  while (fgets(line, sizeof line, f)) {
+    if (!journal_parse(line, p, sizeof p, &v, &m)) continue;
+    if (!strcmp(p, node)) { found = 1; break; }
+  }
   fclose(f);
   return found;
 }
@@ -778,13 +832,13 @@ static int journal_mode(const char *file, const char *node) {
   if (!f) return -1;
   char line[512], p[512];
   long v;
-  unsigned m;
+  int m;
   int ret = -1;
-  while (fgets(line, sizeof line, f))
-    if (sscanf(line, "%511s %ld %o", p, &v, &m) == 3 && !strcmp(p, node)) {
-      ret = (int)m;
-      break;
-    }
+  while (fgets(line, sizeof line, f)) {
+    /* 和 journal_has 用同一套严格解析：残缺行里的"半个权限"不能被当成 0006 */
+    if (!journal_parse(line, p, sizeof p, &v, &m)) continue;
+    if (!strcmp(p, node)) { ret = m; break; }
+  }
   fclose(f);
   return ret;
 }
@@ -795,34 +849,65 @@ static int journal_value(const char *file, const char *node, long *out) {
   if (!f) return 0;
   char line[512], p[512];
   long v;
-  unsigned m;
+  int m;
   int ret = 0;
-  while (fgets(line, sizeof line, f))
-    if (sscanf(line, "%511s %ld %o", p, &v, &m) == 3 && !strcmp(p, node)) {
-      *out = v;
-      ret = 1;
-      break;
-    }
+  while (fgets(line, sizeof line, f)) {
+    if (!journal_parse(line, p, sizeof p, &v, &m)) continue;
+    if (!strcmp(p, node)) { *out = v; ret = 1; break; }
+  }
   fclose(f);
   return ret;
 }
 
-static void journal_add(const char *file, const char *node, long val, int mode) {
+/* 记账返回 0 成功 / -1 失败。打开、写入、刷盘、关闭任一步失败都算失败——
+   之前这些返回值全被丢弃，账本没写进去也照改节点，暂停时就还原不回去了。 */
+static int journal_add(const char *file, const char *node, long val, int mode) {
+  int existed = (access(file, F_OK) == 0);
   FILE *f = fopen(file, "a");
-  if (!f) return;
-  fprintf(f, "%s %ld %o\n", node, val, mode);
-  fflush(f);
-  fsync(fileno(f));
-  fclose(f);
+  if (!f) return -1;
+  int ok = 1;
+  if (fprintf(f, "%s %ld %o\n", node, val, mode) < 0) ok = 0;
+  if (ok && fflush(f)) ok = 0;
+  if (ok && fsync(fileno(f))) ok = 0;
+  if (fclose(f)) ok = 0;
+  /* 第一次建账本时，文件内容 fsync 了但目录项还可能在页缓存里：
+     断电后账本"不存在"，原值就丢了。补一次父目录同步。 */
+  if (ok && !existed) {
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s", file);
+    char *slash = strrchr(dir, '/');
+    if (slash) {
+      *slash = 0;
+      int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+      if (dfd >= 0) {
+        if (fsync(dfd)) ok = 0;
+        close(dfd);
+      } else {
+        ok = 0;
+      }
+    }
+  }
+  return ok ? 0 : -1;
 }
 
 /* 数值节点写入：先记账原值+权限，再写。val<0 表示只记不改 */
 static int write_journaled(const char *file, const char *node, long val) {
   if (access(node, F_OK)) return -1;
-  if (!journal_has(file, node)) {
+  int st = journal_lookup(file, node, NULL, NULL);
+  if (st == J_BAD) {
+    /* 账本里已有无法解析的记录：此刻再记一条会把坏尾粘住，
+       而且分不清这条是"没记过"还是"记坏了"。整本保留，本次不写。 */
+    log("WARN 账本存在坏记录，跳过写 %s", node);
+    return -1;
+  }
+  if (st == J_MISSING) {
     long orig = read_num(node);
     if (orig < 0) return -1;
-    journal_add(file, node, orig, read_mode(node));
+    /* 账本没落盘就不要动节点：宁可这次不生效，也不能留下还原不了的改动 */
+    if (journal_add(file, node, orig, read_mode(node))) {
+      log("WARN 记账失败，跳过写 %s", node);
+      return -1;
+    }
   }
   if (val < 0) return 0;
   return write_num_perm(node, val);
@@ -835,12 +920,14 @@ static int journal_restore(const char *file) {
   if (!f) return -1;
   char line[512], node[512];
   long val;
-  int mode, failed = 0, count = 0, clamped = 0, skipped = 0;
+  int mode, failed = 0, count = 0, clamped = 0, skipped = 0, bad = 0;
   /* 先还 max/普通节点，最后再还 min：内核要求 min <= max */
   for (int pass = 0; pass < 2; pass++) {
     rewind(f);
     while (fgets(line, sizeof line, f)) {
-      if (sscanf(line, "%511s %ld %o", node, &val, &mode) != 3) continue;
+      /* 坏行（残行/垃圾尾）不能当成"没有这一条"：账本里出现无法解析的记录，
+         说明它本身不可信，保留整本账，等人工或下次完整恢复。 */
+      if (!journal_parse(line, node, sizeof node, &val, &mode)) { bad = 1; continue; }
       int is_min = strstr(node, "/scaling_min_freq") ||
                    strstr(node, "/min_freq");
       if ((pass == 1) != !!is_min) continue;
@@ -864,6 +951,10 @@ static int journal_restore(const char *file) {
     }
   }
   fclose(f);
+  if (bad) {
+    log("WARN 账本里有无法解析的记录，整本保留不删");
+    failed = 1;
+  }
   if (failed) {
     log("WARN 恢复未完成（%d 节点），保留快照下次重试", count);
     return -1;
@@ -1094,8 +1185,14 @@ static long __attribute__((unused)) snap_from_list(const char *list, long want) 
   return v > 0 ? v : want;
 }
 
+/* snap_freq 最后一次是否"没命中频点表"。
+   没命中时它返回的是按百分比算出来的值，不是真实 OPP——这种值不能往节点里写，
+   否则等于在猜频点（空表、表里没有低于目标的档位时都会发生）。 */
+static int g_snap_miss;
+
 /* 把期望值吸附到 <= 它的最高可用频点：封顶语义要求实际永远不超过意图。 */
 static long snap_freq(const struct policy *p, long want) {
+  g_snap_miss = 0;
   if (p->hw_max > 0 && want >= p->hw_max) return p->hw_max;
   char b[4096], path[224];
   long best = 0;
@@ -1106,7 +1203,22 @@ static long snap_freq(const struct policy *p, long want) {
     long v = snap_best_from_list(b, want);
     if (v > best) best = v;
   }
-  return best > 0 ? best : want;
+  if (best <= 0) {
+    /* 两张表都没读到、或没有 <= want 的档位：标记未命中，交给写入边界决定 */
+    g_snap_miss = 1;
+    return want;
+  }
+  return best;
+}
+
+/* 逐个目标取"是否命中真实 OPP"。g_snap_miss 是单值全局，
+   一个表达式里连续两次 snap 会互相覆盖，所以边界处一律用这个包装。 */
+static long snap_freq_chk(const struct policy *p, long want, int *ok) {
+  int saved = g_snap_miss;
+  long v = snap_freq(p, want);
+  if (ok) *ok = !g_snap_miss;
+  g_snap_miss = saved;      /* 不把本次结果留给后面的调用者 */
+  return v;
 }
 
 /* M 簇封顶下限：只作用于最低频档（2 簇机的 LITTLE/M 簇）。 */
@@ -2315,6 +2427,7 @@ static long g_cpu_prev_ms;
 static int g_cpu_overall = -1;
 /* 超大核（最高阶梯、tierkey==0）那一簇的平均占用；-1 = 无效，不向下钳。 */
 static int g_prime_busy = -1;
+static int g_core_peak;   /* 本拍单核占用峰值（%），用于快速退出静置 */
 /* 超大核自己的有效档：跟 smart_target 用同一套迟滞，避免占用在 8/30/60 */
 static int g_prime_state = -1;
 /* 1 = 本圈 smart_tick 走切前台预热（亮屏 / cap→smart，不靠 fg_changed）。 */
@@ -2460,7 +2573,7 @@ static int cpu_busy_pct_ex(int skip_cpu0) {
     return -1;
   }
   int sum[MAX_CORES] = {0}, cnt[MAX_CORES] = {0};
-  int all_sum = 0, all_cnt = 0;
+  int all_sum = 0, all_cnt = 0, peak = 0;
   /* CPU0 常年被系统/输入/WALT 占用，拿它判"簇忙不忙"会让静置永远进不了 */
   int skip0 = 0;
   if (skip_cpu0) {
@@ -2484,6 +2597,7 @@ static int cpu_busy_pct_ex(int skip_cpu0) {
     }
     int load = core_load_pct(total[c], idle[c],
                              g_cpu_prev_total[c], g_cpu_prev_idle[c]);
+    if (load > peak) peak = load;
     sum[pol] += load;
     all_sum += load;
     all_cnt++;
@@ -2492,6 +2606,7 @@ static int cpu_busy_pct_ex(int skip_cpu0) {
     g_cpu_prev_idle[c] = idle[c];
   }
   g_cpu_prev_ms = now;
+  g_core_peak = peak;
   g_cpu_overall = all_cnt ? all_sum / all_cnt : -1;
   g_prime_busy = prime_cluster_busy(sum, cnt);
   return cluster_max_load(sum, cnt, MAX_CORES);
@@ -2989,7 +3104,10 @@ static void assign_pct(struct policy *p, int n) {
          模型只在"不越过用户设定"的前提下决定状态给多少。 */
       long user_ceil = cap_from_pct(&p[i], eff_pct(cfg.pct[tierkey], 0));
       if (mx > user_ceil) mx = user_ceil;
-      p[i].cap = cap_floor_apply(&p[i], snap_freq(&p[i], mx));
+      int ok_snap = 0;
+      long snapped = snap_freq_chk(&p[i], mx, &ok_snap);
+      if (ok_snap) p[i].cap = cap_floor_apply(&p[i], snapped);
+      else if (p[i].cap <= 0) p[i].cap = cap_floor_apply(&p[i], p[i].hw_min);
       p[i].fsm_min_hz = mn;
       pct = p[i].hw_max > 0 ? (int)(p[i].cap * 100 / p[i].hw_max) : 1;
       if (pct < 1) pct = 1;
@@ -2998,7 +3116,10 @@ static void assign_pct(struct policy *p, int n) {
       p[i].tpct = pct;
       p[i].pct = eff;
     } else {
-      p[i].cap = cap_floor_apply(&p[i], snap_freq(&p[i], cap_from_pct(&p[i], eff)));
+      int ok_snap2 = 0;
+      long snapped2 = snap_freq_chk(&p[i], cap_from_pct(&p[i], eff), &ok_snap2);
+      if (ok_snap2) p[i].cap = cap_floor_apply(&p[i], snapped2);
+      else if (p[i].cap <= 0) p[i].cap = cap_floor_apply(&p[i], p[i].hw_min);
     }
     /* BIG_MIN = 压到最低频，不是 1%：1% 会算出 46MHz，低于硬件最低，
        写下去必被内核/平台拒（日志里"目标 46080 低于内核下限 768000"就是它） */
@@ -5143,7 +5264,7 @@ static void gov_rate_for(int ri, int *up, int *down) {
   /* 省电风格的升频限速按簇分档：大核最窄（1000µs），小核最宽（2000µs），
      降频一律不限速——降得慢才是耗电的来源，不是降得快。
      这三个值就是"省电风格"的定义，别处不要再写第二份。 */
-  static const int sav_up[3] = {1000, 1500, 2000};
+  static const int sav_up[3] = {1000, 1250, 1500};
   static const int sav_dn[3] = {0, 0, 0};
   int u = cfg.gov_up_us[ri], d = cfg.gov_down_us[ri];
   int auto_u = (u == old_up[ri] || u == bal_up[ri]);
@@ -5573,6 +5694,8 @@ static void apply_governor(const struct policy *p) {
 }
 
 static void snapshot_governors(void) {
+  /* 已有账本就说明还欠着还原，绝不能用当前值覆盖原值 */
+  if (!access(GOV_JOURNAL, F_OK)) return;
   unlink(GOV_JOURNAL);
   for (int i = 0; i < g_npol; i++) {
     char path[224], cur[64];
@@ -5610,7 +5733,7 @@ static int restore_governors_core(int keep) {
     int before = read_mode(node);
     chmod(node, 0644);
     /* 写不进去（该调速器本机不可用 / 只读）：跳过，不能因为它让整本账永远删不掉 */
-    if (write_str(node, gov)) skipped++;
+    if (write_str(node, gov)) { skipped++; failed = 1; }
     else count++;
     if (chmod(node, before)) skipped++;
   }
@@ -5858,6 +5981,7 @@ static long g_fast_ms;
 static int  g_fast_ready;
 static char g_last_good[PKG_LEN];
 static int  g_fast_black;
+static int  g_fast_ambig;
 static long g_last_good_ms;
 
 static int fg_valid_pkg(const char *p) {
@@ -5895,13 +6019,14 @@ static int fg_blacklisted(const char *p) {
 
 /* 扫一遍 top-app，返回最像前台的包；want != NULL 时额外报告它是否还在 top-app。 */
 static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *want,
-                           int *saw_black) {
+                           int *saw_black, int *ambig) {
   static const char *paths[] = {
     "/dev/cpuset/top-app/cgroup.procs",
     "/dev/cpuset/top-app/tasks",
   };
   if (want_found) *want_found = 0;
   if (saw_black) *saw_black = 0;
+  if (ambig) *ambig = 0;
   if (best && bn) best[0] = 0;
   for (size_t pi = 0; pi < sizeof paths / sizeof *paths; pi++) {
     int fd = open(paths[pi], O_RDONLY);
@@ -5932,9 +6057,23 @@ static int fg_scan_top_app(char *best, size_t bn, int *want_found, const char *w
         if (saw_black) *saw_black = 1;
         continue;
       }
-      if (best && bn) snprintf(best, bn, "%s", cmd);
+      /* Kin 的判定：只看"唯一候选"。原来后来者覆盖前者（last wins），
+         上一个 App 的进程还活着时会被误当成前台，档位就挂错了 App。 */
+      /* 查询"某包是否还在 top-app"是成员判定，不是选前台：
+         这里遇到第二个候选就返回，A+B+want 的场景会漏判。 */
+      if (want) continue;
+      if (!best || !best[0]) {
+        if (best && bn) snprintf(best, bn, "%s", cmd);
+      } else if (strcmp(best, cmd)) {
+        /* 出现第二个候选：歧义。和"只有黑名单"必须分开——
+           混为一谈会让调用方以为前台是桌面，直接跳过慢探测。 */
+        if (bn) best[0] = 0;
+        if (ambig) *ambig = 1;
+        return -1;
+      }
     }
-    if (best && best[0]) return 0;
+    /* 查询"某个包是否还在 top-app"时要扫完，不能撞到它就早退 */
+    if (!want && best && best[0]) return 0;
   }
   return best && best[0] ? 0 : -1;
 }
@@ -5949,10 +6088,12 @@ static int fg_top_app_fast(char *out, size_t n) {
   }
   g_fast_ready = 1;
   g_fast_ms = now;
-  int black = 0;
-  if (fg_scan_top_app(g_fast_pkg, sizeof g_fast_pkg, NULL, NULL, &black)) {
+  int black = 0, ambig = 0;
+  if (fg_scan_top_app(g_fast_pkg, sizeof g_fast_pkg, NULL, NULL, &black, &ambig)) {
     g_fast_pkg[0] = 0;
-    g_fast_black = black;      /* 只有桌面/输入法：别再去 dumpsys */
+    /* 歧义 ≠ 只有黑名单：歧义要继续走慢探测，黑名单才跳过 */
+    g_fast_black = ambig ? 0 : black;
+    g_fast_ambig = ambig;
     return -1;
   }
   g_fast_black = 0;
@@ -5971,16 +6112,26 @@ static int fg_top_app_fast(char *out, size_t n) {
  * 当心跳。守护只读、不写；超过 TTL 没更新就认为服务被关了，回退原有探测。
  */
 #define FG_ACC_FILE "/data/user/0/com.mess1on.socfreqcap/files/fg_acc"
-#define FG_ACC_TTL_S 90
+/* Kin 的语义：推送只是"最近一次切换"，15 秒没更新就该让兜底接管。
+   90 秒会把"上一个 App"当成前台太久，分应用档位跟着错。 */
+#define FG_ACC_TTL_S 15
+/* Kin App 的无障碍服务把前台包名写在这里，App 不必常开。
+   /storage/emulated/0 走 FUSE，守护在 init 命名空间里可能读不到；
+   /data/media/0 是同一份数据的底层路径，root 一定能读。按顺序试。 */
+static const char *const FG_KIN_FILES[] = {
+  "/data/media/0/Android/Kin/topapp.txt",
+  "/storage/emulated/0/Android/Kin/topapp.txt",
+  "/sdcard/Android/Kin/topapp.txt",
+};
 static char g_fg_src[8] = "sys";
 
-static int fg_from_app(char *out, size_t n) {
-  if (!cfg.fg_acc) return -1;
+/* 读一个"推送文件"：mtime 在 15 秒内、内容合法才算数。 */
+static int fg_read_push(const char *path, char *out, size_t n) {
   struct stat st;
-  if (stat(FG_ACC_FILE, &st) != 0) return -1;
+  if (stat(path, &st) != 0) return -1;
   long now = (long)time(NULL);
   if (st.st_mtime <= 0 || now - (long)st.st_mtime > FG_ACC_TTL_S) return -1;
-  FILE *f = fopen(FG_ACC_FILE, "r");
+  FILE *f = fopen(path, "r");
   if (!f) return -1;
   char buf[128] = {0};
   size_t r = fread(buf, 1, sizeof buf - 1, f);
@@ -5988,9 +6139,24 @@ static int fg_from_app(char *out, size_t n) {
   if (!r) return -1;
   char *nl = strchr(buf, '\n');
   if (nl) *nl = 0;
+  for (char *c = buf; *c; c++) if (*c == '\r') *c = 0;
   if (!fg_valid_pkg(buf)) return -1;
+  if (fg_blacklisted(buf)) return -1;   /* 桌面/输入法不算前台 */
   snprintf(out, n, "%s", buf);
   return 0;
+}
+
+static int fg_from_app(char *out, size_t n) {
+  if (!cfg.fg_acc) return -1;
+  /* Kin 的推送优先：它是窗口切换的直接结果，比 cpuset 更接近"用户看到的界面" */
+  for (size_t i = 0; i < sizeof FG_KIN_FILES / sizeof *FG_KIN_FILES; i++) {
+    if (fg_read_push(FG_KIN_FILES[i], out, n) == 0) {
+      snprintf(g_fg_src, sizeof g_fg_src, "kin");
+      return 0;
+    }
+  }
+  if (fg_read_push(FG_ACC_FILE, out, n) == 0) return 0;
+  return -1;
 }
 
 /* 带节流的前台探测。语义与 foreground_pkg 相同：0 = 拿到包名，-1 = 没拿到。 */
@@ -6009,7 +6175,8 @@ static int foreground_pkg_throttled_ex(char *out, int force) {
     }
     if (c_ok) {
       snprintf(out, PKG_LEN, "%s", c_pkg);
-      snprintf(g_fg_src, sizeof g_fg_src, "acc");
+      /* fg_from_app 里已经把来源标成 kin 的，别在这里覆盖成 acc */
+      if (strcmp(g_fg_src, "kin")) snprintf(g_fg_src, sizeof g_fg_src, "acc");
       return 0;
     }
     snprintf(g_fg_src, sizeof g_fg_src, "sys");
@@ -6033,7 +6200,7 @@ static int foreground_pkg_throttled_ex(char *out, int force) {
     if (g_last_good[0] && g_last_good_ms > 0 && now - g_last_good_ms < 2000) {
       int in_top = 0;
       char tmp[PKG_LEN];
-      fg_scan_top_app(tmp, sizeof tmp, &in_top, g_last_good, NULL);
+      fg_scan_top_app(tmp, sizeof tmp, &in_top, g_last_good, NULL, NULL);
       if (in_top) {                       /* 小窗盖住游戏时游戏仍在 top-app */
         snprintf(out, PKG_LEN, "%s", g_last_good);
         return 0;
@@ -6318,7 +6485,8 @@ static int cat_lookup(const char *pkg) {
 
 static long cap_with_cat(const struct policy *p, long want) {
   if (g_screen_off) return want;
-  if (p->cat_cap > 0) return p->cat_cap;
+  /* 分类只收紧：分类帽比当前目标高时不要抬帽，否则一换应用就把动态档顶回去 */
+  if (p->cat_cap > 0 && (want <= 0 || p->cat_cap < want)) return p->cat_cap;
   return want;
 }
 
@@ -6545,18 +6713,54 @@ static int sup_profile_level(void) {
   return g_sup_level == SUP_MID_LV ? SUP_MID_LV : SUP_OPT;
 }
 
+/* 静置档的帽子按"本簇真实频点"选，不再依赖 960 MHz 一定存在，也不用 2×hw_min 猜。
+ *
+ *   lo   = max(scaling_min_freq, hw_min)     当前有效下限
+ *   mid  = 满足 lo < OPP <= base*85% 的最大频点
+ *   idle = 满足 lo < OPP <= mid 且 OPP >= 960MHz 的最小频点
+ *
+ * 读不到频点表、没有 mid：保持 base 不猜；有 mid 没有 idle：就用 mid。
+ * 静置帽不会超过 mid，也不会反向上抬（之前 2×hw_min 在低频机型上会抬到中间档之上）。 */
+static long sup_idle_cap(const struct policy *p, long base) {
+  long lo = p->hw_min > 0 ? p->hw_min : 0;
+  char b[4096], path[224];
+  snprintf(path, sizeof path, "%s/scaling_min_freq", p->dir);
+  long smin = read_num(path);
+  if (smin > lo) lo = smin;
+
+  snprintf(path, sizeof path, "%s/scaling_available_frequencies", p->dir);
+  if (read_file(path, b, sizeof b)) return base;
+
+  long v[96];
+  int n = 0;
+  char *save = NULL;
+  for (char *t = strtok_r(b, " \t\n", &save); t; t = strtok_r(NULL, " \t\n", &save)) {
+    if (!isdigit((unsigned char)*t)) continue;
+    long f = strtol(t, NULL, 10);
+    if (f <= 0) continue;
+    if (n < (int)(sizeof v / sizeof *v)) v[n++] = f;
+  }
+  if (n == 0) return base;
+
+  long ceiling = base > 0 ? base * 85 / 100 : 0;
+  long mid = 0;
+  for (int i = 0; i < n; i++)
+    if (v[i] > lo && ceiling > 0 && v[i] <= ceiling && v[i] > mid) mid = v[i];
+  if (mid <= 0) return base;
+
+  long idle = 0;
+  for (int i = 0; i < n; i++) {
+    if (v[i] <= lo || v[i] > mid || v[i] < 960000) continue;
+    if (idle == 0 || v[i] < idle) idle = v[i];
+  }
+  return idle > 0 ? idle : mid;
+}
+
 static long sup_cap_for(const struct policy *p) {
   if (g_sup_level <= SUP_OPT) return p->cap;
-  /* 静置档：超大核压到硬件最低。V2.2 只对 SM8750/8850 这么做，
-     但这套逻辑对任何 SoC 都成立——静置时没有前台重活，超大核留着也是空转。
-     中间档不动超大核，避免所有机型一开压制就掉爆发。 */
-  /* 静置档给超大核压到上限的 35%：压到 hw_min 会和下限重合（min==max），
-     表现就是"cpumax 锁死在最低"，又卡又费电。留出活动区间。 */
-  if (g_sup_level == SUP_FLOOR_LV && (p->tier & 3) == 0) {
-    long w = p->cap * 35 / 100;
-    if (p->hw_min > 0 && w < p->hw_min * 2) w = p->hw_min * 2;
-    return cap_floor_apply(p, snap_freq(p, w));
-  }
+  /* 静置档：所有簇一起按真实频点压，压不到合适的窗口就不强压 */
+  if (g_sup_level == SUP_FLOOR_LV)
+    return cap_floor_apply(p, sup_idle_cap(p, p->cap));
   long want = p->cap * sup_pct() / 100;
   if (p->hw_min > 0 && want < p->hw_min) want = p->hw_min;
   return cap_floor_apply(p, snap_freq(p, want));
@@ -6744,6 +6948,16 @@ static void sup_cancel(void) {
 }
 
 /* 退出压制并回到生效封顶：留在常态的暂停点（熄屏、配置关闭）用。 */
+/* 只清压制状态，不碰任何节点。
+   交权（游戏/满血/充电/暂停）期间改配置时用它：sup_exit() 会写 CPU max 和后端帽，
+   而同一个游戏不会每轮重新 unlock_game()，写一次就把交权废掉了。 */
+static void sup_exit_soft(void) {
+  sup_cancel();
+  suppress_boost_restore();
+  suppress_smooth_restore();
+  suppress_gov_restore();
+}
+
 static void sup_exit(void) {
   sup_cancel();
   suppress_boost_restore();
@@ -6786,6 +7000,14 @@ static void suppress_tick(void) {
   int busy = cpu_busy_pct_ex(1);
   if (busy < 0) busy = SUP_FALL;           /* 无样本：按"不升不压"处理 */
   g_sup_last_busy = busy;
+  /* 快退：任一核 ≥80% 或最忙簇均值 ≥60%，立刻回最优解，不等 20 秒驻留。
+     无有效样本（busy<0）时不降档也不快退。 */
+  if (busy >= 0 && g_sup_level != SUP_OPT && (g_core_peak >= 80 || busy >= 60)) {
+    g_sup_level = SUP_OPT;
+    g_sup_level_at = nows;
+    g_sup_release_n = 0; g_sup_up_n = 0; g_sup_fall_n = 0;
+    log("动态封顶：检测到高负载（peak %d%% / 簇 %d%%），立即退出低档", g_core_peak, busy);
+  }
   int hungry = 0;
   int i;
   if (g_sup_level_at == 0) g_sup_level_at = nows;
@@ -7423,7 +7645,67 @@ static void walt_follow_apply(void) {
 #define LIM_WIN 16
 static long g_lim_target[MAX_POLICY];
 static int  g_lim_pct[MAX_POLICY];        /* 当前收紧百分比（100 = 不限制） */
-static long g_lim_applied[MAX_POLICY];    /* 速率限制后的实际目标 */
+static long g_lim_applied[MAX_POLICY];
+
+/* ── 提交一：只记录"这条节点是不是 limiter 自己写的" ──
+   写前值 base、写后回读 last_readback、是否确认持有 owned。
+   同值未写不新建所有权：值相等不代表是我们写的（厂商也可能写同一个值）。 */
+struct lim_owner {
+  int  valid;          /* 有记录 */
+  int  owned;          /* 确认由 limiter 写入并回读一致 */
+  int  matched_nowrite;/* 值相等但没有写动作，仅用于诊断 */
+  long base;           /* 首次确认写入前的值 */
+  long last_readback;  /* 最近一次确认的读回 */
+};
+static struct lim_owner g_own_max[MAX_POLICY];
+static struct lim_owner g_own_min[MAX_POLICY];
+
+enum lim_write_result { LIM_NO_WRITE, LIM_WRITE_OK, LIM_WRITE_FAILED };
+
+/* before/readback < 0 表示未知。o 必须已按节点身份校验过。 */
+static void lim_observe(struct lim_owner *o, long before, long requested,
+                        enum lim_write_result result, long readback) {
+  if (!o) return;
+
+  if (result == LIM_WRITE_OK) {
+    /* 只有"真实写入 + 回读等于请求值 + 写前值有效且不同"才算新建/续期。
+       回读不符或未知：这次写入没有形成可信所有权，作废旧会话。 */
+    if (before >= 0 && before != requested && readback == requested) {
+      if (!o->valid || !o->owned) o->base = before;   /* 新会话才取写前值 */
+      o->valid = 1;
+      o->owned = 1;
+      o->matched_nowrite = 0;
+      o->last_readback = readback;
+    } else {
+      o->owned = 0;
+    }
+    return;
+  }
+
+  if (result == LIM_WRITE_FAILED) {
+    /* 保留旧所有权的前提：本来就持有、写前值与失败后回读都等于上次确认值。
+       不能把诊断记录升成 owner。 */
+    if (o->valid && o->owned &&
+        before >= 0 && before == o->last_readback &&
+        readback >= 0 && readback == o->last_readback) {
+      o->owned = 1;
+    } else {
+      o->owned = 0;
+    }
+    return;
+  }
+
+  /* LIM_NO_WRITE：值已等于目标，但没有发生写入。
+     只更新诊断位，绝不改 valid/base/last_readback，更不能取得所有权。 */
+  o->matched_nowrite = (o->valid && o->owned && readback >= 0 &&
+                        readback == o->last_readback) ? 1 : 0;
+}
+
+/* 巡检让路/恢复判断用：有记录、确认持有、当前读回仍等于上次确认值 */
+static int lim_still_owns(const struct lim_owner *o, long cur) {
+  return o && o->valid && o->owned && cur >= 0 && cur == o->last_readback;
+}
+static int  g_lim_probe = -1;   /* SF_LIM_PROBE=1 才输出影子探针 */    /* 速率限制后的实际目标 */
 static int  g_lim_low_n[MAX_POLICY];      /* 连续低载计数 */
 static int  g_lim_high_n[MAX_POLICY];     /* 连续高载计数 */
 static int  g_lim_load[MAX_POLICY];
@@ -7548,6 +7830,10 @@ static int lim_perf_open(void) {
     *(uint32_t *)(attr + 0) = 0;               /* PERF_TYPE_HARDWARE */
     *(uint32_t *)(attr + 4) = sizeof attr;     /* size */
     *(uint64_t *)(attr + 8) = 0;               /* PERF_COUNT_HW_CPU_CYCLES */
+    /* read_format = TOTAL_TIME_ENABLED | TOTAL_TIME_RUNNING（bit0|bit1）。
+       这样一次 read 能拿到 value/enabled/running 三个累计值，
+       用来判断采样覆盖（multiplex）是否可信。 */
+    *(uint64_t *)(attr + 32) = 0x3ULL;
     *(uint64_t *)(attr + 40) = (1ULL << 5) | (1ULL << 6);
     int fd = (int)syscall(SYS_perf_event_open, attr, -1, c, -1, 0);
     if (fd < 0) {
@@ -7565,8 +7851,14 @@ static int lim_perf_open(void) {
 }
 
 /* 读周期数（kHz 口径：周期/毫秒 ≈ kHz），按簇累加 */
+/* read_format 开了 ENABLED|RUNNING，单次读回 24 字节：
+   u64 value, u64 time_enabled, u64 time_running */
+struct perf_read3 { unsigned long long value, enabled, running; };
+
 static int lim_sample_perf(long *khz_out) {
   static unsigned long long prev[32];
+  static unsigned long long prev_en[32], prev_run[32];
+  static int have_prev[32];
   static long long prev_ns;
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -7574,23 +7866,77 @@ static int lim_sample_perf(long *khz_out) {
   long long dns = now - prev_ns;
   if (dns <= 0) return -1;
   for (int i = 0; i < MAX_POLICY; i++) khz_out[i] = 0;
+  int any = 0;
   for (int c = 0; c < 32; c++) {
     if (g_perf_fd[c] < 0) continue;
-    unsigned long long v = 0;
-    if (read(g_perf_fd[c], &v, sizeof v) != (ssize_t)sizeof v) continue;
-    unsigned long long d = v - prev[c];
-    prev[c] = v;
+    struct perf_read3 r;
+    memset(&r, 0, sizeof r);
+    ssize_t n = read(g_perf_fd[c], &r, sizeof r);
+    /* 短读/结构不符：这一窗该核作废，不用半截数据 */
+    if (n != (ssize_t)sizeof r) { have_prev[c] = 0; continue; }
+    if (!have_prev[c]) {                 /* 首样只建基线 */
+      prev[c] = r.value; prev_en[c] = r.enabled; prev_run[c] = r.running;
+      have_prev[c] = 1;
+      continue;
+    }
+    /* 先判倒退，再做差：倒过来减会下溢成天文数字 */
+    if (r.value < prev[c] || r.enabled < prev_en[c] || r.running < prev_run[c]) {
+      prev[c] = r.value; prev_en[c] = r.enabled; prev_run[c] = r.running;
+      continue;
+    }
+    unsigned long long dv = r.value - prev[c];
+    unsigned long long den = r.enabled - prev_en[c];
+    unsigned long long drun = r.running - prev_run[c];
+    prev[c] = r.value; prev_en[c] = r.enabled; prev_run[c] = r.running;
+    if (den == 0 || drun == 0) continue;   /* 本窗没跑过 */
     int i = lim_map_cpu(c);
     if (i < 0) continue;
-    /* 周期 / 毫秒 = kHz */
-    khz_out[i] += (long)((double)d * 1e6 / (double)dns);
+    /* 周期 / 毫秒 = kHz；覆盖不足（running/enabled 小）照样按实际运行时间算，
+       由上层决定要不要用这一窗。 */
+    double khz = (double)dv * 1e6 / (double)dns;
+    khz_out[i] += (long)khz;
+    any = 1;
   }
   prev_ns = now;
-  return 0;
+  return any ? 0 : -1;   /* 全是首样/坏窗：本窗不作决策 */
+}
+
+/* 关掉总开关时也要把节点交还：原来这里直接 return，
+   max/min 和 limt* 历史值一直留着，下一次打开会从旧值继续。 */
+static void limiter_release_nodes(void) {
+  for (int i = 0; i < g_npol; i++) {
+    g_lim_target[i] = 0;
+    g_lim_pct[i] = 100;
+    g_lim_applied[i] = 0;
+    g_own_max[i].owned = 0;
+    g_own_max[i].valid = 0;
+    g_own_min[i].owned = 0;
+    g_own_min[i].valid = 0;
+    long want = cap_with_cat(&g_pol[i], g_pol[i].cap);
+    if (want <= 0) continue;
+    char path[256];
+    snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
+    if (read_num(path) != want)
+      write_journaled(NODES_JOURNAL, path, want);
+    long wmin = user_min_for(&g_pol[i]);
+    if (wmin <= 0) wmin = g_pol[i].hw_min;
+    if (wmin > 0 && wmin <= want) {
+      char mpath[256];
+      snprintf(mpath, sizeof mpath, "%s/scaling_min_freq", g_pol[i].dir);
+      if (read_num(mpath) != wmin)
+        write_journaled(NODES_JOURNAL, mpath, wmin);
+    }
+  }
+  log("辅助调速器：已关闭，节点交还常态帽");
 }
 
 void limiter_tick(void) {
-  if (!cfg.limiter) return;
+  static int lim_off_done;
+  if (!cfg.limiter) {
+    if (!lim_off_done) { lim_off_done = 1; limiter_release_nodes(); }
+    return;
+  }
+  lim_off_done = 0;
   if (!g_lim_ready) lim_build_map();
   static int was_active;
   if (!limiter_active()) {
@@ -7632,6 +7978,7 @@ void limiter_tick(void) {
     else { if (lim_sample_stat(nb, nt)) return; }
   }
 
+  long long tick_ms = (long long)mono_ms();   /* 本拍采样边界，所有簇共用 */
   for (int i = 0; i < g_npol && i < MAX_POLICY; i++) {
     char path[256];
     snprintf(path, sizeof path, "%s/scaling_cur_freq", g_pol[i].dir);
@@ -7662,6 +8009,25 @@ void limiter_tick(void) {
     if (load < 0) load = 0;
     if (load > 100) load = 100;
     g_lim_load[i] = (int)load;
+
+    /* #7 影子探针：只落日志、不参与决策。SF_LIM_PROBE=1 时才输出，
+       用来核对采样单位、归一化与"贴帽"判断，跑一天再定判据。 */
+    if (g_lim_probe < 0) {
+      const char *pv = getenv("SF_LIM_PROBE");
+      g_lim_probe = (pv && !strcmp(pv, "1")) ? 1 : 0;
+    }
+    if (g_lim_probe) {
+      /* 影子探针：频率一律输出 sysfs 原值，不做单位换算（避免"到底除没除 1000"的争议）；
+         cap_calc 是算出来的目标，不是节点读回；t_ms 是本拍采样边界，所有簇共用。 */
+      log("WIN t_ms=%lld policy=%d hw_raw=%ld max_read_raw=%ld cur_raw=%ld "
+          "cap_calc_raw=%ld load=%ld src=%d",
+          tick_ms, i,
+          g_pol[i].hw_max,
+          now_max,
+          cur,
+          cap_with_cat(&g_pol[i], g_pol[i].cap),
+          load, g_lim_src);
+    }
 
     /* 百分比收紧：高载收 STEP、低载放 STEP，绝不低于 floor。
      * 这是 Scene 的实际做法（dore 逆向记录：DYN_HIGH 85 / DYN_LOW 45 /
@@ -7704,9 +8070,12 @@ void limiter_tick(void) {
     if (want > cap) want = cap;
     if (want < g_pol[i].hw_min) want = g_pol[i].hw_min;
     want = snap_freq(&g_pol[i], want);
-    if (want <= 0) continue;
-    g_lim_applied[i] = want;
-    g_lim_target[i] = want;
+    if (want <= 0 || g_snap_miss) {
+      /* 没有真实档位就别写：写下去的是百分比算出来的假频点 */
+      continue;
+    }
+    /* 先不要登记"已接管"：写失败/回读不符时，caps_patrol 会误以为这簇归 limiter 管，
+       从而整簇跳过巡检。登记放到写后确认的位置。 */
 
     /* 下限联动：关键档 min=max，其余按档位比例跟目标（prime 50 / mid 60 / little 70）。
      * Scene/FAS 这么做是为了收敛频率区间，避免 min 还挂在厂商值上乱跳。
@@ -7722,14 +8091,32 @@ void limiter_tick(void) {
       if (want_min < g_pol[i].hw_min) want_min = g_pol[i].hw_min;
       if (want_min > want) want_min = want;
       want_min = snap_freq(&g_pol[i], want_min);
-      if (want_min > 0 && want_min != cur_min)
-        write_journaled(NODES_JOURNAL, mpath, want_min);
+      if (g_snap_miss) want_min = 0;
+      if (want_min > 0 && want_min != cur_min) {
+        int rc = write_journaled(NODES_JOURNAL, mpath, want_min);
+        lim_observe(&g_own_min[i], cur_min, want_min,
+                    rc ? LIM_WRITE_FAILED : LIM_WRITE_OK, read_num(mpath));
+      }
     }
-    if (want == now_max) continue;
+    if (want == now_max) {
+      /* 值已等于目标：没有写动作。只记"匹配未写"，不让路。 */
+      lim_observe(&g_own_max[i], -1, want, LIM_NO_WRITE, now_max);
+      g_lim_target[i] = want;
+      g_lim_applied[i] = lim_still_owns(&g_own_max[i], now_max) ? want : 0;
+      continue;
+    }
     if (!write_journaled(NODES_JOURNAL, path, want)) {
+      long got = read_num(path);
+      lim_observe(&g_own_max[i], now_max, want, LIM_WRITE_OK, got);
       g_pol[i].last_cap = want;
-      g_pol[i].last_got = read_num(path);
+      g_pol[i].last_got = got;
       be_apply_max(&g_pol[i], want);
+      g_lim_target[i] = want;
+      g_lim_applied[i] = lim_still_owns(&g_own_max[i], got) ? want : 0;
+    } else {
+      /* 写失败：旧值就算还在也不能登记，否则巡检整簇跳过 */
+      lim_observe(&g_own_max[i], now_max, want, LIM_WRITE_FAILED, read_num(path));
+      g_lim_applied[i] = 0;
     }
   }
   if (g_lim_src != 1) {
@@ -7749,13 +8136,21 @@ static void caps_patrol(int force) {
       suppress_uclamp_max_apply();
     }
   }
-  /* 辅助调速器接管 max 的时候，普通巡检让路，否则两边每秒互相覆盖 */
-  if (limiter_active()) return;
+  /* 辅助调速器接管 max 的时候，普通巡检让路——但只让被接管的那几簇。
+     原来整段 return，limiter 只管一簇时其他簇的巡检也停了。 */
+  int lim_on = limiter_active();
   for (int i = 0; i < g_npol; i++) {
     char path[224];
     long cur;
     snprintf(path, sizeof path, "%s/scaling_max_freq", g_pol[i].dir);
     cur = read_num(path);
+    /* 确认由 limiter 写入、且当前回读仍等于上次确认值，才让路；
+       回读不符说明被外部改写，当场作废旧记录，后续重新接管取新的写前值。 */
+    if (lim_on) {
+      if (lim_still_owns(&g_own_max[i], cur)) continue;
+      g_own_max[i].owned = 0;
+      g_own_max[i].valid = 0;
+    }
     /* 每拍都喂一次高水位：厂商临时压低不会改它，真的放宽会抬上去。 */
     if (cur > 0) vendor_max_observe(&g_pol[i], cur);
     if (cur < 0) {
@@ -8064,8 +8459,13 @@ static void hand_back_full(const char *why) {
       log("  %-8s 保留厂商上限 %ld（模块帽 %ld）", g_pol[i].name, cur, own);
       continue;
     }
-    if (!write_journaled(NODES_JOURNAL, path, snap_freq(&g_pol[i], cap_base(&g_pol[i]))))
-      log("  %-8s -> 厂商上限 %ld", g_pol[i].name, cap_base(&g_pol[i]));
+    long target = snap_freq(&g_pol[i], cap_base(&g_pol[i]));
+    if (g_snap_miss) {
+      log("  %-8s 跳过：读不到频点表，不猜目标", g_pol[i].name);
+      continue;
+    }
+    if (!write_journaled(NODES_JOURNAL, path, target))
+      log("  %-8s -> 厂商上限 %ld", g_pol[i].name, target);
   }
   if (g_gpu.ok) {
     if (g_gpu.ged) {
@@ -8914,7 +9314,7 @@ static void load_cfg(void) {
   if (cfg_get("PSI_HOLD", v) == 0) cfg.ad.psi_hold = clampi(atoi(v), 5, 600, 30);
   if (cfg_get("PSI_BACK", v) == 0) cfg.ad.psi_back = clampi(atoi(v), 5, 600, 15);
   /* 主动温控已从产品中移除：固定关闭，交给内核热管理 */
-  (void)cfg_get("TH_CAP", v);
+  /* 不再读 conf：规范第二条要求"UI 删掉的入口，核心必须停用"。 */
   cfg.ad.th = 0;
   if (cfg_get("TH_HIGH", v) == 0) cfg.ad.th_high = clampi(atoi(v), 35, 110, 75);
   if (cfg_get("TH_LOW", v) == 0)  cfg.ad.th_low = clampi(atoi(v), 30, 105, 68);
@@ -8922,7 +9322,6 @@ static void load_cfg(void) {
   if (cfg_get("TH_MAX", v) == 0)  cfg.ad.th_max = clampi(atoi(v), 0, 60, 25);
   if (cfg_get("TH_BACK", v) == 0) cfg.ad.th_back = clampi(atoi(v), 5, 600, 20);
   /* 充电不限制已从产品中移除：固定关闭 */
-  (void)cfg_get("CHG_UNCAP", v);
   cfg.ad.chg = 0;
   if (cfg_get("CHG_PCT", v) == 0) cfg.ad.chg_pct = clampi(atoi(v), 20, 100, 100);
   if (cfg_get("ADAPT_UP_MAX", v) == 0) cfg.ad.up_max = clampi(atoi(v), 0, 100, 15);
@@ -9825,11 +10224,15 @@ int main(int argc, char **argv) {
   idle_uclamp_restore();            /* 上次熄屏时留下的 background uclamp 原值 */
   bg_light_restore();               /* 上次被 kill -9 时留下的后台分组原值 */
   perms_restore();
-  restore_governors();
-  if (access(GOV_JOURNAL, F_OK))
-    log("WARN 调速器快照未还原，保留到下次启动重试");
-  else
+  /* 有账本 → 先还原（失败就留着，下次再试）；没账本 → 才新建快照。
+     原来的判断是反的：账本存在时反而调用会先 unlink 的快照函数，
+     等于把厂商原值直接抹掉，重启后会把模块写过的值当成原值。 */
+  if (access(GOV_JOURNAL, F_OK) == 0) {
+    if (restore_governors_core(0) < 0)
+      log("WARN 调速器快照未还原，保留到下次启动重试");
+  } else {
     snapshot_governors();
+  }
 
   load_game_pkgs();
   load_app_modes();
@@ -10036,9 +10439,15 @@ int main(int argc, char **argv) {
       assign_pct(g_pol, g_npol);
       /* 配置变更时压制收口一次：天花板/下限回到新封顶，压制随后 */
       if (cfg_changed) {
-        sup_exit();
-        /* 进阶最低频改了：先按账本还原旧下限，再让巡逻按新目标写一次 */
-        cpu_min_restore_user();
+        if (reclaim_caps_allowed()) {
+          sup_exit();
+          /* 进阶最低频改了：先按账本还原旧下限，再让巡逻按新目标写一次 */
+          cpu_min_restore_user();
+        } else {
+          /* 已经交权给游戏/后端：只更新内部状态，节点留给交权方 */
+          sup_exit_soft();
+          log("配置已更新，当前处于交权态，暂不写节点");
+        }
         cpu_min_refresh();
       }
       /* 全局分档刚被重算，生效中的应用专属档位要盖回去 */
@@ -10198,11 +10607,18 @@ int main(int argc, char **argv) {
     {
       struct adapt a;
       adapt_snapshot(&a);
+      static int lim_was_on;
       if (cfg.limiter && !a.chg_on) {
+        lim_was_on = 1;
         for (int k = 0; k < cfg.interval && !g_stop; k++) {
           limiter_tick();
           sleep(1);
         }
+      } else if (lim_was_on) {
+        /* 关总开关或插电：这一支原来直接跳过 tick，limiter 压过的 max/min
+           和 limt* 历史值就留在原地。这里补一次交还。 */
+        lim_was_on = 0;
+        limiter_release_nodes();
       } else if (suppress_on() && !a.chg_on) {
         if (g_sup_chg_pause) {
           g_sup_chg_pause = 0;

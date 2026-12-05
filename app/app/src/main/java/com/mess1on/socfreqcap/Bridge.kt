@@ -37,7 +37,9 @@ class Bridge(private val webView: WebView) {
     @JavascriptInterface
     fun execAsync(cmd: String?, cbId: String?) {
         if (cmd == null || cbId == null) return
-        RootShell.exec(cmd, 120000) { r ->
+        android.util.Log.i("SocExec", "call " + cbId + " :: " + cmd.take(120))
+        RootShell.exec(cmd, 8000) { r ->
+            android.util.Log.i("SocExec", "ret " + cbId + " code=" + r.code + " out=" + (r.out ?: "").take(80) + " err=" + (r.err ?: "").take(80))
             val json = try {
                 JSONObject()
                     .put("code", r.code)
@@ -47,9 +49,14 @@ class Bridge(private val webView: WebView) {
             } catch (e: Exception) {
                 """{"code":-1,"stdout":"","stderr":"回调序列化失败"}"""
             }
-            val js = "window.__sfcb(" + JSONObject.quote(cbId) + "," + JSONObject.quote(json) + ")"
+            /* 函数名里带 cbId：原来用 window.__sfcb(id, json) 查表，
+               实测回调到了但表里找不到对应 id（页面可能重载过），
+               改成"一调用一个全局函数"，不存在查不到的情况。 */
+            val fn = "__sfcb_" + cbId
+            val js = "window['" + fn + "'] && window['" + fn + "'](" + JSONObject.quote(json) + ")"
             ui.post {
                 try {
+                    android.util.Log.i("SocExec", "eval " + js.take(100))
                     webView.evaluateJavascript(js, null)
                 } catch (ignored: Throwable) {
                 }

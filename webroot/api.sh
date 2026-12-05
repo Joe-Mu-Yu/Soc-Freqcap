@@ -111,7 +111,7 @@ conf_read() {
 }
 
 # 可写的键。区间在 cfg_set 里按键名分支，键增删时这里必须同步。
-KEYS='STRATEGY APP_SWITCH_TIER INTERVAL GAME_GRACE_SEC SUP_STYLE LIMITER LIMITER_APPS LIMITER_GAMES LIMITER_SAMPLE LIMITER_MARGIN LIMITER_SMOOTH LIMITER_PREFER SUPPRESS GOV_UP_BIG GOV_DOWN_BIG GOV_UP_MID GOV_DOWN_MID GOV_UP_LITTLE GOV_DOWN_LITTLE GOV_WALT_FOLLOW FG_ACC CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE CPU_MIN_PCT_BIG CPU_MIN_PCT_MID2 CPU_MIN_PCT_MID CPU_MIN_PCT_LITTLE GPU_PCT GPU_MIN_LOCK GPU_BOOST_OFF BG_LIGHT BIG_MIN BIG_OFFLINE CPU_MIN_LOCK CPU_FLOOR_M MIN_WINDOW_STEPS CAP_BACKEND SCREEN_UNCAP SCREEN_POLICY SOFF_INTERVAL SCREEN_STATE_PATH IDLE_CURRENT_MA IDLE_HOLD_CYCLE IDLE_INTERVAL WAKE_DELTA_MA BATT_CURRENT_PATH BATT_CURRENT_UNIT BOOT_FULL_S PSI_ADAPT PSI_GAIN PSI_STEP PSI_HOLD PSI_BACK TH_CAP TH_HIGH TH_LOW TH_STEP TH_MAX TH_BACK CHG_UNCAP CHG_PCT ADAPT_UP_MAX ADAPT_DOWN_MAX BATT_STEP BATT_LOW BATT_LOW_CUT BATT_CRIT BATT_CRIT_CUT FSM_CPU_DEEP_BIG FSM_CPU_DEEP_OTHER FSM_MIN_DEEP_BIG FSM_MIN_DEEP_OTHER FSM_GPU_DEEP FSM_CPU_LIGHT_BIG FSM_CPU_LIGHT_OTHER FSM_MIN_LIGHT_BIG FSM_MIN_LIGHT_OTHER FSM_GPU_LIGHT FSM_CPU_MOD_BIG FSM_CPU_MOD_OTHER FSM_MIN_MOD_BIG FSM_MIN_MOD_OTHER FSM_GPU_MOD FSM_CPU_HEAVY_BIG FSM_CPU_HEAVY_OTHER FSM_MIN_HEAVY_BIG FSM_MIN_HEAVY_OTHER FSM_GPU_HEAVY FSM_CPU_SUSTAIN_BIG FSM_CPU_SUSTAIN_OTHER FSM_MIN_SUSTAIN_BIG FSM_MIN_SUSTAIN_OTHER FSM_GPU_SUSTAIN FSM_CPU_GAME_BIG FSM_CPU_GAME_OTHER FSM_MIN_GAME_BIG FSM_MIN_GAME_OTHER FSM_GPU_GAME FSM_CPU_HI_IN FSM_CPU_HI_OUT FSM_CPU_MOD_IN FSM_CPU_MOD_OUT FSM_GPU_GAME_IN FSM_GPU_GAME_OUT FSM_GPU_HI_IN FSM_GPU_HI_OUT FSM_UP_S FSM_DOWN_S FSM_PAIR_S FSM_WARMUP_S FSM_DWELL_HEAVY_S FSM_DWELL_GAME_S FSM_DWELL_SUSTAIN_S FSM_THERMAL_HOLD_S FSM_TEMP_IN FSM_TEMP_OUT FSM_PSI_MOD FSM_PSI_HI FSM_SKIN_HI FSM_SKIN_LO FSM_ADPF_HI FSM_HR_SOFT FSM_HR_HARD FSM_GAME_HINT LOG_VERBOSE FSM_BOUNDS FSM_ALPHA FSM_CUR_HEAVY FSM_CUR_MOD CAP_MIN_FOLLOW CAP_MIN_LO CAP_MIN_HI CAP_MIN_PCT_LO CAP_MIN_PCT_HI FSM_LEARN FSM_LEARN_RATE PROBE_CADENCE QUIET_NIGHT QUIET_NIGHT_S IDLE_UCLAMP APP_PROFILE GAME_DND WIFI_PS CAMERA_HOLD CAMERA_HOLD_PCT CAMERA_HOLD_PKGS FSM_JOINT GAME_CPUSET_FIX'
+KEYS='STRATEGY APP_SWITCH_TIER INTERVAL GAME_GRACE_SEC SUP_STYLE LIMITER LIMITER_APPS LIMITER_GAMES LIMITER_SAMPLE LIMITER_MARGIN LIMITER_SMOOTH LIMITER_PREFER SUPPRESS GOV_UP_BIG GOV_DOWN_BIG GOV_UP_MID GOV_DOWN_MID GOV_UP_LITTLE GOV_DOWN_LITTLE GOV_WALT_FOLLOW FG_ACC CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE CPU_MIN_PCT_BIG CPU_MIN_PCT_MID2 CPU_MIN_PCT_MID CPU_MIN_PCT_LITTLE GPU_PCT GPU_MIN_LOCK GPU_BOOST_OFF BG_LIGHT BIG_MIN BIG_OFFLINE CPU_MIN_LOCK CPU_FLOOR_M MIN_WINDOW_STEPS CAP_BACKEND SCREEN_UNCAP SCREEN_POLICY SOFF_INTERVAL SCREEN_STATE_PATH IDLE_CURRENT_MA IDLE_HOLD_CYCLE IDLE_INTERVAL WAKE_DELTA_MA BATT_CURRENT_PATH BATT_CURRENT_UNIT BOOT_FULL_S PSI_ADAPT PSI_GAIN PSI_STEP PSI_HOLD PSI_BACK TH_CAP TH_HIGH TH_LOW TH_STEP TH_MAX TH_BACK CHG_UNCAP CHG_PCT ADAPT_UP_MAX ADAPT_DOWN_MAX BATT_STEP BATT_LOW BATT_LOW_CUT BATT_CRIT BATT_CRIT_CUT FSM_CPU_DEEP_BIG FSM_CPU_DEEP_OTHER FSM_MIN_DEEP_BIG FSM_MIN_DEEP_OTHER FSM_GPU_DEEP FSM_CPU_LIGHT_BIG FSM_CPU_LIGHT_OTHER FSM_MIN_LIGHT_BIG FSM_MIN_LIGHT_OTHER FSM_GPU_LIGHT FSM_CPU_MOD_BIG FSM_CPU_MOD_OTHER FSM_MIN_MOD_BIG FSM_MIN_MOD_OTHER FSM_GPU_MOD FSM_CPU_HEAVY_BIG FSM_CPU_HEAVY_OTHER FSM_MIN_HEAVY_BIG FSM_MIN_HEAVY_OTHER FSM_GPU_HEAVY FSM_CPU_SUSTAIN_BIG FSM_CPU_SUSTAIN_OTHER FSM_MIN_SUSTAIN_BIG FSM_MIN_SUSTAIN_OTHER FSM_GPU_SUSTAIN FSM_CPU_GAME_BIG FSM_CPU_GAME_OTHER FSM_MIN_GAME_BIG FSM_MIN_GAME_OTHER FSM_GPU_GAME FSM_CPU_HI_IN FSM_CPU_HI_OUT FSM_CPU_MOD_IN FSM_CPU_MOD_OUT FSM_GPU_GAME_IN FSM_GPU_GAME_OUT FSM_GPU_HI_IN FSM_GPU_HI_OUT FSM_UP_S FSM_DOWN_S FSM_PAIR_S FSM_WARMUP_S FSM_DWELL_HEAVY_S FSM_DWELL_GAME_S FSM_DWELL_SUSTAIN_S FSM_THERMAL_HOLD_S FSM_TEMP_IN FSM_TEMP_OUT FSM_PSI_MOD FSM_PSI_HI FSM_SKIN_HI FSM_SKIN_LO FSM_ADPF_HI FSM_HR_SOFT FSM_HR_HARD FSM_GAME_HINT LOG_VERBOSE FSM_BOUNDS FSM_ALPHA FSM_CUR_HEAVY FSM_CUR_MOD CAP_MIN_FOLLOW CAP_MIN_LO CAP_MIN_HI CAP_MIN_PCT_LO CAP_MIN_PCT_HI FSM_LEARN FSM_LEARN_RATE PROBE_CADENCE QUIET_NIGHT QUIET_NIGHT_S IDLE_UCLAMP APP_PROFILE GAME_DND WIFI_PS CAMERA_HOLD CAMERA_HOLD_PCT CAMERA_HOLD_PKGS FSM_JOINT GAME_CPUSET_FIX AUTO_BATT BG_TRIM BG_TRIM_INTERVAL BOOT_TRIM CHARGE_SAVER COOL_PERF DRAIN_HIGH FSM_TICK_S QUIET_NIGHT_END QUIET_NIGHT_START SYS_TUNE'
 
 is_key() {
   for k in $KEYS; do [ "$1" = "$k" ] && return 0; done
@@ -455,45 +455,54 @@ cfg_set() {
       BATT_LOW_CUT)   [ "$_v" -ge 0 ] && [ "$_v" -le 30 ] || die "RANGE" ;;
       BATT_CRIT)      [ "$_v" -ge 1 ] && [ "$_v" -le 95 ] || die "RANGE" ;;
       BATT_CRIT_CUT)  [ "$_v" -ge 0 ] && [ "$_v" -le 30 ] || die "RANGE" ;;
+      # 下面这些键是开关或独立量纲，落到默认的 1-100 会被误判：
+      # 开关的 0 被拒、夜间间隔 60-1800 被夹到 100、耗电阈值 5 以下被拒。
+      AUTO_BATT|BG_TRIM|BOOT_TRIM|CHARGE_SAVER|COOL_PERF|SYS_TUNE)
+                      is_switch "$_v" || die "RANGE" ;;
+      QUIET_NIGHT_START|QUIET_NIGHT_END)
+                      [ "$_v" -ge 0 ] && [ "$_v" -le 23 ] || die "RANGE" ;;
+      BG_TRIM_INTERVAL) [ "$_v" -ge 30 ] && [ "$_v" -le 600 ] || die "RANGE" ;;
+      DRAIN_HIGH)     [ "$_v" -ge 5 ] && [ "$_v" -le 40 ] || die "RANGE" ;;
+      FSM_TICK_S)     [ "$_v" -ge 1 ] && [ "$_v" -le 60 ] || die "RANGE" ;;
       *)              [ "$_v" -ge 1 ] && [ "$_v" -le 100 ] || die "RANGE" ;;
     esac
     # 温控的迟滞带：恢复线必须低于触发线，否则温度在阈值附近会逐档来回抖。
     if [ "$_k" = TH_LOW ]; then
-      _hi=$(conf_read TH_HIGH)
+      _hi=${TH_HIGH_FINAL:-$(conf_read TH_HIGH)}
       case "$_hi" in ''|*[!0-9]*) : ;; *) [ "$_v" -lt "$_hi" ] || die "TH_ORDER" ;; esac
     fi
     if [ "$_k" = TH_HIGH ]; then
-      _lo=$(conf_read TH_LOW)
+      _lo=${TH_LOW_FINAL:-$(conf_read TH_LOW)}
       case "$_lo" in ''|*[!0-9]*) : ;; *) [ "$_v" -gt "$_lo" ] || die "TH_ORDER" ;; esac
     fi
     # 电量两档必须错开：CRIT 必须低于 LOW，否则两刀会在同一区间叠加。
     if [ "$_k" = BATT_LOW ]; then
-      _cr=$(conf_read BATT_CRIT)
+      _cr=${BATT_CRIT_FINAL:-$(conf_read BATT_CRIT)}
       case "$_cr" in ''|*[!0-9]*) : ;; *) [ "$_v" -gt "$_cr" ] || die "BATT_ORDER" ;; esac
     fi
     # 0 = 关；非 0 时必须至少能凑出一整档，否则界面上填 5、实际一档 10。
     if [ "$_k" = PSI_GAIN ] && [ "$_v" -gt 0 ]; then
-      _st=$(conf_read PSI_STEP)
+      _st=${PSI_STEP_FINAL:-$(conf_read PSI_STEP)}
       case "$_st" in ''|*[!0-9]*) _st=5 ;; esac
       [ "$_v" -ge "$_st" ] || die "PSI_ORDER"
     fi
     if [ "$_k" = PSI_STEP ]; then
-      _g=$(conf_read PSI_GAIN)
+      _g=${PSI_GAIN_FINAL:-$(conf_read PSI_GAIN)}
       case "$_g" in ''|*[!0-9]*) _g=10 ;; esac
       { [ "$_g" -eq 0 ] || [ "$_v" -le "$_g" ]; } || die "PSI_ORDER"
     fi
     if [ "$_k" = TH_MAX ] && [ "$_v" -gt 0 ]; then
-      _ts=$(conf_read TH_STEP)
+      _ts=${TH_STEP_FINAL:-$(conf_read TH_STEP)}
       case "$_ts" in ''|*[!0-9]*) _ts=5 ;; esac
       [ "$_v" -ge "$_ts" ] || die "TH_ORDER"
     fi
     if [ "$_k" = TH_STEP ]; then
-      _tm=$(conf_read TH_MAX)
+      _tm=${TH_MAX_FINAL:-$(conf_read TH_MAX)}
       case "$_tm" in ''|*[!0-9]*) _tm=25 ;; esac
       { [ "$_tm" -eq 0 ] || [ "$_v" -le "$_tm" ]; } || die "TH_ORDER"
     fi
     if [ "$_k" = BATT_CRIT ]; then
-      _lo=$(conf_read BATT_LOW)
+      _lo=${BATT_LOW_FINAL:-$(conf_read BATT_LOW)}
       case "$_lo" in ''|*[!0-9]*) : ;; *) [ "$_v" -lt "$_lo" ] || die "BATT_ORDER" ;; esac
     fi
   fi
@@ -508,33 +517,32 @@ cfg_set() {
 # 一次保存所有键：逐键 conf_set 是三十多次 root IPC，要十几秒。
 cmd_conf_set_many() {
   [ "$#" -gt 0 ] || die "BAD_ARGS"
-  _n=0
-  for _kv in "$@"; do
-    case "$_kv" in
-      *=*) ;;
-      *) die "BAD_KV" ;;
-    esac
-    _k=${_kv%%=*}
-    _v=${_kv#*=}
-    [ -n "$_k" ] || die "BAD_KV"
-    # 键名必须先验：conf_read 是把键原样拼进 sed 程序的，键里带换行就能
-    is_key "$_k" || [ "$_k" = CPU_GOVERNOR ] || die "BAD_KEY"
-    _n=$((_n + 1))
-    # 值没变就不动文件：既省写入，也不会因为"原样保存"误改配置。
-    [ "$(conf_read "$_k")" = "$_v" ] && continue
-    _err=$( ( cfg_set "$_k" "$_v" ) 2>&1 >/dev/null )
-    if [ $? -ne 0 ]; then
-      printf '%s %s\n' "${_err:-E/WRITE}" "$_k" >&2
-      return 7
-    fi
-  done
-  printf 'OK %s\n' "$_n"
+  # 逐键写主文件会在中途失败时留下"半份新配置"：UI 报错回退，核心却已经读到
+  # 新值。改成在临时副本上写完、全部校验通过后只 mv 一次（同 import_many）。
+  cmd_conf_import_many "$@"
 }
 
 # 导入参数：先在一份临时副本上逐项验证/写入，全部成功才原子替换。
 # 和 conf_set_many 的区别是"失败不留半份"，导入一整份配置时，不能
 cmd_conf_import_many() {
   [ "$#" -gt 0 ] || die "BAD_ARGS"
+  # 成对阈值按"本批最终值"校验：逐键看临时文件时，结果会随参数顺序变化
+  # （preset_apply 先写 TH_HIGH，就会拿旧的 TH_LOW 比较，直接 E/TH_ORDER）。
+  TH_HIGH_FINAL= TH_LOW_FINAL= BATT_CRIT_FINAL= BATT_LOW_FINAL=
+  PSI_GAIN_FINAL= PSI_STEP_FINAL= TH_MAX_FINAL= TH_STEP_FINAL=
+  for _kv in "$@"; do
+    case "$_kv" in
+      TH_HIGH=*)   TH_HIGH_FINAL=${_kv#*=} ;;
+      TH_LOW=*)    TH_LOW_FINAL=${_kv#*=} ;;
+      BATT_CRIT=*) BATT_CRIT_FINAL=${_kv#*=} ;;
+      BATT_LOW=*)  BATT_LOW_FINAL=${_kv#*=} ;;
+      PSI_GAIN=*)  PSI_GAIN_FINAL=${_kv#*=} ;;
+      PSI_STEP=*)  PSI_STEP_FINAL=${_kv#*=} ;;
+      TH_MAX=*)    TH_MAX_FINAL=${_kv#*=} ;;
+      TH_STEP=*)   TH_STEP_FINAL=${_kv#*=} ;;
+    esac
+  done
+  export TH_HIGH_FINAL TH_LOW_FINAL BATT_CRIT_FINAL BATT_LOW_FINAL PSI_GAIN_FINAL PSI_STEP_FINAL TH_MAX_FINAL TH_STEP_FINAL
   _tmp="$CONF.import.$$"
   cp -f "$CONF" "$_tmp" 2>/dev/null || die "WRITE" 5
   _orig="$CONF"
@@ -1765,6 +1773,54 @@ cmd_ds_set() {
   printf 'OK %s=%s\n' "$_k" "$_v"
 }
 
+# 一键恢复内置深睡白名单：把 builtin_white.txt 里"本机装了、但还没在名单里"的包补上。
+# 装机时只补当时已装的包，用户后来装的视频/社交/小说应用不会自动进来。
+cmd_ds_seed_builtin() {
+  _f="$ROOT/scripts/builtin_white.txt"
+  [ -f "$_f" ] || die "NO_LIST" 1
+  _ds_conf_init || die "WRITE" 5
+  _inst="$RUN/.inst.$$"
+  pm list packages 2>/dev/null | sed -n 's/^package://p' | tr -d '\r' | sort -u > "$_inst" || : > "$_inst"
+  _add=0
+  while IFS= read -r _line; do
+    case "$_line" in ''|'#'*) continue ;; esac
+    _p=${_line%%#*}
+    _p=$(printf '%s' "$_p" | tr -d ' \t\r')
+    [ -n "$_p" ] || continue
+    grep -qxF -- "$_p" "$_inst" || continue
+    tr -d '\r' < "$DS_CONF" | grep -qxF -- "white=$_p" && continue
+    ensure_final_newline "$DS_CONF"
+    if printf 'white=%s\n' "$_p" >> "$DS_CONF"; then
+      timeout 2 dumpsys deviceidle whitelist "+$_p" >/dev/null 2>&1
+      _add=$((_add + 1))
+    fi
+  done < "$_f"
+  # 视频 / 社交 / 小说 这三类应用一起放行：这类应用在前台时本来就要保持联网与解码，
+  # 深睡压住它们会表现为"锁屏后视频断、消息延迟"。
+  _cat="$DATA/defaults/app_categories.conf"
+  [ -f "$_cat" ] || _cat="$ROOT/app_categories.conf"
+  if [ -f "$_cat" ]; then
+    while IFS= read -r _line; do
+      case "$_line" in
+        video=*|social=*|reading=*) ;;
+        *) continue ;;
+      esac
+      _p=${_line#*=}
+      _p=$(printf '%s' "$_p" | tr -d ' \t\r')
+      [ -n "$_p" ] || continue
+      grep -qxF -- "$_p" "$_inst" || continue
+      tr -d '\r' < "$DS_CONF" | grep -qxF -- "white=$_p" && continue
+      ensure_final_newline "$DS_CONF"
+      if printf 'white=%s\n' "$_p" >> "$DS_CONF"; then
+        timeout 2 dumpsys deviceidle whitelist "+$_p" >/dev/null 2>&1
+        _add=$((_add + 1))
+      fi
+    done < "$_cat"
+  fi
+  rm -f "$_inst"
+  printf 'OK %s\n' "$_add"
+}
+
 cmd_ds_white_add() {
   _p=${1:-}
   is_package "$_p" || die "BAD_PKG"
@@ -1881,7 +1937,7 @@ cmd_reset_all() {
 case "${1:-}" in
   conf_set|conf_set_many|conf_import_many|preset_apply|games_add|games_del|\
   modes_set|modes_del|cat_set|cat_move|reset_all|pkg|ovr_clear|ds_set|\
-  ds_white_add|ds_white_del|start|stop|restart|pause|resume|safemode_off)
+  ds_white_add|ds_white_del|ds_seed_builtin|start|stop|restart|pause|resume|safemode_off)
     api_write_lock ;;
 esac
 
@@ -1929,6 +1985,7 @@ case "${1:-}" in
   ds_state)   cmd_ds_state ;;
   ds_set)     cmd_ds_set "${2:-}" "${3:-}" ;;
   ds_white_add) cmd_ds_white_add "${2:-}" ;;
+  ds_seed_builtin) cmd_ds_seed_builtin ;;
   ds_white_del) cmd_ds_white_del "${2:-}" ;;
   start)      cmd_start ;;
   stop)       cmd_stop ;;

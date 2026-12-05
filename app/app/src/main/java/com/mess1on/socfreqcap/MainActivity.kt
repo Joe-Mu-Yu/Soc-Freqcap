@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import com.kyant.backdrop.Backdrop
@@ -238,7 +240,12 @@ class MainActivity : ComponentActivity() {
         }
         w.setBackgroundColor(AndroidColor.parseColor("#F7F7F9"))
         w.webViewClient = AssetClient(this)
-        w.webChromeClient = WebChromeClient()
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                android.util.Log.i("SocWebUI", m.message() + " @" + m.lineNumber())
+                return true
+            }
+        }
         w.addJavascriptInterface(Bridge(w), "SOC_APP_NATIVE")
         web = w
     }
@@ -283,6 +290,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val deployed = withContext(Dispatchers.IO) { Payload.isDeployed(this@MainActivity) }
+            android.util.Log.i("SocBoot", "isDeployed=" + deployed)
             if (!deployed) {
                 // 没刷模块也能进：界面用演示数据，功能动作会提示"未安装模块"。
                 demoMode = true
@@ -530,8 +538,15 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val w = web
-        if (w != null && w.canGoBack()) {
-            w.goBack()
+        if (w != null) {
+            /* 页面用 pushState 记了每个 tab，canGoBack 永远为真——直接 goBack 会
+               回到"上一次点的页面"，用户要的是：二级页回一级，一级才退 App。 */
+            w.evaluateJavascript("(window.sfBack && window.sfBack()) ? '1' : '0'") { r ->
+                if (r != "\"1\"") {
+                    /* 一级页：直接退出，别再走回 onBackPressed（会绕回自己） */
+                    finish()
+                }
+            }
             return
         }
         @Suppress("DEPRECATION")
@@ -566,9 +581,14 @@ private fun AppScreen(
     onAction: (Action) -> Unit
 ) {
     val backdrop = rememberLayerBackdrop()
-    val topBarHeight = 56.dp
+    /* 顶栏是 wrap_content，写死 86dp 会小于实际高度，栏就压到内容上。
+       这里用实测高度：栏多高，内容就从多高开始。 */
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var topBarHeight by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(86.dp)
+    }
     val tabBarSpace = 96.dp
-    Box(Modifier.fillMaxSize().background(Miuix.bg(dark))) {
+    Box(Modifier.fillMaxSize().background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))) {
         // 采样层只放静态背景：WebView 每帧变化，放进来会让 layer 每帧重录、玻璃闪烁。
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             DecorativeBackground(dark)
@@ -577,14 +597,27 @@ private fun AppScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .padding(top = topBarHeight, bottom = tabBarSpace)
+                .padding(top = 0.dp, bottom = tabBarSpace)
         ) {
             if (webView != null) {
                 AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
             }
         }
-        TopBar(state, dark, backdrop, onAction)
+        TopBar(
+            state, dark, backdrop, onAction,
+            modifier = Modifier.onSizeChanged {
+                val dp = with(density) { it.height.toDp() }
+                if (dp != topBarHeight) {
+                    topBarHeight = dp
+                    /* 网页顶部留白由页面自己画：这样顶栏是压在页面内容上的，
+                       玻璃后面透的是页面底色/渐变，不会出现一条纯背景色的断带。 */
+                    webView?.evaluateJavascript(
+                        "document.documentElement.style.setProperty('--sf-top','" + dp.value + "px')",
+                        null
+                    )
+                }
+            }
+        )
         GlassTabBar(
             backdrop = backdrop,
             dark = dark,
@@ -603,7 +636,8 @@ private fun TopBar(
     state: UiState,
     dark: Boolean,
     backdrop: Backdrop,
-    onAction: (Action) -> Unit
+    onAction: (Action) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val barShape = androidx.compose.foundation.shape.RoundedCornerShape(
         topStart = 0.dp, topEnd = 0.dp, bottomEnd = 20.dp, bottomStart = 20.dp
@@ -615,7 +649,7 @@ private fun TopBar(
         Level.MUTED -> Miuix.text2(dark)
     }
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(barShape)
             .drawBackdrop(
@@ -630,7 +664,7 @@ private fun TopBar(
                     )
                 }
             )
-            .background(Miuix.bg(dark).copy(alpha = if (dark) 0.42f else 0.35f))
+            .background(Miuix.bg(dark))
     ) {
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
         Row(
@@ -639,16 +673,46 @@ private fun TopBar(
                 .padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StatusDot(statusColor, 8)
-            Spacer(Modifier.width(8.dp))
+            /* 头部按旧版排：圆角图标 + 模块名 + 作者行（带版本胶囊）+ 状态小字 */
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White),
+                contentAlignment = Alignment.Center
+            ) {
+                WaveMark(Color(0xFF2F6BFF), Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     "Soc智能限频",
                     color = Miuix.text(dark),
-                    fontSize = 15.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(state.status, color = Miuix.text2(dark), fontSize = 11.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("梦笙Mess1on & Ktwo ·", color = Miuix.text2(dark), fontSize = 11.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0x1A2F6BFF))
+                            .padding(horizontal = 7.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            moduleVersion(),
+                            color = Color(0xFF2F6BFF),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusDot(statusColor, 6)
+                    Spacer(Modifier.width(5.dp))
+                    Text(state.status, color = Miuix.text2(dark), fontSize = 10.sp)
+                }
             }
             GlassIconButton("↻", dark, backdrop) { onAction(Action.Reload) }
             Spacer(Modifier.width(8.dp))
@@ -948,5 +1012,42 @@ private fun TabGlyph(kind: String, color: Color, modifier: Modifier = Modifier) 
                 )
             }
         }
+    }
+}
+
+
+/** 从 assets/module/module.prop 读版本号；读不到就退回常量。 */
+private fun moduleVersion(): String {
+    return try {
+        MainActivity.CUR?.assets?.open("module/module.prop")?.bufferedReader()?.useLines { lines ->
+            lines.firstOrNull { it.startsWith("version=") }?.removePrefix("version=")?.trim()
+        }?.let { v -> if (v.startsWith("V")) v else "V$v" } ?: "V2.5 Beta7"
+    } catch (e: Throwable) {
+        "V2.5 Beta7"
+    }
+}
+
+/** 头部那条波形图标：和网页里的 path 同形。 */
+@Composable
+private fun WaveMark(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val p = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.10f, h * 0.50f)
+            lineTo(w * 0.28f, h * 0.50f)
+            lineTo(w * 0.40f, h * 0.18f)
+            lineTo(w * 0.55f, h * 0.82f)
+            lineTo(w * 0.68f, h * 0.50f)
+            lineTo(w * 0.90f, h * 0.50f)
+        }
+        drawPath(
+            p, color,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = h * 0.12f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
     }
 }
