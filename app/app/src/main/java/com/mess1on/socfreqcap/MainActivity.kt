@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -446,8 +447,11 @@ private fun TopBar(
     onAction: (Action) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val barShape = androidx.compose.foundation.shape.RoundedCornerShape(
-        topStart = 0.dp, topEnd = 0.dp, bottomEnd = 20.dp, bottomStart = 20.dp
+    /* lens 只支持 RoundedRectangularShape / CornerBasedShape：
+       这里要的是"上方两角圆、下方直角"，用 RoundedCornerShape 的角参数表达。 */
+    val barShape = RoundedCornerShape(
+        topStart = 20.dp, topEnd = 20.dp,
+        bottomStart = 0.dp, bottomEnd = 0.dp
     )
     val statusColor = when (state.level) {
         Level.OK -> Miuix.ok(dark)
@@ -488,7 +492,7 @@ private fun TopBar(
                     .background(Color.White),
                 contentAlignment = Alignment.Center
             ) {
-                WaveMark(Color(0xFF2F6BFF), Modifier.size(22.dp))
+                WaveMark(Color(0xFF0066CC), Modifier.size(22.dp))
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -504,12 +508,12 @@ private fun TopBar(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x1A2F6BFF))
+                            .background(Color(0x1A0066CC))
                             .padding(horizontal = 7.dp, vertical = 1.dp)
                     ) {
                         Text(
                             BuildConfig.VERSION_NAME,
-                            color = Color(0xFF2F6BFF),
+                            color = Color(0xFF0066CC),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -553,6 +557,9 @@ private fun GlassTabBar(
             Modifier
                 .fillMaxWidth()
                 .height(64.dp)
+                /* 导航贴底、背景又是浅色玻璃，没有阴影就和页面糊在一起。
+                   elevation 会向四周扩散，上方能看出 8~10dp 的层次。 */
+                .shadow(elevation = 10.dp, shape = shape, clip = false)
                 .clip(shape)
                 .drawBackdrop(
                     backdrop = backdrop,

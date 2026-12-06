@@ -23,7 +23,7 @@
 /* ── tokens ─────────────────────────────────────────────── */
 :root{
   --bg:#F7F7F9; --surface:#FFFFFF; --surface-2:#F2F2F7; --surface-3:#E9E9EE;
-  --text:rgba(0,0,0,.88); --text-2:rgba(0,0,0,.58); --text-3:rgba(0,0,0,.38);
+  --text:rgba(0,0,0,.88); --text-2:rgba(0,0,0,.62); --text-3:rgba(0,0,0,.58);
   --line:rgba(0,0,0,.06); --line-strong:rgba(0,0,0,.10);
   --accent:#2563EB; --accent-press:#1D4ED8; --on-accent:#fff;
   --ok:#00A64B; --warn:#E08A00; --danger:#D32F2F;
@@ -32,6 +32,7 @@
   --glass-line:rgba(255,255,255,.55);
   --glass-hi:rgba(255,255,255,.7);
   --glass-shadow:0 12px 32px rgba(0,0,0,.14);
+  --tabbar-shadow:0 -6px 18px rgba(0,0,0,.16), 0 -1px 3px rgba(0,0,0,.10);
   --ease:cubic-bezier(.2,0,0,1);
   --spring:cubic-bezier(.34,1.2,.5,1);
   --r-xs:8px; --r-sm:12px; --r-md:16px; --r-lg:20px; --r-xl:28px;
@@ -42,7 +43,7 @@
 }
 [data-theme="dark"]{
   --bg:#000; --surface:#1C1C1E; --surface-2:#2C2C2E; --surface-3:#3A3A3C;
-  --text:rgba(255,255,255,.92); --text-2:rgba(255,255,255,.60); --text-3:rgba(255,255,255,.38);
+  --text:rgba(255,255,255,.92); --text-2:rgba(255,255,255,.66); --text-3:rgba(255,255,255,.46);
   --line:rgba(255,255,255,.08); --line-strong:rgba(255,255,255,.14);
   --accent:#4C91FF; --accent-press:#6BA4FF; --on-accent:#0B1220;
   --ok:#2FD07A; --warn:#F0B23C; --danger:#FF6B6F;
@@ -51,6 +52,7 @@
   --glass-line:rgba(255,255,255,.12);
   --glass-hi:rgba(255,255,255,.14);
   --glass-shadow:0 12px 32px rgba(0,0,0,.5);
+  --tabbar-shadow:0 -6px 18px rgba(0,0,0,.55), 0 -1px 3px rgba(0,0,0,.35);
 }
 [data-motion="off"]{ --dur:1ms; }
 [data-trans="off"]{
@@ -103,7 +105,7 @@ svg{ width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.75;
 .appbar-s{ font-size:var(--fs-sub); color:var(--text-2); margin-top:2px;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .iconbtn{
-  width:40px; height:40px; flex:none; display:grid; place-items:center;
+  width:44px; height:44px; flex:none; display:grid; place-items:center;
   border-radius:var(--r-sm); color:var(--text-2);
   transition:background var(--dur) var(--ease), transform 120ms var(--ease);
 }
@@ -304,7 +306,7 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 .seg.scene button.on{
   background:var(--accent); color:var(--on-accent); box-shadow:none;
 }
-.seghint{ font-size:12px; color:var(--text-3); margin:8px 4px 0; }
+.seghint{ font-size:12px; color:var(--text-2); margin:8px 4px 0; }
 
 /* ── 性能强度卡 ─────────────────────────────────────────── */
 .strength{ padding:16px; }
@@ -405,12 +407,14 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
   background:var(--glass-bg); border:1px solid var(--glass-line);
   -webkit-backdrop-filter:blur(24px) saturate(180%);
   backdrop-filter:blur(24px) saturate(180%);
-  box-shadow:inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
+  /* 原来只有 --glass-shadow（向下 12px），导航贴底时阴影全被屏幕边缘裁掉，
+     看着像和背景融在一起。改成向上投影，5~10px 就能看出分层。 */
+  box-shadow:inset 0 1px 0 var(--glass-hi), var(--tabbar-shadow);
 }
 .tabbar button{
   flex:1; height:52px; display:flex; flex-direction:column; align-items:center;
   justify-content:center; gap:3px; border-radius:20px;
-  color:var(--text-3); font-size:11px; font-weight:550;
+  color:var(--text-2); font-size:11px; font-weight:550;
   transition:color var(--dur) var(--ease), background var(--dur) var(--ease), transform 120ms var(--ease);
 }
 .tabbar button svg{ width:22px; height:22px; }
@@ -573,7 +577,12 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 /* 未接入的项：置灰 */
 .offrow{ opacity:.55; }
 .offrow .lbl b{ color:var(--text-2); }
-.tile.wide{ grid-column: 1 / -1; }
+.tile.wide{ grid-column:1 / -1; display:grid; grid-template-columns:auto 1fr;
+  grid-template-areas:"icon title" "icon sub"; column-gap:14px; row-gap:1px;
+  align-items:center; padding:16px; }
+.tile.wide .ti{ grid-area:icon; }
+.tile.wide b{ grid-area:title; align-self:end; }
+.tile.wide > span:not(.ti){ grid-area:sub; align-self:start; }
 
 /* 智能策略：展开块独立成行，不挤在标题行里 */
 .expand{ padding:6px 0 10px; border-top:1px solid var(--line); }
@@ -585,6 +594,162 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 .bulkcount{ flex:1; font-size:13px; color:var(--accent); font-weight:600; }
 .approw.sel{ border-color:var(--accent); }
 .approw.checked{ outline:2px solid var(--accent); outline-offset:-2px; background:var(--accent-soft); }
+
+
+/* ═══════════════════════════════════════════════════════════
+   Apple 风格覆盖层：G2 连续圆角、克制材质、系统字体层级
+   说明：保留原有组件结构，只换视觉语言，避免破坏交互脚本。
+   ═══════════════════════════════════════════════════════════ */
+:root{
+  --r-xs:9px; --r-sm:13px; --r-md:17px; --r-lg:22px; --r-xl:30px;
+  --accent:#0066CC; --accent-press:#0057B3; --accent-soft:rgba(0,102,204,.12);
+  --bg:#F2F2F7; --surface:#FFFFFF; --surface-2:#F2F2F7; --surface-3:#E5E5EA;
+  --line:rgba(60,60,67,.10); --line-strong:rgba(60,60,67,.18);
+  --glass-bg:rgba(255,255,255,.78);
+  --glass-line:rgba(255,255,255,.65);
+  --glass-hi:rgba(255,255,255,.85);
+  --glass-shadow:0 16px 40px rgba(20,30,50,.12);
+}
+[data-theme="dark"]{
+  --accent:#0A84FF; --accent-press:#409CFF; --accent-soft:rgba(10,132,255,.20);
+  --bg:#000; --surface:#1C1C1E; --surface-2:#1C1C1E; --surface-3:#2C2C2E;
+  --line:rgba(255,255,255,.10); --line-strong:rgba(255,255,255,.18);
+  --glass-bg:rgba(28,28,30,.72);
+  --glass-line:rgba(255,255,255,.12);
+  --glass-hi:rgba(255,255,255,.18);
+  --glass-shadow:0 16px 40px rgba(0,0,0,.55);
+}
+html{ -webkit-tap-highlight-color:transparent; }
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",system-ui,
+              "MiSans","HarmonyOS Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif;
+  background-color:var(--bg);
+  background-image:
+    radial-gradient(900px 620px at 16% 6%, rgba(0,122,255,.10), transparent 62%),
+    radial-gradient(720px 520px at 94% 78%, rgba(175,82,222,.06), transparent 62%),
+    linear-gradient(180deg, rgba(242,242,247,.96), rgba(242,242,247,0) 42%);
+}
+[data-theme="dark"] body{
+  background-color:#000;
+  background-image:
+    radial-gradient(900px 620px at 16% 6%, rgba(10,132,255,.22), transparent 62%),
+    radial-gradient(720px 520px at 94% 78%, rgba(191,90,242,.14), transparent 62%),
+    linear-gradient(180deg, rgba(0,0,0,.94), rgba(0,0,0,0) 42%);
+}
+
+/* G2：只作用于有 border-radius 的矩形面，胶囊与圆形保持原样 */
+@supports (corner-shape:squircle){
+  /* 只用于容器表面：弹层按钮等小控件保持 G1，避免超椭圆在小尺寸下吃掉文字 */
+  .card,.tile,.notice,.advrow,.empty,.searchbar,.logbox,
+  .bulkbar,.sheet,.sheet-panel,.tabbar,.toast{ corner-shape:squircle; }
+}
+
+/* 内容层：标准材质；导航/弹层：玻璃材质 */
+.card,.tile{
+  background:rgba(255,255,255,.84);
+  -webkit-backdrop-filter:blur(14px) saturate(140%);
+  backdrop-filter:blur(14px) saturate(140%);
+  border:.5px solid rgba(255,255,255,.75);
+  box-shadow:0 1px 2px rgba(0,0,0,.04), 0 12px 28px rgba(20,30,50,.06);
+}
+[data-theme="dark"] .card,[data-theme="dark"] .tile{
+  background:rgba(28,28,30,.84);
+  border-color:rgba(255,255,255,.08);
+  box-shadow:0 1px 2px rgba(0,0,0,.5), 0 16px 36px rgba(0,0,0,.35);
+}
+
+.appbar{
+  background:var(--bg);
+  background:color-mix(in srgb, var(--bg) 78%, transparent);
+  -webkit-backdrop-filter:blur(20px) saturate(180%);
+  backdrop-filter:blur(20px) saturate(180%);
+}
+[data-embed="app"] .appbar{ background:transparent; -webkit-backdrop-filter:none; backdrop-filter:none; }
+.appbar::after{ display:none; }
+.appbar h1{ font-weight:700; letter-spacing:-.02em; }
+.secttl{ font-size:13px; font-weight:600; letter-spacing:0; }
+.row{ border-top:.5px solid var(--line); }
+.card .row:first-child{ border-top:0; }
+.approw{ border:.5px solid var(--line); }
+
+/* 分段控件：iOS 的灰槽 + 白色浮块 */
+.seg{ background:rgba(118,118,128,.12); border:0; padding:2px; border-radius:10px; }
+.seg button{ border-radius:8px; height:32px; }
+.seg button.on{ background:var(--surface); color:var(--text);
+  box-shadow:0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04); }
+[data-theme="dark"] .seg{ background:rgba(118,118,128,.24); }
+[data-theme="dark"] .seg button.on{ background:#636366; }
+.seg.mini{ border-radius:9px; padding:2px; }
+.seg.mini button{ border-radius:7px; }
+.seg.scene{ background:rgba(118,118,128,.12); border:0; padding:2px; }
+.seg.scene button{ height:38px; }
+.seg.scene button.on{ background:var(--surface); color:var(--text);
+  box-shadow:0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04); }
+[data-theme="dark"] .seg.scene{ background:rgba(118,118,128,.24); }
+[data-theme="dark"] .seg.scene button.on{ background:#636366; color:#fff; }
+
+#pauseBtn:disabled{ opacity:.45; }
+#pauseBtn{ height:44px; border-radius:999px; padding:0 var(--cap-pad,26px);
+  background:var(--accent-soft); color:var(--accent); border:0;
+  box-shadow:none; -webkit-backdrop-filter:none; backdrop-filter:none; }
+.appbar-logo{ border-radius:10px; }
+.btn{ border-radius:14px; font-weight:600; }
+.btn.primary{ box-shadow:0 1px 2px rgba(0,0,0,.08); }
+
+/* 控件尺寸贴近 iOS */
+.switch{ width:51px; height:31px; }
+.switch i::before{ width:27px; height:27px; }
+.switch input:checked + i::before{ transform:translateX(20px); }
+.slider::-webkit-slider-thumb{ width:24px; height:24px; margin-top:-10px; }
+.slider::-moz-range-thumb{ width:24px; height:24px; }
+
+/* 导航与弹层 */
+.tabbar{ border-radius:32px; border:.5px solid var(--glass-line);
+  box-shadow:inset 0 1px 0 var(--glass-hi), var(--glass-shadow); }
+.tabbar button.on{ background:transparent; color:var(--accent); font-weight:600; }
+.toast{ border-radius:18px; min-width:200px; justify-content:center;
+  bottom:calc(var(--tabbar-h) + var(--safe-b) + 34px); }
+.sheet{ border-radius:34px 34px 0 0; }
+.sheet-panel{ border-radius:34px 34px 0 0; }
+#sfSheet{ height:100dvh !important; }
+#sfSheet>div{ max-height:88dvh !important; }
+
+@media (prefers-reduced-transparency:reduce){
+  .card,.tile,.tabbar,.toast,.appbar{ background:var(--surface);
+    -webkit-backdrop-filter:none; backdrop-filter:none; }
+}
+
+
+html{ color-scheme:light; }
+[data-theme="dark"]{ color-scheme:dark; }
+@media (prefers-contrast:more){
+  :root{ --line:rgba(60,60,67,.24); --line-strong:rgba(60,60,67,.34);
+         --text-2:rgba(0,0,0,.76); --text-3:rgba(0,0,0,.66); }
+  [data-theme="dark"]{ --line:rgba(255,255,255,.26); --line-strong:rgba(255,255,255,.34);
+         --text-2:rgba(255,255,255,.80); --text-3:rgba(255,255,255,.68); }
+}
+
+/* ── Dynamic Island 胶囊：物理内边距 + 图标光学居中 ───────── */
+.capsule{
+  --cap-h:44px; --cap-r:calc(var(--cap-h) / 2); --cap-pad:26px;
+  --cap-gap:6px; --cap-icon:20px;
+  height:var(--cap-h); padding:0 var(--cap-pad); border-radius:999px;
+  display:inline-flex; align-items:center; justify-content:center;
+  gap:var(--cap-gap); box-sizing:border-box; white-space:nowrap; flex:none;
+}
+.capsule .cap-ico{
+  width:var(--cap-icon); height:var(--cap-icon); flex:none;
+  display:grid; place-items:center;
+  transform:translate(var(--ico-dx,0),var(--ico-dy,0));
+}
+.capsule .cap-ico svg{ width:100%; height:100%; display:block; }
+.capsule .cap-label{ display:block; line-height:1; }
+.pill.capsule{ flex:1; height:44px; padding:0 var(--cap-pad); }
+.pill .cap-ico{ --cap-icon:8px !important; }
+.tag.capsule{ height:22px; padding:0 var(--cap-pad); font-size:11px; }
+.verpill.capsule{ height:20px; padding:0 var(--cap-pad); font-size:10px; line-height:20px; }
+#pauseBtn.capsule{ height:44px; padding:0 var(--cap-pad); }
+#pauseBtn .cap-ico{ color:currentColor; }
 
 </style>
 <script>
@@ -620,7 +785,7 @@ window.addEventListener('error', function (e) {
     <h1 id="pageTitle">Soc智能限频</h1>
     <div class="appbar-s" id="pageSub">
       <span>梦笙Mess1on &amp; Ktwo ·</span>
-      <span class="verpill" id="verPill">V2.5 Beta7</span>
+      <span class="verpill capsule" id="verPill">V2.5 Beta7</span>
     </div>
   </div>
   <button class="iconbtn" id="themeBtn" type="button" aria-label="切换主题">
@@ -633,12 +798,15 @@ window.addEventListener('error', function (e) {
   <!-- ══════════ 概览 ══════════ -->
   <section class="page on" id="p-home" data-title="概览" data-sub="Soc 智能限频">
     <div class="pillrow">
-      <div class="pill" id="statusPill">
-        <i class="dot" aria-hidden="true"></i>
+      <div class="pill capsule" id="statusPill">
+        <i class="dot cap-ico" data-icon-size="8" aria-hidden="true"></i>
         <span id="statusText">连接中</span>
         <span class="pill-sub" id="statusPid"></span>
       </div>
-      <button class="btn ghost sm" id="pauseBtn" type="button">暂停</button>
+      <button class="btn ghost sm capsule" id="pauseBtn" type="button">
+        <span class="cap-ico" id="pauseIco" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></span>
+        <span class="cap-label" id="pauseLbl">暂停</span>
+      </button>
     </div>
 
     <div class="card meter" id="meterCard">
@@ -1222,7 +1390,7 @@ function openSheet(title, bodyNode, actions) {
 
   var box = document.createElement('div');
   box.style.cssText = 'width:100%;max-height:' + Math.round(H * 0.86) + 'px;' +
-    'background:var(--surface,#fff);border-radius:18px 18px 0 0;' +
+    'background:var(--surface,#fff);border-radius:34px 34px 0 0;corner-shape:squircle;' +
     'padding:14px 16px 20px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;' +
     'box-shadow:0 -12px 40px rgba(0,0,0,.18)';
 
@@ -1260,6 +1428,7 @@ function openSheet(title, bodyNode, actions) {
   mask.addEventListener('click', function (e) { if (e.target === mask) closeSheet(); });
   document.body.appendChild(mask);
   g_sheet = mask;
+  scheduleCapsules();
   return { body: body, height: H };
 }
 
@@ -1388,12 +1557,16 @@ function renderStatus() {
   var s = store.status || {};
   var info = stateInfo(s);
   var pill = $('#statusPill');
-  pill.className = 'pill ' + info.cls;
+  pill.className = 'pill capsule ' + info.cls;
   $('#statusText').textContent = info.t;
   $('#statusPid').textContent = s.pid ? 'PID ' + s.pid : (s.npkg ? s.npkg + ' 个游戏' : '');
   var pb = $('#pauseBtn');
-  pb.textContent = s.safemode === '1' ? '退出安全模式' : (s.paused === '1' ? '恢复' : '暂停');
+  var pl = $('#pauseLbl'), pi = $('#pauseIco');
+  var label = s.safemode === '1' ? '退出安全模式' : (s.paused === '1' ? '恢复' : '暂停');
+  if (pl) pl.textContent = label; else pb.textContent = label;
+  if (pi) pi.innerHTML = (s.safemode === '1' || s.paused === '1') ? CAP_PLAY_ICON : CAP_PAUSE_ICON;
   pb.disabled = !store.ready || DEMO || s.disabled === '1' || lifecycleBusy || (s.paused === '1' && s.alive === '1');
+  scheduleCapsules();
   if (nativeBridge && typeof nativeBridge.setStatus === 'function' && !DEMO) nativeBridge.setStatus(info.t, info.cls);
 }
 
@@ -1468,7 +1641,7 @@ function applyScene(scene) {
   function applied() { store.sceneDirty = false; strVal = scene === 'sav' ? 30 : 60; }
   if (store.preset.none !== '1') return runConfigAction(['preset_apply', scene], message, applied);
   if (scene === 'bal') { toast('本机没有均衡预设', { bad: true }); return; }
-  var args = ['conf_set_many', 'STRATEGY=cap', 'SUP_STYLE=sav'];
+  var args = ['conf_set_many', 'STRATEGY=cap'];
   SCENE_KEYS.forEach(function (p) {
     var k = 'CPU_PCT_' + p[0];
     args.push(k + '=' + Math.max(1, Math.round(num(store.conf[k], 60) * 0.78)));
@@ -1613,8 +1786,7 @@ function renderFuncGrid() {
       ['smart', 'tune2', '智能设置', '开关、学习、温度控制']
     ]},
     { title: '限频模式', items: [
-      ['capstrategy', 'wrench', '限频策略', '强度、游戏、熄屏、核心控制'],
-      ['suppress', 'speed', '动态封顶', '按负载自动压低天花板']
+      ['capstrategy', 'wrench', '限频策略', '强度、GPU Boost、熄屏、核心控制']
     ]},
     { title: '其他', items: [
       ['apps', 'apps', '应用策略', '场景、名单'],
@@ -1662,7 +1834,6 @@ var FUNC_ICONS = {
 
 var ADV_ENTRIES = [
   { id: 'capstrategy', label: '限频策略', hint: '强度、游戏、熄屏、核心控制' },
-  { id: 'suppress', label: '动态封顶', hint: '按负载自动压低天花板' },
   { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
   { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
   { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
@@ -1948,52 +2119,6 @@ function renderSmartSettings(body) {
   cfgSlider(c1, '决策周期', 'FSM_TICK_S', 1, 60, 2, ' s', '智能模式多久重新决策一次', smart);
 }
 
-function renderSuppress(body) {
-  var c = store.conf || {};
-  var smart = c.STRATEGY === 'smart';
-  var limiter = c.LIMITER === '1';
-
-  cfgSection(body, '动态封顶');
-  var c1 = cfgCard(body);
-  cfgSwitch(c1, '动态封顶', 'SUPPRESS', 0,
-            smart ? '智能模式已接管封顶，切到限频模式后可调整' : '负载恢复时放开，持续低载时收紧', !smart);
-  c1.appendChild(makeRow('与辅助调速器互斥',
-    limiter ? '辅助调速器已开启，动态封顶不会运行' : '两者同时开启时，动态封顶让位',
-    el('span', 'tag' + (limiter ? ' bad' : ''), limiter ? '当前互斥' : '互斥')));
-
-  /* 两档压制风格：省电档 mid 收到 85%，均衡档留 90%，核心按 SUP_STYLE 取 */
-  cfgSection(body, '压制档位');
-  var cSeg = cfgCard(body);
-  var seg = el('div', 'seg');
-  [['bal', '均衡 · 90%'], ['sav', '省电 · 85%']].forEach(function (o) {
-    var b = el('button', null, o[1]);
-    b.type = 'button';
-    b.className = c.SUP_STYLE === o[0] ? 'on' : '';
-    b.disabled = smart;
-    b.onclick = function () {
-      if (store.conf.SUPPRESS !== '1') { toast('先打开动态封顶'); return; }
-      return runConfigAction(['conf_set_many', 'SUP_STYLE=' + o[0]], '已保存压制风格');
-    };
-    seg.appendChild(b);
-  });
-  cSeg.appendChild(seg);
-  cSeg.appendChild(el('p', 'seghint',
-    '省电风格的中间档为 85%，均衡风格为 90%；这里显示的是相对固定上限的比例。'));
-
-  cfgSection(body, '它会做什么');
-  var c2 = cfgCard(body);
-  [['活动恢复', '放回当前固定上限'],
-   ['持续低载', '收紧天花板；具体档位和生效值见状态页']].forEach(function (r) {
-    c2.appendChild(makeRow(r[0], r[1], el('span', 'tag', '自动')));
-  });
-
-  cfgSection(body, '说明');
-  var c3 = cfgCard(body);
-  c3.appendChild(el('p', 'seghint',
-    '动态封顶只压上限、不抬下限；它和「性能强度」里的固定百分比是两个层次：' +
-    '固定百分比是基准，动态封顶在此基础上按负载再乘系数。'));
-}
-
 
 /* ── 工具页：导出 / 导入 / 恢复默认 / 日志 ──
    全部走 openAdv 的二级页，不再用底部弹层（那套在 WebView 里渲染不出来）。 */
@@ -2012,7 +2137,7 @@ function renderCapStrategy(body) {
 
   cfgSection(body, '场景');
   var c2 = cfgCard(body);
-  c2.appendChild(makeRow('游戏', '命中名单交还系统，不限制', el('span', 'tag', '不限制')));
+  c2.appendChild(makeRow('游戏', '命中名单交还系统，不限制', el('span', 'tag capsule', '不限制')));
   var screenOn = store.conf.SCREEN_POLICY !== 'uncap';
   var screenRow = makeRow('熄屏保持封顶', '关掉则熄屏交还系统',
     makeSwitch(screenOn, function (v) {
@@ -2023,6 +2148,10 @@ function renderCapStrategy(body) {
 
   cfgSection(body, '核心控制');
   var c3 = cfgCard(body);
+  cfgSwitch(c3, 'GPU Boost', 'GPU_BOOST_OFF', {
+    get: function (c) { return c.GPU_BOOST_OFF !== '1'; },
+    patch: function (on) { return { GPU_BOOST_OFF: on ? 0 : 1 }; }
+  }, '允许厂商 GPU 抬频；关闭则压制 boost 源并锁最低档', !smart);
   cfgSwitch(c3, '超大核离线', 'BIG_OFFLINE', 0, '常态关闭最高频簇，游戏时自动拉回', !smart);
   cfgSwitch(c3, '超大核最低频', 'BIG_MIN', 0, '不关核，只压到最低频点', !smart);
   cfgSwitch(c3, 'CPU 下限锁', 'CPU_MIN_LOCK', 0, '各簇最低频压到硬件最低', !smart);
@@ -2049,7 +2178,7 @@ function renderGlobalSettings(body) {
 
   cfgSection(body, '系统优化（WiFi / 网络 / 内存）');
   var g4 = cfgCard(body);
-  cfgSwitch(g4, 'WiFi / 网络 / 内存调优', 'SYS_TUNE', 1, 'VM / 网络 / WiFi 低风险调优', true);
+  cfgSwitch(g4, 'WiFi / 网络 / 内存调优', 'SYS_TUNE', 0, 'VM / 网络 / WiFi 低风险调优；KTU 对齐默认关', true);
   cfgSwitch(g4, '开机精简', 'BOOT_TRIM', 0, '停调试/遥测服务，关 WiFi 后台扫描', true);
   cfgSwitch(g4, '后台内存回收', 'BG_TRIM', 0, '定期释放页缓存，不杀进程', true);
   cfgSlider(g4, '回收间隔', 'BG_TRIM_INTERVAL', 30, 600, 90, ' s', '多久回收一次', true);
@@ -2127,18 +2256,25 @@ function renderSmartStrategyRefresh() {
   if (route.tab === 'adv' && route.adv === 'fsm') renderAdvGroup('fsm');
 }
 
+var lastPolicySig = '';
 function renderPolicy() {
   var box = $('#policyList');
   if (!box) return;
   var c = store.conf || {}, s = store.status || {};
+  /* 每 2 秒轮询都会重跑这里。整块重建会让四个标签每拍"闪一次"，
+     用户看到的就是隔几秒弹一下。值没变就不动 DOM。 */
+  var sig = [c.STRATEGY || '', s.fgsrc || '', c.GPU_BOOST_OFF || '', s.ver || ''].join('|');
+  if (box.childElementCount && sig === lastPolicySig) return;
+  lastPolicySig = sig;
   box.innerHTML = '';
   function item(label, value, cls) {
-    var t = el('span', 'tag' + (cls ? ' ' + cls : ''), value);
+    var t = el('span', 'tag capsule' + (cls ? ' ' + cls : ''), value);
     box.appendChild(makeRow(label, null, t));
   }
   item('调度策略', c.STRATEGY === 'smart' ? '智能' : '固定封顶');
   item('前台来源', s.fgsrc && s.fgsrc !== 'none' ? s.fgsrc : '未上报', 'off');
-  item('后台压制', '固定开');
+  item('GPU Boost', c.GPU_BOOST_OFF === '1' ? '已关闭' : '已开启',
+    c.GPU_BOOST_OFF === '1' ? 'off' : '');
   item('守护', s.ver ? 'V' + s.ver : '—', 'off');
 }
 
@@ -2327,7 +2463,7 @@ function appIcon(pkg) {
   return d;
 }
 
-function tag(text, cls) { return el('span', 'tag' + (cls ? ' ' + cls : ''), text); }
+function tag(text, cls) { return el('span', 'tag capsule' + (cls ? ' ' + cls : ''), text); }
 
 var SCENE_NAMES = { game: '游戏', video: '视频', social: '社交', reading: '阅读', custom: '自定义档位' };
 function appScene(pkg, setting) {
@@ -2336,6 +2472,7 @@ function appScene(pkg, setting) {
 }
 
 function renderApps() {
+  scheduleCapsules();
   $$('#appSeg button').forEach(function (b) {
     var on = b.getAttribute('data-tab') === appTab;
     b.classList.toggle('on', on);
@@ -2710,15 +2847,13 @@ function renderAdvGroup(id) {
   if (id === 'smart') { renderSmartSettings(body); return; }
   if (id === 'global') { renderGlobalSettings(body); return; }
   if (id === 'capstrategy') { renderCapStrategy(body); return; }
-  if (id === 'suppress') { renderSuppress(body); return; }
 
   if (id === 'sleep') {
     var sleepCard = cfgCard(body);
-    sleepCard.appendChild(makeRow('后台压制', '核心固定启用，不提供单独开关', el('span', 'tag', '已启用')));
     cfgSlider(sleepCard, '熄屏巡检', 'SOFF_INTERVAL', 5, 300, 15, ' s', '息屏状态下的检查间隔', true);
     cfgSlider(sleepCard, '静置巡检', 'IDLE_INTERVAL', 10, 300, 30, ' s', '深度空闲时的检查间隔', true);
     cfgSwitch(sleepCard, '游戏免打扰', 'GAME_DND', 0, '游戏前台时使用优先通知', true);
-    cfgSwitch(sleepCard, '游戏 cpuset 修正', 'GAME_CPUSET_FIX', 1, '修正游戏进程分组', true);
+    cfgSwitch(sleepCard, '游戏 cpuset 修正', 'GAME_CPUSET_FIX', 0, '修正游戏进程分组；KTU 对齐默认关', true);
     var ds = el('button', 'btn ghost sm', '管理深度睡眠与白名单');
     ds.type = 'button';
     ds.onclick = function () { appTab = 'doze'; go('apps'); };
@@ -3088,6 +3223,7 @@ function renderAll() {
   renderDevice();
   if (route.tab === 'apps') renderApps();
   if (route.tab === 'adv' && route.adv) renderAdvGroup(route.adv);
+  scheduleCapsules();
 }
 
 /* ── 事件绑定 ───────────────────────────────────────────── */
@@ -3266,19 +3402,19 @@ function hasBridge() {
 function seedDemo() {
   store.conf = {
     STRATEGY: 'cap', FSM_GAME_HINT: '1', GAME_GRACE_SEC: '30', CHG_UNCAP: '1',
-    SCREEN_POLICY: 'cap', BG_LIGHT: '1', TH_CAP: '0',
+    SCREEN_POLICY: 'cap', BG_LIGHT: '0', TH_CAP: '0',
     CPU_PCT_BIG: '65', CPU_PCT_MID2: '64', CPU_PCT_MID: '66', CPU_PCT_LITTLE: '65',
     CPU_MIN_PCT_BIG: '0', CPU_MIN_PCT_MID2: '0', CPU_MIN_PCT_MID: '0', CPU_MIN_PCT_LITTLE: '0',
-    GPU_PCT: '100', CAP_BACKEND: 'auto', CAP_MIN_FOLLOW: '1', CPU_FLOOR_M: '0',
+    GPU_PCT: '100', CAP_BACKEND: 'auto', CAP_MIN_FOLLOW: '0', CPU_FLOOR_M: '0',
     MIN_WINDOW_STEPS: '5', FSM_BOUNDS: '1', FSM_ALPHA: '0', FSM_TEMP_IN: '75',
     FSM_TEMP_OUT: '65', FSM_PSI_MOD: '20', FSM_PSI_HI: '60', FSM_UP_S: '2',
     FSM_DOWN_S: '6', FSM_DWELL_GAME_S: '8', FSM_LEARN: '1', TH_HIGH: '72',
-    TH_LOW: '60', TH_STEP: '5', PSI_ADAPT: '0', SUPPRESS: '0', SUP_STYLE: 'bal',
+    TH_LOW: '60', TH_STEP: '5', PSI_ADAPT: '0',
     CHG_PCT: '100', BATT_LOW: '15', BATT_LOW_CUT: '30', LIMITER: '0',
     LIMITER_APPS: '0', LIMITER_GAMES: '0', LIMITER_SAMPLE: '3', BIG_MIN: '0',
-    BIG_OFFLINE: '0', CPU_MIN_LOCK: '0', GPU_BOOST_OFF: '1', WIFI_PS: 'auto',
+    BIG_OFFLINE: '0', CPU_MIN_LOCK: '0', GPU_BOOST_OFF: '0', WIFI_PS: 'auto',
     SOFF_INTERVAL: '30', IDLE_INTERVAL: '60', QUIET_NIGHT: '1', QUIET_NIGHT_S: '60',
-    GAME_DND: '0', CAMERA_HOLD: '1', GAME_CPUSET_FIX: '1', APP_PROFILE: '1',
+    GAME_DND: '0', CAMERA_HOLD: '1', GAME_CPUSET_FIX: '0', APP_PROFILE: '1',
     CAMERA_HOLD_PCT: '85', LOG_VERBOSE: '0', PROBE_CADENCE: '1'
   };
   store.status = {
@@ -3324,6 +3460,56 @@ function seedDemo() {
   liveHz = 1420000;
   strVal = 60;
 }
+
+
+/* ── 胶囊光学补偿 ─────────────────────────────────────────
+   胶囊端部是半径 R 的半圆。文字行高的一半为 h 时，端部在
+   文字基线处向内收进 R - sqrt(R² - h²)。除了这段物理收进，
+   再给 max(2, H*0.06) 的视觉余量，避免大字/大圆角时贴边。
+   图标单独按 SVG bbox 的视觉中心做 dx/dy 校正。 */
+var CAP_PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>';
+var CAP_PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5v11l8-5.5z" fill="currentColor" stroke="none"/></svg>';
+var capTimer = null;
+function fitCapsules(root) {
+  var scope = root || document;
+  if (!scope.querySelectorAll) return;
+  var list = scope.querySelectorAll('.capsule');
+  for (var i = 0; i < list.length; i++) {
+    var el = list[i];
+    var h = el.getBoundingClientRect ? el.getBoundingClientRect().height : el.offsetHeight;
+    if (!h) continue;
+    var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    var fs = cs ? parseFloat(cs.fontSize) || 14 : 14;
+    var r = h / 2;
+    var half = fs * 0.52;
+    var inset = r - Math.sqrt(Math.max(0, r * r - half * half));
+    var pad = Math.round(r + inset + Math.max(2, h * 0.06));
+    el.style.setProperty('--cap-h', h + 'px');
+    el.style.setProperty('--cap-r', r + 'px');
+    el.style.setProperty('--cap-pad', pad + 'px');
+    var ico = el.querySelector('.cap-ico');
+    if (!ico) continue;
+    var fixed = parseFloat(ico.getAttribute('data-icon-size') || '0');
+    var size = fixed || Math.max(12, Math.round(h * 0.46));
+    ico.style.setProperty('--cap-icon', size + 'px');
+    var svg = ico.querySelector('svg');
+    if (!svg || !svg.getBBox || !svg.viewBox || !svg.viewBox.baseVal) continue;
+    try {
+      var vb = svg.viewBox.baseVal;
+      var b = svg.getBBox();
+      if (!vb.width || !vb.height || !b.width || !b.height) continue;
+      var dx = ((b.x + b.width / 2) - (vb.x + vb.width / 2)) * (size / vb.width);
+      var dy = ((b.y + b.height / 2) - (vb.y + vb.height / 2)) * (size / vb.height);
+      ico.style.setProperty('--ico-dx', (-dx).toFixed(2) + 'px');
+      ico.style.setProperty('--ico-dy', (-dy).toFixed(2) + 'px');
+    } catch (e) {}
+  }
+}
+function scheduleCapsules() {
+  clearTimeout(capTimer);
+  capTimer = setTimeout(function () { fitCapsules(document); }, 30);
+}
+window.addEventListener('resize', scheduleCapsules);
 
 /* ── 启动 ───────────────────────────────────────────────── */
 function boot() {
