@@ -105,10 +105,14 @@ set_perm "$MODPATH/tools/collect_crash.sh"  0 0 0755
 set_perm "$MODPATH/socfreq.conf" 0 0 0644
 set_perm "$MODPATH/games.txt"    0 0 0644
 
-# WebUI：index.html 只需读；api.sh 必须可执行。
+# 后端 api.sh 放在模块根目录；不再提供 WebUI 页面。
 # 否则不同管理器的 WebUI 直接 ./api.sh 调用会 permission denied。
-set_perm "$MODPATH/webroot/index.html" 0 0 0644
-set_perm "$MODPATH/webroot/api.sh"     0 0 0755
+set_perm "$MODPATH/api.sh" 0 0 0755
+# WebUI 已取消：模块里不再保留 webroot，管理器不会出现「打开」入口
+rm -rf "$MODPATH/webroot" 2>/dev/null
+# WebUI 已取消：控制台只用 App。旧版本留下的页面文件一并清掉。
+rm -f "$MODPATH/webroot/index.html" "$DATA/webroot/index.html" 2>/dev/null
+rm -f "$MODPATH/webroot/reward-wechat.webp" "$MODPATH/webroot/reward-alipay.webp" 2>/dev/null
 
 # 名单统一成 LF：CRLF 行尾的 \r 会让 api.sh 的 grep -x 整行比对全部失配且不报错。
 if [ -f "$MODPATH/games.txt" ]; then
@@ -421,6 +425,45 @@ _cat_soc_defaults
 if [ "$_FRESH_CONF" = 1 ]; then
   _soc_defaults "$DATA/socfreq.conf"
 fi
+
+# 刷入即强制覆盖这几项（换版本/重刷都回到作者的默认）
+_sav_from_adapt() {
+  _big=45; _lit=51; _gpu=36
+  _f=""
+  _s=$(getprop ro.soc.model 2>/dev/null | tr 'a-z' 'A-Z')
+  [ -z "$_s" ] && _s=$(getprop ro.board.platform 2>/dev/null | tr 'a-z' 'A-Z')
+  for _a in "$MODPATH"/adapt/*.conf; do
+    [ -f "$_a" ] || continue
+    _m=$(sed -n 's/^#match soc=//p' "$_a" | head -1)
+    case " $_m " in *" $_s "*) _f="$_a"; break;; esac
+  done
+  [ -n "$_f" ] || return 0
+  _v=$(sed -n 's/^preset_sav_big=//p' "$_f" | head -1)
+  [ -n "$_v" ] && _big=$_v
+  _v=$(sed -n 's/^preset_sav_little=//p' "$_f" | head -1)
+  [ -n "$_v" ] && _lit=$_v
+  _v=$(sed -n 's/^preset_sav_gpu=//p' "$_f" | head -1)
+  [ -n "$_v" ] && _gpu=$_v
+  ui_print "  省电默认（$_s）：大核 ${_big}% / 小核 ${_lit}% / GPU ${_gpu}%"
+}
+
+_force_new_defaults() {
+  _c="$DATA/socfreq.conf"
+  [ -f "$_c" ] || return 0
+  _big=45; _lit=51; _gpu=36
+  _sav_from_adapt
+  for _kv in CPU_PCT_BIG=$_big CPU_PCT_LITTLE=$_lit GPU_PCT=$_gpu \
+             KERNEL_TUNE=2 LIMITER_SAMPLE=3 CAMERA_HOLD_PCT=100; do
+    _k=${_kv%%=*}; _v=${_kv#*=}
+    if grep -q "^$_k=" "$_c"; then
+      sed -i "s|^$_k=.*|$_k=$_v|" "$_c"
+    else
+      echo "$_k=$_v" >> "$_c"
+    fi
+  done
+}
+_force_new_defaults
+
 
 # 机型适配表（adapt/）
 # 有些机器的节点长得不在预期路径上：一个 policy* 目录都读不到、

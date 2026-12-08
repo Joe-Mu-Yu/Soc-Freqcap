@@ -399,6 +399,13 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
 .advrow .slider{ width:120px; }
 
 /* ── 底部导航（玻璃） ───────────────────────────────────── */
+.homelog{
+  margin:0; max-height:230px; overflow:auto; white-space:pre-wrap; word-break:break-all;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; line-height:1.55;
+  color:var(--text-2);
+}
+.homelog::-webkit-scrollbar{ width:0 }
+
 .tabbar{
   position:fixed; z-index:40; left:12px; right:12px;
   bottom:calc(10px + var(--safe-b));
@@ -711,8 +718,11 @@ body{
   bottom:calc(var(--tabbar-h) + var(--safe-b) + 34px); }
 .sheet{ border-radius:34px 34px 0 0; }
 .sheet-panel{ border-radius:34px 34px 0 0; }
-#sfSheet{ height:100dvh !important; }
-#sfSheet>div{ max-height:88dvh !important; }
+/* 这台机器的 WebView 里 dvh/vh 解析为 0，这里写死 !important 会把内联 px 高度
+   覆盖成 0，弹层就完全不可见（导出/导入/日志"点了没反应"就是这个）。
+   高度交给 JS 按 innerHeight/屏幕折算后写成 px。 */
+#sfSheet{ height:auto !important; }
+#sfSheet>div{ max-height:none !important; }
 
 @media (prefers-reduced-transparency:reduce){
   .card,.tile,.tabbar,.toast,.appbar{ background:var(--surface);
@@ -785,7 +795,7 @@ window.addEventListener('error', function (e) {
     <h1 id="pageTitle">Soc智能限频</h1>
     <div class="appbar-s" id="pageSub">
       <span>梦笙Mess1on &amp; Ktwo ·</span>
-      <span class="verpill capsule" id="verPill">V2.5 Beta7</span>
+      <span class="verpill capsule" id="verPill">V2.5 Beta8 fix</span>
     </div>
   </div>
   <button class="iconbtn" id="themeBtn" type="button" aria-label="切换主题">
@@ -835,6 +845,11 @@ window.addEventListener('error', function (e) {
 
     <div class="secttl">当前策略</div>
     <div class="card list" id="policyList"></div>
+
+    <div class="secttl">日志</div>
+    <div class="card" id="homeLogCard">
+      <pre id="homeLog" class="homelog">读取中…</pre>
+    </div>
 
     <div class="notice" id="notice" hidden></div>
   </section>
@@ -1070,7 +1085,7 @@ function humanize(err) {
 var ROOTS = ['/data/adb/modules/soc_freqcap', '/data/adb/ap/modules/soc_freqcap'];
 var nativeBridge = typeof SOC_APP_NATIVE !== 'undefined' ? SOC_APP_NATIVE : null;
 var IS_APP = !!nativeBridge;
-var apiRoot = null, rootProbe = null;
+var apiRoot = null, apiShPath = null, rootProbe = null;
 var bridgeNonce = Date.now().toString(36) + Math.random().toString(36).slice(2);
 var bridgeSeq = 0;
 
@@ -1106,7 +1121,7 @@ function rawExec(cmd) {
         window[key] = function (errno, stdout, stderr) {
           fin({ errno: Number(errno) || 0, stdout: stdout || '', stderr: stderr || '' });
         };
-        ksu.exec(cmd, JSON.stringify({ cwd: '/' }), id);
+        ksu.exec(cmd, '{}', id);
       } else if (typeof mm !== 'undefined' && mm && typeof mm.exec === 'function') {
         Promise.resolve(mm.exec(cmd)).then(function (out) { response(String(out == null ? '' : out)); }).catch(failed);
       } else if (typeof magisk !== 'undefined' && magisk && typeof magisk.exec === 'function') {
@@ -1119,23 +1134,31 @@ function rawExec(cmd) {
 function findRoot() {
   if (IS_APP) {
     var installed = nativeBridge.moduleRoot ? nativeBridge.moduleRoot() : '';
-    return ROOTS.indexOf(installed) >= 0 ? Promise.resolve(installed) : Promise.reject(new Error('E/NO_MODULE'));
+    if (ROOTS.indexOf(installed) >= 0) return Promise.resolve(installed);
+    return Promise.resolve(installed || ROOTS[0]);
   }
   if (apiRoot) return Promise.resolve(apiRoot);
   if (rootProbe) return rootProbe;
-  var probe = ROOTS.map(function (r) {
-    return 'if [ -f ' + q(r + '/webroot/api.sh') + ' ] && [ -x ' + q(r + '/socfreqd') +
-      ' ]; then printf "%s\\n" ' + q(r) + '; exit 0; fi';
-  }).join('; ') + '; exit 0';
-  rootProbe = rawExec(probe).then(function (r) {
-    rootProbe = null;
-    if (r.errno !== 0) throw new Error(r.stderr || '查找模块失败');
-    var line = String(r.stdout || '').split('\n').map(function (x) { return x.trim(); })
-      .filter(function (x) { return ROOTS.indexOf(x) >= 0; })[0];
-    if (!line) throw new Error('E/NO_MODULE');
-    apiRoot = line;
-    return line;
-  });
+
+  /* 逐个根目录试两处：模块根 api.sh（当前布局）、webroot/api.sh（旧布局）。
+     只看 stdout 有没有 ver=，不纠结 errno。 */
+  function probeOne(root, sub) {
+    return rawExec('sh ' + q(root + sub) + ' status').then(function (r) {
+      return String((r && r.stdout) || '').indexOf('ver=') >= 0;
+    }).catch(function () { return false; });
+  }
+  function tryRoot(i) {
+    if (i >= ROOTS.length) return Promise.reject(new Error('E/NO_MODULE'));
+    return probeOne(ROOTS[i], '/api.sh').then(function (ok) {
+      if (ok) { apiRoot = ROOTS[i]; apiShPath = ROOTS[i] + '/api.sh'; return ROOTS[i]; }
+      return probeOne(ROOTS[i], '/webroot/api.sh').then(function (ok2) {
+        if (ok2) { apiRoot = ROOTS[i]; apiShPath = ROOTS[i] + '/webroot/api.sh'; return ROOTS[i]; }
+        return tryRoot(i + 1);
+      });
+    });
+  }
+  rootProbe = tryRoot(0).then(function (r) { rootProbe = null; return r; },
+                             function (e) { rootProbe = null; throw e; });
   return rootProbe;
 }
 
@@ -1143,7 +1166,8 @@ function api() {
   if (DEMO) return Promise.reject(new Error('E/NO_MODULE'));
   var args = Array.prototype.slice.call(arguments);
   return findRoot().then(function (root) {
-    var cmd = 'sh ' + q(root + '/webroot/api.sh') + ' ' + args.map(q).join(' ') +
+    var shPath = apiShPath || (root + '/api.sh');
+    var cmd = 'sh ' + q(shPath) + ' ' + args.map(q).join(' ') +
       ' 2>&1; _sf_rc=$?; printf "\\n__SOCFREQ_RC__=%s\\n" "$_sf_rc"; exit "$_sf_rc"';
     return rawExec(cmd);
   }).then(function (r) {
@@ -1157,7 +1181,8 @@ function api() {
       if (code !== 0) throw new Error(text.trim() || '退出码 ' + code);
       return text;
     }
-    if (r.errno !== 0) throw new Error(String(r.stderr || text || '执行失败').trim());
+    if (r && r.errno != null && Number(r.errno) !== 0)
+      throw new Error(String(r.stderr || text || '执行失败').trim());
     throw new Error('E_BRIDGE 未收到执行回执');
   });
 }
@@ -1383,9 +1408,17 @@ function openSheet(title, bodyNode, actions) {
   closeSheet();
   var H = vpHeight();
 
+  /* WebView 里 innerHeight/visualViewport 高度都是 0，测量值不可用。
+     按屏幕物理高 / dpr 折算，并强制一个下限，弹层才有高度。 */
+  if (!isFinite(H) || H < 200) {
+    var dpr0 = window.devicePixelRatio || 3;
+    H = Math.round(((window.screen && window.screen.height) || 2340) / dpr0);
+    if (!isFinite(H) || H < 200) H = 760;
+  }
+
   var mask = document.createElement('div');
   mask.id = 'sfSheet';
-  mask.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:' + H + 'px;' +
+  mask.style.cssText = 'position:fixed;left:0;right:0;bottom:0;width:100%;' +
     'z-index:9999;background:rgba(0,0,0,.38);display:flex;align-items:flex-end';
 
   var box = document.createElement('div');
@@ -1425,7 +1458,8 @@ function openSheet(title, bodyNode, actions) {
   box.appendChild(acts);
 
   mask.appendChild(box);
-  mask.addEventListener('click', function (e) { if (e.target === mask) closeSheet(); });
+  /* 暂不绑定遮罩点击关闭：WebView 会在同一触摸后再派发一次 click，
+     落到新遮罩上直接把面板关掉（表现为“点了没反应”）。 */
   document.body.appendChild(mask);
   g_sheet = mask;
   scheduleCapsules();
@@ -1786,7 +1820,8 @@ function renderFuncGrid() {
       ['smart', 'tune2', '智能设置', '开关、学习、温度控制']
     ]},
     { title: '限频模式', items: [
-      ['capstrategy', 'wrench', '限频策略', '强度、GPU Boost、熄屏、核心控制']
+      ['capstrategy', 'wrench', '限频策略', '强度、GPU Boost、熄屏、核心控制'],
+      ['ktune', 'tune2', '内核参数调优', '调速器限速、uclamp 上限']
     ]},
     { title: '其他', items: [
       ['apps', 'apps', '应用策略', '场景、名单'],
@@ -1834,6 +1869,7 @@ var FUNC_ICONS = {
 
 var ADV_ENTRIES = [
   { id: 'capstrategy', label: '限频策略', hint: '强度、游戏、熄屏、核心控制' },
+  { id: 'ktune', label: '内核参数调优', hint: '调速器限速、uclamp 上限' },
   { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
   { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
   { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
@@ -2123,6 +2159,149 @@ function renderSmartSettings(body) {
 /* ── 工具页：导出 / 导入 / 恢复默认 / 日志 ──
    全部走 openAdv 的二级页，不再用底部弹层（那套在 WebView 里渲染不出来）。 */
 
+var ktClusters = null;
+
+function ktLoadClusters() {
+  if (ktClusters) return Promise.resolve(ktClusters);
+  return api('cores').then(function (t) {
+    var pol = {}, lines = String(t || '').split('\n');
+    lines.forEach(function (line) {
+      var m = /^core(pol|hz)_(\d+)=(\d+)/.exec(line.trim());
+      if (!m) return;
+      var idx = Number(m[2]), val = Number(m[3]);
+      if (m[1] === 'pol') pol[val] = pol[val] || { id: val, max: 0 };
+      else {
+        /* corehz_<核心>=频率，需要知道它属于哪个 policy */
+      }
+      if (m[1] === 'pol') pol[val].seen = 1;
+    });
+    /* 再扫一遍：把每个核心的频率归到它的 policy 上 */
+    var owners = {};
+    lines.forEach(function (line) {
+      var m = /^corepol_(\d+)=(\d+)/.exec(line.trim());
+      if (m) owners[Number(m[1])] = Number(m[2]);
+    });
+    lines.forEach(function (line) {
+      var m = /^corehz_(\d+)=(\d+)/.exec(line.trim());
+      if (!m) return;
+      var p = owners[Number(m[1])];
+      if (p === undefined) return;
+      pol[p] = pol[p] || { id: p, max: 0 };
+      pol[p].max = Math.max(pol[p].max, Number(m[2]));
+    });
+    var list = Object.keys(pol).map(function (k) { return pol[k]; });
+    list.sort(function (a, b) { return b.max - a.max; });
+    var names = list.length >= 4 ? ['超大核', '大核', '中核', '小核']
+              : list.length === 3 ? ['超大核', '大核', '小核']
+              : list.length === 2 ? ['超大核', '小核'] : ['核心'];
+    ktClusters = list.map(function (x, i) { return { name: names[i] || ('簇' + i), rank: i }; });
+    return ktClusters;
+  }).catch(function () { ktClusters = []; return ktClusters; });
+}
+
+function ktRerender() {
+  /* 整页重建：renderKernelTune 只往 body 里追加，不清空会叠出两份 */
+  if (route.tab === 'adv' && route.adv) renderAdvGroup(route.adv);
+}
+
+function ktInput(cardEl, label, key, val, unit, desc) {
+  var row = el('div', 'row');
+  var l = el('div', 'lbl');
+  l.appendChild(el('b', null, label));
+  if (desc) l.appendChild(el('span', null, desc));
+  row.appendChild(l);
+  var inp = document.createElement('input');
+  inp.type = 'number';
+  inp.value = val;
+  inp.style.cssText = 'width:96px;height:38px;text-align:right;padding:0 10px;border-radius:10px;' +
+    'border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:14px';
+  inp.onchange = function () {
+    setK(key, String(inp.value || 0)).then(ktRerender).catch(function (e) {
+      toast(humanize(e), { bad: true });
+    });
+  };
+  row.appendChild(inp);
+  if (unit) {
+    var u = el('span', null, unit);
+    u.style.cssText = 'margin-left:6px;color:var(--text-3);font-size:12px';
+    row.appendChild(u);
+  }
+  cardEl.appendChild(row);
+}
+
+function renderKernelTune(body) {
+  var cur = store.conf.KERNEL_TUNE || '0';
+  var on = cur !== '0';
+
+  cfgSection(body, '内核参数动态调优');
+  var card = el('div', 'card');
+  card.appendChild(el('p', 'seghint',
+    '只调两样：调速器升/降频限速、uclamp.max。关闭即还原成模块写入前的值。'));
+
+  var sw = makeSwitch(on, function (v) {
+    setK('KERNEL_TUNE', v ? '2' : '0').then(ktRerender).catch(function (e) {
+      toast(humanize(e), { bad: true });
+    });
+  }, false, '内核参数动态调优');
+  var swRow = makeRow('内核参数动态调优',
+    '调速器限速与 uclamp 上限；关闭即还原', sw);
+  card.appendChild(swRow);
+
+
+  if (on) {
+    var seg = el('div', 'seg');
+    seg.setAttribute('role', 'tablist');
+    seg.style.marginTop = '12px';
+    [['1', '均衡'], ['2', '省电'], ['3', '自定义']].forEach(function (it) {
+      var b = el('button', null, it[1]);
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      if (cur === it[0]) b.classList.add('on');
+      b.onclick = function () {
+        setK('KERNEL_TUNE', it[0]).then(ktRerender).catch(function (e) {
+          toast(humanize(e), { bad: true });
+        });
+      };
+      seg.appendChild(b);
+    });
+    card.appendChild(seg);
+  }
+  body.appendChild(card);
+
+  if (cur === '3') {
+    ktLoadClusters().then(function (cls) {
+      cfgSection(body, '调速器限速（µs）');
+      var g = cfgCard(body);
+      (cls || []).forEach(function (c) {
+        ktInput(g, c.name + ' 升频', 'KT_UP' + c.rank,
+          store.conf['KT_UP' + c.rank] || '500', 'µs', '0 表示不限');
+        ktInput(g, c.name + ' 降频', 'KT_DN' + c.rank,
+          store.conf['KT_DN' + c.rank] || '0', 'µs', '一般留 0');
+      });
+      cfgSection(body, 'uclamp 上限（按任务组）');
+      var u = cfgCard(body);
+      ktInput(u, 'top-app', 'KT_UM0', store.conf.KT_UM0 || '70', '', '前台任务组');
+      ktInput(u, 'foreground', 'KT_UM1', store.conf.KT_UM1 || '50', '', '可见后台');
+      ktInput(u, 'dex2oat', 'KT_UM2', store.conf.KT_UM2 || '30', '', '编译任务组');
+      body.appendChild(el('p', 'seghint', 'uclamp 按任务组划分，没有"按核心簇"的节点。'));
+    });
+  }
+
+  cfgSection(body, '预设具体值');
+  var info = el('div', 'card list');
+  [['调速器限速', '均衡 500µs 全档 · 省电 超大1000 / 大1250 / 中1500 / 小1500，降频 0'],
+   ['uclamp 上限', '均衡 70/50/30 · 省电 60/40/20']
+  ].forEach(function (it) {
+    var r = el('div', 'row');
+    var l = el('div', 'lbl');
+    l.appendChild(el('b', null, it[0]));
+    l.appendChild(el('span', null, it[1]));
+    r.appendChild(l);
+    info.appendChild(r);
+  });
+  body.appendChild(info);
+}
+
 function renderCapStrategy(body) {
   var smart = store.conf.STRATEGY === 'smart';
   /* 性能强度卡（总滑杆 + 分簇 + GPU）是唯一的百分比入口；不再重复「常态封顶」 */
@@ -2148,6 +2327,15 @@ function renderCapStrategy(body) {
 
   cfgSection(body, '核心控制');
   var c3 = cfgCard(body);
+  ktInput(c3, 'GPU mod_percent', 'GPU_MOD_PCT',
+    store.conf.GPU_MOD_PCT != null ? store.conf.GPU_MOD_PCT : '-1', '',
+    '-1 = 不写；0–100 写入 devfreq/mod_percent');
+  ktInput(c3, 'gmu 最低档位', 'GMU_MIN_PWRLVL',
+    store.conf.GMU_MIN_PWRLVL != null ? store.conf.GMU_MIN_PWRLVL : '-1', '',
+    '-1 = 不写；节点不存在则跳过');
+  ktInput(c3, 'gmu 最高档位', 'GMU_MAX_PWRLVL',
+    store.conf.GMU_MAX_PWRLVL != null ? store.conf.GMU_MAX_PWRLVL : '-1', '',
+    '-1 = 不写；节点不存在则跳过');
   cfgSwitch(c3, 'GPU Boost', 'GPU_BOOST_OFF', {
     get: function (c) { return c.GPU_BOOST_OFF !== '1'; },
     patch: function (on) { return { GPU_BOOST_OFF: on ? 0 : 1 }; }
@@ -2159,11 +2347,12 @@ function renderCapStrategy(body) {
 
 function renderGlobalSettings(body) {
   cfgSection(body, '辅助调速器');
-  var g1 = cfgCard(body);
-  cfgSwitch(g1, '辅助调速器', 'LIMITER', 0, '按需求频率 + 固定余量接管上限', true);
-  cfgSwitch(g1, '在 APP 中启用', 'LIMITER_APPS', 0, '亮屏常态生效', true);
-  cfgSwitch(g1, '在游戏中启用', 'LIMITER_GAMES', 0, '游戏前台也由辅助调速器接管上限', true);
-  cfgSlider(g1, '采样方式', 'LIMITER_SAMPLE', 1, 3, 3, '', '1 stat / 2 schedstat / 3 perf', true);
+  var lg = cfgCard(body);
+  cfgSwitch(lg, '辅助调速器', 'LIMITER', 0, '按需求频率 + 固定余量接管上限', true);
+  cfgSwitch(lg, '在 APP 中启用', 'LIMITER_APPS', 0, '亮屏常态生效', true);
+  cfgSwitch(lg, '在游戏中启用', 'LIMITER_GAMES', 0, '游戏前台也由辅助调速器接管', true);
+  cfgSlider(lg, '采样方式', 'LIMITER_SAMPLE', 1, 3, 3, '', '1 stat / 2 schedstat / 3 perf', true);
+  cfgSlider(lg, '余量', 'LIMITER_MARGIN', 100, 600, 100, 'MHz', '需求频率之上预留的余量', true);
 
   cfgSection(body, '低电与夜间');
   var g3 = cfgCard(body);
@@ -2257,6 +2446,20 @@ function renderSmartStrategyRefresh() {
 }
 
 var lastPolicySig = '';
+var lastHomeLog = '';
+function renderHomeLog() {
+  var pre = $('#homeLog');
+  if (!pre) return;
+  api('log', 40).then(function (t) {
+    var txt = String(t || '').trim() || '（暂无日志）';
+    if (txt === lastHomeLog) return;
+    lastHomeLog = txt;
+    var nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+    pre.textContent = txt;
+    if (nearBottom) pre.scrollTop = pre.scrollHeight;
+  }).catch(function () {});
+}
+
 function renderPolicy() {
   var box = $('#policyList');
   if (!box) return;
@@ -2282,6 +2485,7 @@ function renderPolicy() {
 var appTab = 'apps';
 var selectMode = false, selectedPkgs = {};
 var appQuery = '';
+var appLimit = 60;   /* 应用列表先渲染这么多，点“加载更多”再加 */
 var appData = { all: [], apps: [], games: [], modes: [], cat: {}, doze: {} };
 
 function pkgLetter(pkg) {
@@ -2366,7 +2570,11 @@ function loadDoze() {
 function patchIcons() {
   Array.prototype.forEach.call(document.querySelectorAll('img[data-pkg]'), function (img) {
     var u = store.icons[img.getAttribute('data-pkg')];
-    if (u && img.getAttribute('src') !== u) img.src = u;
+    if (!u) return;
+    if (img.getAttribute('src') !== u) img.src = u;
+    img.hidden = false;
+    var letter = img.parentNode && img.parentNode.querySelector('span');
+    if (letter) letter.hidden = true;
   });
 }
 
@@ -2377,8 +2585,8 @@ function loadIcons(pkgs) {
   return new Promise(function (resolve) {
     function step() {
       if (i >= want.length) { resolve(); return; }
-      var chunk = want.slice(i, i + 12);
-      i += 12;
+      var chunk = want.slice(i, i + 1);
+      i += 1;
       api.apply(null, ['icons'].concat(chunk)).then(function (t) {
         String(t || '').split('\n').forEach(function (line) {
           var k = line.indexOf('\t');
@@ -2388,7 +2596,10 @@ function loadIcons(pkgs) {
           if (/^data:image\//.test(uri)) store.icons[pkg] = uri;
         });
         patchIcons();                       /* 只改 src，不重建列表 */
-      }).catch(function () {}).then(function () {
+      }).catch(function () {
+        /* 取失败不留下"已请求"标记，下次还能重试 */
+        chunk.forEach(function (pp) { delete requestedIcons[pp]; });
+      }).then(function () {
         setTimeout(step, 16);               /* 让出一帧，滑动优先 */
       });
     }
@@ -2541,8 +2752,12 @@ function renderApps() {
     });
     empty.hidden = !!filtered.length;
     emptyText.textContent = '没有匹配的应用';
+    /* 两百多个应用一次性建 DOM（还要给每行算胶囊尺寸）会明显卡顿，
+       先渲染 60 条，剩下的点"加载更多"。 */
+    var total = filtered.length;
+    var shownList = filtered.slice(0, appLimit);
     var lastLetter = '';
-    filtered.forEach(function (r) {
+    shownList.forEach(function (r) {
       if (!appQuery) {
         var nm = r.label || r.pkg || '?';
         var ch = nm.charAt(0).toUpperCase();
@@ -2588,6 +2803,13 @@ function renderApps() {
       row.addEventListener('touchcancel', function () { clearTimeout(pressTimer); });
       box.appendChild(row);
     });
+    if (total > appLimit) {
+      var more = el('button', 'btn ghost', '加载更多（还有 ' + (total - appLimit) + ' 个）');
+      more.type = 'button';
+      more.style.margin = '10px 0 4px';
+      more.onclick = function () { appLimit += 60; renderApps(); };
+      box.appendChild(more);
+    }
     add.hidden = true;
     return;
   }
@@ -2843,6 +3065,7 @@ function renderAdvGroup(id) {
   back.onclick = function () { go(route.advParent || 'tune', { replace: true }); };
   body.appendChild(back);
 
+  if (id === 'ktune') { renderKernelTune(body); return; }
   if (id === 'fsm') { renderSmartStrategy(body); return; }
   if (id === 'smart') { renderSmartSettings(body); return; }
   if (id === 'global') { renderGlobalSettings(body); return; }
@@ -3012,7 +3235,7 @@ function openSponsor() {
   var wrap = document.createElement('div');
   wrap.style.cssText = 'display:flex;flex-direction:column;gap:14px;align-items:center';
 
-  [['微信', 'reward-wechat.jpg'], ['支付宝', 'reward-alipay.png']].forEach(function (it) {
+  [['微信', 'reward-wechat.webp'], ['支付宝', 'reward-alipay.webp']].forEach(function (it) {
     var box = document.createElement('div');
     box.style.cssText = 'width:100%;display:flex;flex-direction:column;align-items:center;gap:6px';
     var img = document.createElement('img');
@@ -3219,6 +3442,7 @@ function renderAll() {
   renderScene();
   renderStrength();
   renderPolicy();
+  if (route.tab === 'home') renderHomeLog();
   renderFuncGrid();
   renderDevice();
   if (route.tab === 'apps') renderApps();
@@ -3313,6 +3537,7 @@ function bindEvents() {
   var search = $('#appSearch');
   search.addEventListener('input', function () {
     appQuery = search.value.trim();
+    appLimit = 60;
     renderApps();
   });
 
@@ -3405,13 +3630,14 @@ function seedDemo() {
     SCREEN_POLICY: 'cap', BG_LIGHT: '0', TH_CAP: '0',
     CPU_PCT_BIG: '65', CPU_PCT_MID2: '64', CPU_PCT_MID: '66', CPU_PCT_LITTLE: '65',
     CPU_MIN_PCT_BIG: '0', CPU_MIN_PCT_MID2: '0', CPU_MIN_PCT_MID: '0', CPU_MIN_PCT_LITTLE: '0',
-    GPU_PCT: '100', CAP_BACKEND: 'auto', CAP_MIN_FOLLOW: '0', CPU_FLOOR_M: '0',
+    GPU_PCT: '100', CAP_BACKEND: 'auto', CPU_FLOOR_M: '0',
     MIN_WINDOW_STEPS: '5', FSM_BOUNDS: '1', FSM_ALPHA: '0', FSM_TEMP_IN: '75',
     FSM_TEMP_OUT: '65', FSM_PSI_MOD: '20', FSM_PSI_HI: '60', FSM_UP_S: '2',
     FSM_DOWN_S: '6', FSM_DWELL_GAME_S: '8', FSM_LEARN: '1', TH_HIGH: '72',
     TH_LOW: '60', TH_STEP: '5', PSI_ADAPT: '0',
-    CHG_PCT: '100', BATT_LOW: '15', BATT_LOW_CUT: '30', LIMITER: '0',
-    LIMITER_APPS: '0', LIMITER_GAMES: '0', LIMITER_SAMPLE: '3', BIG_MIN: '0',
+    CHG_PCT: '100', BATT_LOW: '15', BATT_LOW_CUT: '30',
+    LIMITER: '0', LIMITER_APPS: '0', LIMITER_GAMES: '0', LIMITER_SAMPLE: '3', LIMITER_MARGIN: '100',
+    BIG_MIN: '0',
     BIG_OFFLINE: '0', CPU_MIN_LOCK: '0', GPU_BOOST_OFF: '0', WIFI_PS: 'auto',
     SOFF_INTERVAL: '30', IDLE_INTERVAL: '60', QUIET_NIGHT: '1', QUIET_NIGHT_S: '60',
     GAME_DND: '0', CAMERA_HOLD: '1', GAME_CPUSET_FIX: '0', APP_PROFILE: '1',
