@@ -118,6 +118,7 @@ sealed interface Action {
     data object GameWatch : Action
     data object About : Action
     data object Retry : Action
+    data object AccountOnly : Action
 }
 
 /**
@@ -200,6 +201,8 @@ class MainActivity : ComponentActivity() {
     }
 
     fun moduleRoot(): String = connectedRoot.orEmpty()
+    private var connectedApi: String? = null
+    fun moduleApi(): String = connectedApi.orEmpty()
 
     fun fromWebTab(tab: String) {
         if (tab in setOf("home", "tune", "apps", "me")) runOnUiThread { selectedTab = tab }
@@ -232,6 +235,7 @@ class MainActivity : ComponentActivity() {
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
+            // AssetClient serves the APK resources and rejects other network URLs; SocCloud is separate.
             setSupportZoom(false)
             builtInZoomControls = false
             setSupportMultipleWindows(false)
@@ -264,9 +268,14 @@ class MainActivity : ComponentActivity() {
             Action.CloseMenu -> ui = ui.copy(sheet = false)
             Action.Restart -> openWebAction("restart")
             Action.Logs -> openWebAction("logs")
-            Action.GameWatch -> { ui = ui.copy(sheet = false); actGameWatch() }
+            Action.GameWatch -> { ui = ui.copy(sheet = false); if (!BuildConfig.SOC_PREVIEW) actGameWatch() }
             Action.About -> { ui = ui.copy(sheet = false); actAbout() }
             Action.Retry -> bootstrap()
+            Action.AccountOnly -> {
+                connectedRoot = null
+                ui = ui.copy(overlay = false, loading = false, status = "未连接模块 · 仅浏览", level = Level.WARN)
+                web?.loadUrl(AssetClient.HOME + "?open=" + (++pageLoad) + "&tab=me")
+            }
         }
     }
 
@@ -276,6 +285,7 @@ class MainActivity : ComponentActivity() {
         if (connecting) return
         connecting = true
         connectedRoot = null
+        connectedApi = null
         ui = ui.copy(
             overlay = true, loading = true, button = null, sheet = false,
             title = "正在准备", message = "检查 root 与已安装模块…",
@@ -286,14 +296,15 @@ class MainActivity : ComponentActivity() {
             connecting = false
             if (connection.error != null) {
                 ui = ui.copy(
-                    loading = false, title = if (connection.incomplete) "模块安装不完整" else "无法连接 root",
-                    message = if (connection.incomplete) connection.error else
+                    loading = false, title = connection.issue ?: "无法连接 root",
+                    message = if (connection.issue != null) connection.error else
                         "请在管理器的超级用户列表检查「Soc智能限频」的 root 授权。\n\n" + connection.error,
                     button = "重新检查", level = Level.ERR,
-                    status = if (connection.incomplete) "模块不完整" else "无法连接 root"
+                    status = connection.issue ?: "无法连接 root"
                 )
                 return@launch
             }
+            connectedApi = connection.apiPath
             connectedRoot = connection.module
             selectedTab = "home"
             ui = if (connection.module == null) {
@@ -302,7 +313,7 @@ class MainActivity : ComponentActivity() {
                 ui.copy(overlay = false, loading = false, status = "读取模块状态…", level = Level.WARN)
             }
             web?.loadUrl(AssetClient.HOME + "?open=" + (++pageLoad))
-            if (connection.module != null) maybeAskAccOnce()
+            if (connection.module != null && !BuildConfig.SOC_PREVIEW) maybeAskAccOnce()
         }
     }
 
@@ -646,6 +657,10 @@ private fun Overlay(
                 Spacer(Modifier.height(16.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     MiuixButton(btn, dark, primary = true) { onAction(Action.Retry) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    MiuixButton("仅访问账号", dark, primary = false) { onAction(Action.AccountOnly) }
                 }
             }
         }
