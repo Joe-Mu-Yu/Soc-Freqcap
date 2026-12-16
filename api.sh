@@ -135,6 +135,7 @@ conf_read() {
 # 可写的键。区间在 cfg_set 里按键名分支，键增删时这里必须同步。
 KEYS='STRATEGY APP_SWITCH_TIER INTERVAL GAME_GRACE_SEC KERNEL_TUNE LIMITER LIMITER_APPS LIMITER_GAMES LIMITER_SAMPLE LIMITER_MARGIN LIMITER_SMOOTH LIMITER_PREFER GOV_UP_BIG GOV_DOWN_BIG GOV_UP_MID GOV_DOWN_MID GOV_UP_LITTLE GOV_DOWN_LITTLE GOV_WALT_FOLLOW FG_ACC CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE CPU_MIN_PCT_BIG CPU_MIN_PCT_MID2 CPU_MIN_PCT_MID CPU_MIN_PCT_LITTLE GPU_PCT GPU_MIN_LOCK GPU_BOOST_OFF BG_LIGHT BIG_MIN BIG_OFFLINE CPU_MIN_LOCK CPU_FLOOR_M MIN_WINDOW_STEPS CAP_BACKEND SCREEN_UNCAP SCREEN_POLICY SOFF_INTERVAL SCREEN_STATE_PATH IDLE_CURRENT_MA IDLE_HOLD_CYCLE IDLE_INTERVAL WAKE_DELTA_MA BATT_CURRENT_PATH BATT_CURRENT_UNIT BOOT_FULL_S PSI_ADAPT PSI_GAIN PSI_STEP PSI_HOLD PSI_BACK TH_CAP TH_HIGH TH_LOW TH_STEP TH_MAX TH_BACK CHG_UNCAP CHG_PCT ADAPT_UP_MAX ADAPT_DOWN_MAX BATT_STEP BATT_LOW BATT_LOW_CUT BATT_CRIT BATT_CRIT_CUT FSM_CPU_DEEP_BIG FSM_CPU_DEEP_OTHER FSM_MIN_DEEP_BIG FSM_MIN_DEEP_OTHER FSM_GPU_DEEP FSM_CPU_LIGHT_BIG FSM_CPU_LIGHT_OTHER FSM_MIN_LIGHT_BIG FSM_MIN_LIGHT_OTHER FSM_GPU_LIGHT FSM_CPU_MOD_BIG FSM_CPU_MOD_OTHER FSM_MIN_MOD_BIG FSM_MIN_MOD_OTHER FSM_GPU_MOD FSM_CPU_HEAVY_BIG FSM_CPU_HEAVY_OTHER FSM_MIN_HEAVY_BIG FSM_MIN_HEAVY_OTHER FSM_GPU_HEAVY FSM_CPU_SUSTAIN_BIG FSM_CPU_SUSTAIN_OTHER FSM_MIN_SUSTAIN_BIG FSM_MIN_SUSTAIN_OTHER FSM_GPU_SUSTAIN FSM_CPU_GAME_BIG FSM_CPU_GAME_OTHER FSM_MIN_GAME_BIG FSM_MIN_GAME_OTHER FSM_GPU_GAME FSM_CPU_HI_IN FSM_CPU_HI_OUT FSM_CPU_MOD_IN FSM_CPU_MOD_OUT FSM_GPU_GAME_IN FSM_GPU_GAME_OUT FSM_GPU_HI_IN FSM_GPU_HI_OUT FSM_UP_S FSM_DOWN_S FSM_PAIR_S FSM_WARMUP_S FSM_DWELL_HEAVY_S FSM_DWELL_GAME_S FSM_DWELL_SUSTAIN_S FSM_THERMAL_HOLD_S FSM_TEMP_IN FSM_TEMP_OUT FSM_PSI_MOD FSM_PSI_HI FSM_SKIN_HI FSM_SKIN_LO FSM_ADPF_HI FSM_HR_SOFT FSM_HR_HARD FSM_GAME_HINT LOG_VERBOSE FSM_BOUNDS FSM_ALPHA FSM_CUR_HEAVY FSM_CUR_MOD FSM_LEARN FSM_LEARN_RATE PROBE_CADENCE QUIET_NIGHT QUIET_NIGHT_S IDLE_UCLAMP APP_PROFILE GAME_DND WIFI_PS CAMERA_HOLD CAMERA_HOLD_PCT CAMERA_HOLD_PKGS FSM_JOINT GAME_CPUSET_FIX AUTO_BATT BG_TRIM BG_TRIM_INTERVAL BOOT_TRIM CHARGE_SAVER COOL_PERF DRAIN_HIGH FSM_TICK_S QUIET_NIGHT_END QUIET_NIGHT_START SYS_TUNE'
 KEYS="$KEYS PERF_STRENGTH KT_CPUSET KT_HISPEED KT_UP0 KT_UP1 KT_UP2 KT_UP3 KT_DN0 KT_DN1 KT_DN2 KT_DN3"
+KEYS="$KEYS FSM_BATTERY_BIAS FSM_LEARN_PROGRESS"
 
 is_key() {
   for k in $KEYS; do [ "$1" = "$k" ] && return 0; done
@@ -245,7 +246,7 @@ st_status() {
     # export 已由核心查过锁与真实进程，旧 status 文件不能证明 daemon 仍在。
     if printf '%s\n' "$_hw" | grep -Fxq 'alive=0'; then break; fi
     [ -f "$_f" ] || continue
-    _st=$(grep -E '^(state|screen|soff|soff_keep|game_pkg|reason|fg|fgsrc|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|lrn|lim|lmsrc|lmwhy|limt0|liml0|limt1|liml1|limt2|liml2|supup|supfall|supbusy|suprel|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming|kt_active|kt_writes|lmwant|gbo|gbo_src|handoff_pending|learn_gen|learn_note|energy_mj|energy_seconds|telemetry_ms|relief|smart_cpu|smart_gpu|smart_temp|cpu_cap[0-9]+|gpu_cap)=' "$_f" 2>/dev/null)
+    _st=$(grep -E '^(state|screen|soff|soff_keep|game_pkg|reason|fg|fgsrc|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|lrn|lim|lmsrc|lmwhy|limt0|liml0|limt1|liml1|limt2|liml2|supup|supfall|supbusy|suprel|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming|kt_active|kt_writes|lmwant|gbo|gbo_src|gbo_detail|handoff_pending|learn_gen|learn_note|energy_mj|energy_seconds|stat_(power|meter|on_ms|off_ms|off_uah|idle_ms|idle_uah|trials|releases|sleep_caps|gpu_yields|cpu_ms)|telemetry_ms|relief|smart_cpu|smart_gpu|smart_temp|cpu_cap[0-9]+|gpu_cap)=' "$_f" 2>/dev/null)
     [ -n "$_st" ] && break
   done
   if [ -n "$_st" ]; then
@@ -412,6 +413,8 @@ cfg_set() {
     case "$_v" in auto|ua|ma) ;; *) die "BAD_UNIT" ;; esac
   elif [ "$_k" = WIFI_PS ]; then
     case "$_v" in auto|on|off) ;; *) die "BAD_WIFIPS" ;; esac
+  elif [ "$_k" = FSM_LEARN_PROGRESS ] && [ "$_v" = -1 ]; then
+    : # 自动跟随真实置信度
   elif [ "$_k" = KT_HISPEED ] || case "$_k" in KT_UP[0-3]|KT_DN[0-3]) true ;; *) false ;; esac; then
     case "$_v" in -1) ;; *) is_uint "$_v" || die "NOT_NUM" ;; esac
     _max=20000
@@ -497,7 +500,7 @@ cfg_set() {
       CAMERA_HOLD_PCT) [ "$_v" -ge 40 ] && [ "$_v" -le 100 ] || die "RANGE" ;;
       QUIET_NIGHT_S)  [ "$_v" -ge 60 ] && [ "$_v" -le 1800 ] || die "RANGE" ;;
       IDLE_UCLAMP)    [ "$_v" -ge 0 ] && [ "$_v" -le 100 ] || die "RANGE" ;;
-      FSM_LEARN_RATE) [ "$_v" -ge 0 ] && [ "$_v" -le 1000 ] || die "RANGE" ;;
+      FSM_BATTERY_BIAS|FSM_LEARN_PROGRESS|FSM_LEARN_RATE) [ "$_v" -ge 0 ] && [ "$_v" -le 1000 ] || die "RANGE" ;;
       LOG_VERBOSE)    is_switch "$_v" || die "RANGE" ;;
       FSM_HR_SOFT|FSM_HR_HARD)
                       [ "$_v" -ge 1 ] && [ "$_v" -le 100 ] || die "RANGE" ;;
@@ -678,6 +681,9 @@ _preset_match() {
   . "$ROOT/scripts/soc_preset.sh"
   PRESET_SOC=$(soc_detect)
   PRESET_FILE=$(soc_preset_file "$ROOT/adapt" "$PRESET_SOC" "${SF_TEST_CORES:-$(_cpu_count)}")
+  if [ -z "$PRESET_FILE" ] && [ -f "$ROOT/adapt/_generic.conf" ]; then
+    PRESET_FILE="$ROOT/adapt/_generic.conf"
+  fi
   [ -n "$PRESET_FILE" ]
 }
 
@@ -1150,13 +1156,22 @@ modes_del() {
   printf 'OK %s\n' "$_p"
 }
 
+# 新基线只复制包名，避免恢复默认后把省电分类固化为用户覆盖。
+cat_copy_user() {
+  if [ -f "$DATA/defaults/app_categories_bal.conf" ]; then
+    awk '!/^[ \t]*(video|social|reading)_(cpu|cpu_mid2|cpu_mid|cpu_big|cpu_little|gpu)[ \t]*=/' "$1" > "$2"
+  else
+    cp -f "$1" "$2" 2>/dev/null
+  fi
+}
+
 # 应用分类
 _cat_init() {
   [ -f "$CAT" ] && return 0
   mkdir -p "$DATA" 2>/dev/null
   # 装机脚本按芯片省电预设生成的那份优先；没有才退回模块目录原文件。
   if [ -f "$DATA/defaults/app_categories.conf" ]; then
-    cp -f "$DATA/defaults/app_categories.conf" "$CAT" 2>/dev/null && return 0
+    cat_copy_user "$DATA/defaults/app_categories.conf" "$CAT" && return 0
   fi
   if [ -f "$CAT_DEFAULT" ]; then
     cp -f "$CAT_DEFAULT" "$CAT" 2>/dev/null && return 0
@@ -1170,6 +1185,11 @@ _cat_init() {
 cat_get() {
   _cat_init
   _def="$DATA/defaults/app_categories.conf"
+  # 与守护保持一致：固定模式高于省电区时读取均衡分类基线，手动键永远优先。
+  if [ -r "$DATA/defaults/app_categories_bal.conf" ] &&
+     [ "$(conf_read STRATEGY)" != smart ] && [ "$(conf_read PERF_STRENGTH)" -gt 40 ] 2>/dev/null; then
+    _def="$DATA/defaults/app_categories_bal.conf"
+  fi
   [ -f "$_def" ] || _def=/dev/null
   awk -v usr="$CAT" '
     { sub(/\r$/, "", $0) }
@@ -1777,7 +1797,8 @@ _ds_start() {
 # TERM 正常退出会写 state；被 kill -9 时不会。这里兜底把 dsactive 改成 0，
 _ds_state_active_off() {
   [ -f "$DS_STATE" ] || return 0
-  awk 'index($0, "dsactive=") == 1 { print "dsactive=0"; next } { print }' "$DS_STATE" \
+  rm -f "$DATA/run/ds_idle"
+  awk '/^dsidle=/{print "dsidle=0"; next} /^dsalarm=/{print "dsalarm=unknown"; next} index($0, "dsactive=") == 1 { print "dsactive=0"; next } { print }' "$DS_STATE" \
     | write_atomic "$DS_STATE"
   return 0
 }
@@ -1813,7 +1834,7 @@ _ds_dump() {
   printf 'paused=%s\n' "$([ -f "$PAUSE" ] && echo 1 || echo 0)"
   printf 'noactive=%s\n' "$([ -d /data/adb/modules/NoActive ] || [ -d /data/adb/modules/noactive ] && echo 1 || echo 0)"
   if [ -f "$DS_STATE" ]; then
-    grep -E '^(dsactive|wcsince|dsw|dswc)=' "$DS_STATE" 2>/dev/null
+    grep -E '^(dsactive|dsidle|dsalarm|wcsince|dsw|dswc)=' "$DS_STATE" 2>/dev/null
     grep -q '^dsactive=' "$DS_STATE" 2>/dev/null || printf 'dsactive=0\n'
   else
     printf 'dsactive=0\nwcsince=0\ndsw=\ndswc=\n'
@@ -2047,7 +2068,7 @@ cmd_reset_all() {
     : > "$MODES" 2>/dev/null
   fi
   if [ -f "$_def_cat" ]; then
-    cp -f "$_def_cat" "$CAT.tmp" 2>/dev/null \
+    cat_copy_user "$_def_cat" "$CAT.tmp" \
       && mv -f "$CAT.tmp" "$CAT" 2>/dev/null || die "WRITE" 5
   else
     : > "$CAT" 2>/dev/null
@@ -2118,28 +2139,63 @@ cmd_ai_snapshot() {
   return 0
 }
 
-# Parsed under the same cross-process lock used by every normal config writer.
-# KEY=expected:new ; '-' means unset. A preview is never allowed to overwrite a newer manual edit.
+# 配置指纹仅在本机比对，不上传。状态来自正在运行的守护，不用配置文件冒充。
+ai_smart_token() {
+  _sum=$(sha256sum "$CONF" 2>/dev/null) || return 1
+  printf '%s\n' "${_sum%% *}"
+}
+
+ai_smart_status() (
+  [ -s "$STATUS" ] || exit 1
+  awk -F= '
+    $1 ~ /^(smart_tuning_protocol|battery_bias|learn_progress|learn_rate|learning_weight|fsm_bounds|fsm_learn|strat|screen|state|handoff_pending|pid)$/ { s[$1]=$2 }
+    END {
+      if (s["smart_tuning_protocol"]!="2" || s["strat"]!="1" || s["screen"]!="on" ||
+          s["state"]!="normal" || s["handoff_pending"]!="0" || s["pid"]!~/^[1-9][0-9]*$/) exit 1
+      print "smart_tuning_protocol=2"
+      print "battery_bias=" s["battery_bias"]
+      print "learn_progress=" s["learn_progress"]
+      print "learn_rate=" s["learn_rate"]
+      print "learning_weight=" s["learning_weight"]
+      print "fsm_bounds=" s["fsm_bounds"]
+      print "fsm_learn=" s["fsm_learn"]
+    }' "$STATUS"
+)
+
+# 与手动设置共用写锁，先核对整个预览基线，再一次性提交实际有变化的键。
 cmd_ai_apply() {
-  [ "$#" -ge 1 ] && [ "$#" -le 3 ] || die "BAD_ARGS"
+  [ "$#" -ge 2 ] && [ "$#" -le 4 ] || die "BAD_ARGS"
   ai_active=$(ai_live_strategy) || return $?
   [ "$ai_active" = smart ] || die "AI_MODE" 8
+  _token=$(ai_smart_token) || die AI_STALE 8
+  [ "${#_token}" -eq 64 ] && [ "$1" = "$_token" ] || die AI_STALE 8
+  shift
+  _live=$(ai_smart_status) || die AI_INACTIVE 8
+  for _entry in fsm_learn:FSM_LEARN fsm_bounds:FSM_BOUNDS battery_bias:FSM_BATTERY_BIAS learn_progress:FSM_LEARN_PROGRESS learn_rate:FSM_LEARN_RATE; do
+    _saved=$(conf_read "${_entry#*:}")
+    case "$_entry" in fsm_*) [ "$_saved" = 1 ] || die AI_MODE 8 ;; esac
+    printf '%s\n' "$_live" | grep -Fxq "${_entry%%:*}=$_saved" || die AI_STALE 8
+  done
   _pairs= _seen=' '
   for _item in "$@"; do
     case "$_item" in *=*:*) ;; *) die "BAD_ARGS" ;; esac
     _key=${_item%%=*}; _pair=${_item#*=}; _expected=${_pair%%:*}; _new=${_pair#*:}
     case "$_key" in
-      FSM_ALPHA) _lo=0; _hi=1000 ;;
-      FSM_TICK_S) _lo=1; _hi=10 ;;
-      FSM_LEARN_RATE) _lo=10; _hi=500 ;;
+      FSM_BATTERY_BIAS|FSM_LEARN_RATE) _lo=0; _hi=1000 ;;
+      FSM_LEARN_PROGRESS) _lo=-1; _hi=1000 ;;
       *) die "BAD_KEY" ;;
     esac
     case "$_seen" in *" $_key "*) die "BAD_ARGS" ;; esac
     _seen="$_seen$_key "
     case "$_new" in 0[0-9]*) die "RANGE" ;; esac
-    is_uint "$_new" && [ "$_new" -ge "$_lo" ] && [ "$_new" -le "$_hi" ] || die "RANGE"
-    if [ "$_expected" = '-' ]; then _expected=; else is_uint "$_expected" || die "RANGE"; fi
+    for _num in "$_expected" "$_new"; do
+      if [ "$_num" != -1 ]; then is_uint "$_num" || die RANGE; fi
+      [ "$_num" -ge "$_lo" ] && [ "$_num" -le "$_hi" ] || die RANGE
+    done
     [ "$(conf_read "$_key")" = "$_expected" ] || die "AI_STALE" 8
+    if [ "$_key" = FSM_BATTERY_BIAS ]; then
+      _delta=$((_new - _expected)); [ "$_delta" -ge -500 ] && [ "$_delta" -le 500 ] || die RANGE
+    fi
     _pairs="$_pairs $_key=$_new"
   done
   # Word splitting here is restricted to fixed identifiers and validated decimal integers.
@@ -2464,6 +2520,10 @@ cmd_ai_context() (
     ai_app_state "$1" "$ai_active"
   fi
   printf 'context_version=2\nstrategy=%s\n' "$ai_active"
+  if [ "$ai_active" = smart ] && [ "$#" -eq 0 ]; then
+    ai_smart_status || :
+    printf 'smart_token=%s\n' "$(ai_smart_token)"
+  fi
   if [ "$ai_active" = cap ]; then
     for ai_k in CPU_PCT_BIG CPU_PCT_MID2 CPU_PCT_MID CPU_PCT_LITTLE GPU_PCT; do
       ai_range=35; [ "$ai_k" != GPU_PCT ] || ai_range=30

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # One foreground observation; no state file, root writes or continuous monitoring.
 set -u
 pkg=${1:-}

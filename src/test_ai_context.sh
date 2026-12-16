@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 T=$(mktemp -d)
@@ -167,7 +167,7 @@ out=$(A ai_app_apply com.test.app cap "$cap_token" 58:0:0)
 line 'OK com.test.app=58:0:0'
 cmp -s "$S" "$T/smart" || fail 'inactive profile changed'
 rg -qx 'com\.test\.app=58:0:0' "$K" || fail 'active profile not written'
-reject AI_MODE ai_apply FSM_ALPHA=10:30
+reject AI_MODE ai_apply invalid FSM_BATTERY_BIAS=0:30
 reject BAD_KEY ai_cap_apply FSM_ALPHA=10:30
 reject AI_CPU ai_cap_apply CPU_PCT_MID=51:50
 reject RANGE ai_cap_apply GPU_PCT=36:29

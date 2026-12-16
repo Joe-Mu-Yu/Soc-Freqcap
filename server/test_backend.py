@@ -2,6 +2,7 @@ import concurrent.futures
 import http.client
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import unittest
@@ -25,7 +26,8 @@ class Model(BaseHTTPRequestHandler):
         self.server.called.set()
         self.server.gate.wait(5)
         content = {'summary': getattr(self.server,'summary','降低调度频率。'), 'changes': dict(self.server.changes)}
-        answer = {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(content)}}]}
+        text = getattr(self.server, 'raw_content', json.dumps(content))
+        answer = {'choices': [{'finish_reason': 'stop', 'message': {'content': text}}]}
         if self.server.include_usage:
             answer['usage'] = self.server.usage
         payload = json.dumps(answer).encode()
@@ -118,7 +120,7 @@ class ServiceTest(unittest.TestCase):
             code, data = self.contextual_tune(context, telemetry, **changed)
             self.assertEqual((code, data['error']['code']), (409, 'REQUEST_ID_CONFLICT'))
         self.assertEqual((len(self.model.calls), self.debit()), (1, 150))
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertNotIn('优先减少滑动卡顿。', '\n'.join(db.iterdump()))
 
     def test_invalid_tuning_goal_does_not_admit_attempt(self):
@@ -133,7 +135,7 @@ class ServiceTest(unittest.TestCase):
             code, data = self.http('/ai/tune', {'requestId': 'request-1', 'preference': 'smooth',
                                                'telemetry': {}, 'goal': '优先降温', **context_fields}, self.token)
             self.assertEqual((code, data['error']['code']), (400, 'INVALID_TUNING_GOAL'))
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM ai_requests').fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM throttle WHERE bucket LIKE 'ai:%'").fetchone()[0], 0)
         self.assertEqual((len(self.model.calls), self.debit()), (0, 0))
@@ -142,6 +144,101 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.contextual_tune(context, {'cpuLoadPct': 8}, 2, goal='😀' * 120)[0], 200)
         self.assertEqual(self.contextual_tune(context, {'cpuLoadPct': 8}, 3, goal='e\u0301')[0], 200)
         self.assertEqual(json.loads(self.model.calls[-1][2]['messages'][1]['content'])['goal'], 'e\u0301')
+
+    def test_guest_smart_quota_replay_and_privacy(self):
+        install = {'installation': 'ab' * 16}
+        context = self.app_context()
+        context.pop('app')
+        current = {'FSM_BATTERY_BIAS': 0, 'FSM_LEARN_PROGRESS': -1, 'FSM_LEARN_RATE': 80}
+        request = dict(install, preference='battery', context=context, telemetry={'current': current}, requestId='guest-000')
+        self.model.changes = {'FSM_BATTERY_BIAS': 100}
+        self.assertEqual(self.http('/ai/guest/quota', install)[1]['quota']['remaining'], 3)
+        self.assertEqual(self.http('/ai/guest/tune', dict(request, installation='0'*32))[0], 400)
+        self.assertEqual(self.http('/ai/guest/tune', dict(request, telemetry={}))[0], 400)
+        self.assertEqual(self.http('/ai/guest/tune', dict(request, context=self.app_context()))[0], 400)
+        for i in range(3):
+            request['requestId'] = 'guest-00' + str(i)
+            status, result = self.http('/ai/guest/tune', request)
+            self.assertEqual((status, result['quota']['remaining']), (200, 2-i))
+            self.assertEqual(self.http('/ai/guest/tune', request), (status, result))
+        self.assertEqual(len(self.model.calls), 3)
+        self.assertNotIn(install['installation'], str(self.model.calls))
+        self.assertEqual(self.http('/ai/guest/tune', dict(request, requestId='guest-004'))[0], 429)
+        self.assertEqual(self.http('/ai/guest/quota', install)[1]['quota']['remaining'], 0)
+        self.now += 180
+        self.assertEqual(self.http('/ai/guest/quota', install)[1]['quota']['remaining'], 3)
+
+    def test_guest_fixed_and_app_share_installation_quota(self):
+        context = self.app_context()
+        context['config']['strategy'] = 'cap'
+        app = context.pop('app')
+        install = {'installation': 'fe'*16}
+        request = dict(install, preference='balanced', context=context, telemetry={'cpuLoadPct': 25}, requestId='fixed-000')
+        send = lambda: self.http('/ai/guest/tune', request)
+        self.assertEqual(self.http('/ai/guest/tune', {k:v for k,v in request.items() if k!='context'})[0], 400)
+        self.model.changes = {'CPU_PCT_BIG': 65}
+        code, data = send()
+        self.assertEqual((code, data['recommendation']['scope'], data['quota']['remaining']), (200, 'device', 2))
+        self.assertEqual(send(), (code, data))
+        context['app'] = app
+        request['requestId'] = 'application-001'
+        self.assertEqual(send()[0], 502)  # 整机参数不得用于应用
+        self.model.changes = {'APP_CPU_BIG_PCT': 60}
+        for i, mode in enumerate(('cap', 'smart')):
+            request['requestId'] = 'application-00'+str(i+2)
+            context['config']['strategy'] = mode
+            code, data = send()
+            self.assertEqual((code, data['recommendation']['target'], data['quota']['remaining']), (200, app['package'], 1-i))
+        request['requestId'] = 'application-004'
+        self.assertEqual(send()[0], 429)
+        self.assertEqual(self.http('/ai/guest/quota', install)[1]['quota']['remaining'], 0)
+        self.assertNotIn(install['installation'], str(self.model.calls))
+        self.assertNotIn(app['package'], str(self.model.calls))
+
+    def test_smart_preferences_are_separate_from_manual_alpha(self):
+        context = self.app_context()
+        context.pop('app')
+        current = {'FSM_BATTERY_BIAS': 150, 'FSM_LEARN_PROGRESS': -1, 'FSM_LEARN_RATE': 80}
+        sample = {'cpuLoadPct': 26, 'current': current}
+        for i, invalid in enumerate(({'FSM_ALPHA': 200}, {'FSM_BATTERY_BIAS': 651}, {'FSM_LEARN_PROGRESS': -2})):
+            self.model.changes = invalid
+            code, data = self.contextual_tune(context, sample, index=i + 1)
+            self.assertEqual((code, data['quota']['used']), (502, 0))
+        self.model.changes = {'FSM_BATTERY_BIAS': 650, 'FSM_LEARN_PROGRESS': 200, 'FSM_LEARN_RATE': 0}
+        code, data = self.contextual_tune(context, sample, index=4)
+        self.assertEqual(code, 200)
+        self.assertEqual(data['recommendation']['changes'], self.model.changes)
+
+    def test_guest_normalizes_display_only_and_replays_one_charge(self):
+        context = self.app_context()
+        del context['app']
+        current = {'FSM_BATTERY_BIAS': 0, 'FSM_LEARN_PROGRESS': -1, 'FSM_LEARN_RATE': 80}
+        request = dict(installation='cd'*16, context=context, preference='battery', requestId='guest-format',
+                       telemetry={'current': current}, goal='轻载时小幅节能。')
+        self.model.raw_content = '```json\n' + json.dumps({
+            'summary': '  温度 36℃，\n偏向 0 → 100。 ',
+            'changes': dict(current, FSM_BATTERY_BIAS='100')}) + '\n```'
+        result = self.http('/ai/guest/tune', request)
+        self.assertEqual(result[0], 200, result)
+        self.assertEqual(result[1]['recommendation']['changes'], {'FSM_BATTERY_BIAS': 100})
+        self.assertEqual(result[1]['quota']['used'], 1)
+        self.assertEqual(self.http('/ai/guest/tune', request), result)
+        self.assertEqual((len(self.model.calls), self.debit()), (1, 150))
+        self.assertIn('"FSM_BATTERY_BIAS":[0,0,500]', self.model.calls[0][2]['messages'][0]['content'])
+
+    def test_normalization_does_not_bypass_boundaries(self):
+        context = self.app_context()
+        context['app']['current']['APP_CPU_BIG_PCT'] = 65
+        for raw in ('{"summary":"正常。","changes":{"APP_CPU_BIG_PCT":"66"}}',
+                    '{"summary":"正常。","changes":{"APP_CPU_BIG_PCT":61,"APP_CPU_BIG_PCT":60}}',
+                    '{"summary":"正常。","changes":{"APP_CPU_BIG_PCT":60,"GPU_PCT":30}}',
+                    '{"summary":"正常。","changes":{"APP_CPU_BIG_PCT":"60%"}}',
+                    '{"summary":"正常。","changes":{"APP_CPU_BIG_PCT":65}}',
+                    '{"summary":"<script>","changes":{"APP_CPU_BIG_PCT":60}}'):
+            self.model.raw_content = raw
+            code, data = self.contextual_tune(context, {'cpuLoadPct': 30})
+            self.assertEqual((code, data['error']['code'], data['quota']['used']), (502, 'AI_INVALID_RESPONSE', 0))
+        self.assertIn('"APP_CPU_BIG_PCT":[65,35,64]', self.model.calls[0][2]['messages'][0]['content'])
 
     def test_goal_cannot_change_mode_or_persist_verbatim_model_echo(self):
         context = self.app_context()
@@ -160,7 +257,7 @@ class ServiceTest(unittest.TestCase):
         status, data = self.contextual_tune(context, sample, index=2, goal=goal)
         self.assertEqual((status, data['error']['code'], data['quota']['used']), (502, 'AI_INVALID_RESPONSE', 0))
         self.assertEqual(self.debit(), 300)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertNotIn(goal, '\n'.join(db.iterdump()))
 
     def test_goal_with_large_hardware_keeps_real_bounded_topology(self):
@@ -239,7 +336,7 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(self.contextual_tune(dict(context, device=device), {'cpuLoadPct': 5})[0], 400)
         self.assertEqual(self.tune(1, appCpuPct=5)[0], 400)
         self.assertEqual((self.debit(), len(self.model.calls)), (0, 0))
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM ai_requests').fetchone()[0], 0)
         self.model.changes = {'APP_CPU_BIG_PCT': 60}
         self.assertEqual(self.contextual_tune(context, {'cpuLoadPct': 5})[0], 200)
@@ -282,13 +379,13 @@ class ServiceTest(unittest.TestCase):
         self.assertIn('Cap: fixed global caps', self.model.calls[-1][2]['messages'][0]['content'])
 
     def debit(self, day=None):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             row = db.execute('SELECT debited FROM ai_token_days WHERE day=?',
                              (day or calendar(self.now)[0],)).fetchone()
         return row[0] if row else 0
 
     def seed_debit(self, value):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('INSERT INTO ai_token_days VALUES (?,?)', (calendar(self.now)[0], value))
 
     def other_token(self, username):
@@ -303,7 +400,7 @@ class ServiceTest(unittest.TestCase):
         code, logged_in = self.http('/auth/login', self.credentials)
         self.assertEqual(code, 200)
         self.assertNotEqual(logged_in['token'], self.token)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertEqual(db.execute('SELECT length(salt),length(password_hash) FROM accounts').fetchone(), (16, 32))
             hashes = {x[0] for x in db.execute('SELECT token_hash FROM sessions')}
             self.assertEqual(hashes, {digest(logged_in['token']), digest(self.token)})
@@ -470,7 +567,7 @@ class ServiceTest(unittest.TestCase):
 
     def test_legacy_requests_migrate_without_changing_replay(self):
         # Represent the pre-upgrade request table exactly, with an old successful result.
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('ALTER TABLE ai_requests DROP COLUMN token_hold')
             db.execute('DROP TABLE ai_token_days')
             account, _ = self.store.authenticate(self.token)

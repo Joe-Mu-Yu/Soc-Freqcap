@@ -151,7 +151,7 @@ class Bridge(private val webView: WebView, private val activity: MainActivity) {
         }
     }
 
-    /** 无障碍服务是否已启用（关于页那一行用）。 */
+    /** 保留旧页面使用的布尔接口。 */
     @JavascriptInterface
     fun accEnabled(): Boolean {
         return try {
@@ -161,14 +161,28 @@ class Bridge(private val webView: WebView, private val activity: MainActivity) {
         }
     }
 
-    /** 直接跳到系统的无障碍页面。 */
+    /** 系统授权和服务连接是两件事；读取失败不能当成用户拒绝。 */
+    @JavascriptInterface
+    fun accStatus(): String {
+        if (BuildConfig.SOC_PREVIEW) return "preview"
+        return when (GameWatchService.authorization(activity)) {
+            true -> if (GameWatchService.connected) "connected" else "granted"
+            false -> "off"
+            null -> "unknown"
+        }
+    }
+
+    /** 只打开系统页面，让用户自行决定是否开启。 */
     @JavascriptInterface
     fun openAccSettings() {
-        try {
-            val i = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            webView.context.startActivity(i)
-        } catch (ignored: Throwable) {
+        if (BuildConfig.SOC_PREVIEW) return
+        ui.post {
+            if (activity.isDestroyed || activity.isFinishing) return@post
+            try {
+                activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(activity, "请手动打开系统设置 → 无障碍 → 游戏识别", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
 }

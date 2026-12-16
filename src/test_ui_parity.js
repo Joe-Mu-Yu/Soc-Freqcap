@@ -13,9 +13,9 @@ const hook = `window.testUI = {
   renderMisc, exportConf, openSheet, store, appData, appScene, renderApps, refreshApps,
   pickBulkMode, getSceneBusy() { return sceneBusy; },
   sceneOf, renderStrength, setAppTab(tab) { appTab = tab; },
-  applyStrength, flush, openCatEdit, importConf, catLine, boostStatus,
+  applyStrength, flush, openCatEdit, importConf, catLine, boostStatus, boostSummary, boostRows, renderModeStatus,
   saveSliders, stageSliders, stageCap, discardSliders, refreshPreset, bindEvents,
-  limiterStatus, renderCapStrategy,
+  limiterStatus, renderCapStrategy, renderFuncGrid, renderEnergyStats,
   setApi(f) { api = f; }, setDemo() { DEMO = true; },
   setRender(f) { renderAll = f; },
   get uncertain() { return uncertain; }
@@ -90,6 +90,9 @@ test('Game and sampler states distinguish actual handback, pause and missing sam
   const {t} = context();
   assert.match(t.stateInfo({state:'game',reason:'game',handoff_pending:'1'}).t, /正在交还/);
   assert.match(t.stateInfo({state:'game',reason:'game',handoff_pending:'0'}).t, /模块限制已交还/);
+  assert.match(t.stateInfo({state:'game',reason:'camera',screen:'on',handoff_pending:'0'}).t, /扫码相机.*系统调度/);
+  assert.doesNotMatch(t.stateInfo({state:'game',reason:'camera',screen:'off',handoff_pending:'0'}).t, /游戏中|扫码相机/);
+  assert.match(t.stateInfo({state:'game',reason:'game',handoff_pending:'1',cpu_cap0:'3,1996800,0,1785600,handback,2,3532800'}).t, /系统上限更低，等待复核/);
   assert.match(t.stateInfo({state:'game',reason:'game'}).t, /未确认/);
   assert.doesNotMatch(t.stateInfo({state:'game',reason:'game',screen:'off',handoff_pending:'0'}).t, /游戏中/);
   assert.match(t.stateInfo({state:'game',reason:'game',screen:'deep',handoff_pending:'1'}).t, /熄屏.*正在交还/);
@@ -122,9 +125,11 @@ test('GPU Boost reports the driver, absence, write failures and system handback 
   t.store.conf = {GPU_BOOST_OFF: '1', STRATEGY: 'cap'};
   for (const [gbo, src, label] of [
     ['active', 'ged', '已禁止（天玑）'], ['active', 'kgsl', '已禁止（高通）'],
-    ['active', undefined, '已禁止'], ['unsupported', 'none', '未找到支持的抬频开关'],
-    ['inaccessible', 'kgsl', '无法访问内核开关'], ['incompatible', 'ged', '内核开关格式不兼容'],
-    ['ineffective', 'ged', '开关写入未生效'], ['external', 'kgsl', '系统已改回，模块不再干预'],
+    ['active', undefined, '已禁止'], ['unsupported', 'none', '内核未提供可用的 Boost 或下限节点'],
+    ['floor', 'devfreq', '已抑制抬频（Devfreq下限）'], ['floor', 'ged', '已抑制抬频（天玑下限）'],
+    ['partial', 'kgsl', '部分生效'], ['no-table', 'ged', '找到下限节点，但缺少有效频表'],
+    ['inaccessible', 'kgsl', '无法访问 GPU 控制节点'], ['incompatible', 'ged', 'GPU 节点数值不兼容'],
+    ['ineffective', 'ged', 'GPU 控制写入未生效'], ['external', 'kgsl', '系统已改回，暂时让位'],
     ['paused', 'none', '已暂时交回系统'], ['restore-pending', 'none', '等待还原']
   ]) {
     t.store.status = {alive: '1', gbo, gbo_src: src};
@@ -135,6 +140,33 @@ test('GPU Boost reports the driver, absence, write failures and system handback 
   t.store.status.alive = '1';
   t.store.conf.STRATEGY = 'smart';
   assert.equal(t.boostStatus(), '仅固定封顶模式生效');
+});
+
+test('GPU 概览简短、开关旁逐项展示读数；交权后不残留上轮数据', () => {
+  const {t,s} = context();
+  t.store.conf = {GPU_BOOST_OFF:'1',STRATEGY:'cap'};
+  t.store.status = {alive:'1',state:'normal',gbo:'partial',gbo_src:'kgsl',gpu_cap:'396000000,389000000,389000000,1,0',
+    gbo_detail:'dcvs,active,0,0,bool,0;min,external,12,13,level,15;df,active,160000000,160000000,hz,0'};
+  assert.equal(t.boostSummary(), '部分生效');
+  const rows = t.boostRows(t.store.status.gbo_detail);
+  assert.equal(rows.length,3);
+  assert.match(rows[0].text,/关.*确认/);
+  assert.match(rows[1].text,/档 12.*目标 档 13.*系统已改回.*15 秒/);
+  assert.match(rows[2].text,/160 MHz/);
+  assert.equal(t.boostRows('min,ok,bad,1,hz,0;other,ok,0,0,bool,0').length,0);
+  t.store.status.gbo_detail = 'dcvs,ok,0,0,bool,0;min,watch,12,13,level,5;df,ok,160000000,160000000,hz,0';
+  assert.equal(t.boostSummary(),'已关 · 下限让位');
+  assert.match(t.boostRows(t.store.status.gbo_detail)[1].text,/低载复核/);
+  assert.match(t.boostRows('opp,backoff,10,47,opp,-1')[0].text,/档 10.*档 47.*退避.*本轮让位/);
+  assert.match(t.boostRows('bot,table,300000,-1,khz,0')[0].text,/300 MHz.*无可靠频表/);
+  t.renderModeStatus();
+  const card = s.document.getElementById('gpuBoostStatus');
+  assert.match(card.children.at(-1).textContent,/389 MHz/);
+  t.store.status.gbo = 'paused'; t.store.status.state = 'game';
+  t.renderModeStatus();
+  assert.equal(card.children.length,1);
+  assert.match(card.firstChild.textContent,/交回系统/);
+  assert.equal(t.limiterStatus({alive:'1',lmwhy:'camera'},{}),'相机使用期间暂停');
 });
 
 test('Native bridge returns each callback and removes it on timeout', async () => {
@@ -186,6 +218,28 @@ test('Native and manager use the same installed package universe', async () => {
   });
   await t.loadAllApps();
   assert.deepEqual(Array.from(t.appData.all, x => x.pkg), ['com.example.local','com.example.otheruser']);
+});
+
+test('调控页限频在智能上方，其他首卡打开统计，不动应用页', () => {
+  const {t,get} = context(); t.renderFuncGrid();
+  const groups = get('funcGrid').children;
+  assert.equal(groups[2].textContent, '限频模式'); assert.equal(groups[4].textContent, '智能模式');
+  assert.equal(groups[7].children[0].children[1].textContent, '统计');
+  groups[7].children[0].onclick(); assert.equal(t.route.adv,'stats');
+  t.go('apps'); assert.equal(t.route.tab,'apps');
+});
+test('统计用有效时长换算，缺测不显示节电率，耗电上升也如实展示', () => {
+  const {t,s} = context();
+  function show(data) {
+    t.store.status = data; const b = s.document.createElement('div'); t.renderEnergyStats(b);
+    function text(n) { return [n.textContent,...n.children.map(text)].join(' '); } return text(b);
+  }
+  const data={alive:'1',stat_power:'plugged',energy_mj:'60000',stat_on_ms:'60000',stat_off_ms:'600000',stat_off_uah:'4000',stat_idle_ms:'600000',stat_idle_uah:'3000'};
+  assert.match(show(data),/1000 mW.*暂停采样.*0.017 Wh.*24.0 mAh\/h.*18.0 mAh\/h.*低 25.0%/);
+  assert.match(show({...data,stat_idle_uah:'5000'}),/高 25.0%/);
+  assert.doesNotMatch(show({...data,stat_idle_ms:'599999'}),/深睡相对/);
+  assert.doesNotMatch(show({...data,alive:'0'}),/1000 mW/);
+  assert.doesNotMatch(show({alive:'1',stat_power:'unknown'}),/NaN|Infinity|0 mW|深睡相对/);
 });
 
 test('Back closes a real sheet first, then returns from monitor to tune', () => {

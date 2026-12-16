@@ -1,9 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-only */
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
 .sf-feature { display:grid; gap:12px; padding:16px; }
 .sf-feature h3, .sf-feature p, .sf-feature dl { margin:0; }
 .sf-feature h3 { font-size:var(--fs-body, 16px); }
 .sf-feature p { color:var(--text-2); overflow-wrap:anywhere; font-size:var(--fs-sub, 13px); }
-.sf-feature [hidden] { display:none !important; }
+.sf-feature [hidden], .sf-ai-layout > [hidden] { display:none !important; }
 .sf-field { display:grid; gap:5px; font-size:var(--fs-sub, 13px); color:var(--text-2); }
 .sf-field input, .sf-field select {
   width:100%; min-width:0; min-height:44px; padding:8px 11px; border:1px solid var(--line);
@@ -24,6 +24,10 @@
 
 /* Keep readback first, then a single composer that follows it at every width. */
 .sf-ai-layout { display:grid; gap:12px; min-width:0; }
+.sf-ai-config .sf-ai-head .btn { min-height:40px; padding:6px 16px; color:var(--accent); }
+.sf-survey > b { margin-top:4px; font-size:var(--fs-sub, 13px); }
+.sf-survey .sf-ai-chip[aria-pressed="true"] { background:var(--surface); color:var(--accent); }
+.sf-survey .sf-actions { margin-top:4px; }
 .sf-ai-head, .sf-ai-hints { display:flex; align-items:flex-start; justify-content:space-between; gap:8px 12px; }
 .sf-ai-head { flex-wrap:wrap; align-items:center; }
 .sf-ai-mode { display:inline-flex; align-items:center; min-height:26px; border-radius:99px; padding:3px 10px; background:var(--surface-2); color:var(--text); font-size:12px; font-weight:620; }

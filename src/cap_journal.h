@@ -4,19 +4,30 @@
 #define CAP_TRACK_MAX (4 * MAX_POLICY + 5)
 #define CAP_SETTLE_MS 3000
 enum cap_result { CAP_REJECTED = -2, CAP_ERROR = -1, CAP_READY = 0, CAP_SETTLING = 1 };
-struct cap_record { char path[320]; long before, previous, wanted; int cpu; long settle_until; };
+struct cap_record {
+  char path[320];
+  long before, previous, wanted;
+  int cpu;
+  long settle_until;
+  unsigned long long dev, ino;  /* 启动期内识别同路径下重建的驱动节点 */
+};
 static struct cap_record g_cap_records[CAP_TRACK_MAX];
 static int g_cap_records_n, g_cap_records_bad;
 
 static int cap_record_parse(const char *line, struct cap_record *r) {
   int end = 0;
   r->settle_until = 0;
+  r->dev = r->ino = 0;
   if (sscanf(line, "%319s %ld %ld %ld %d%n", r->path, &r->before, &r->previous,
              &r->wanted, &r->cpu, &end) != 5) return 0;
   if (line[end] == ' ') {
     int extra = 0;
     if (sscanf(line + end, " %ld%n", &r->settle_until, &extra) != 1) return 0;
     end += extra;
+    if (line[end] == ' ') {
+      if (sscanf(line + end, " %llu %llu%n", &r->dev, &r->ino, &extra) != 2 || (!r->ino && r->dev)) return 0;
+      end += extra;
+    }
   }
   return line[end] == '\n' && !line[end + 1] &&
          r->before >= 0 && r->previous >= 0 && r->wanted >= 0 &&
@@ -30,8 +41,9 @@ static int cap_records_save(const struct cap_record *rows, int n) {
   if (!f) return -1;
   int failed = 0;
   for (int i = 0; i < n; i++)
-    if (fprintf(f, "%s %ld %ld %ld %d %ld\n", rows[i].path, rows[i].before,
-                rows[i].previous, rows[i].wanted, rows[i].cpu, rows[i].settle_until) < 0) failed = 1;
+    if (fprintf(f, "%s %ld %ld %ld %d %ld %llu %llu\n", rows[i].path, rows[i].before,
+                rows[i].previous, rows[i].wanted, rows[i].cpu, rows[i].settle_until,
+                rows[i].dev, rows[i].ino) < 0) failed = 1;
   if (fclose(f)) failed = 1;
   if (failed || rename(CAPS_JOURNAL ".tmp", CAPS_JOURNAL)) {
     unlink(CAPS_JOURNAL ".tmp");
@@ -87,9 +99,51 @@ static int cap_in_window(long deadline) {
   return deadline > now && deadline - now <= CAP_SETTLE_MS;
 }
 
-/* cpufreq's sysfs read reports the effective QoS ceiling, not our request.
- * A CPU write accepted by the driver can remain masked after the polling
- * deadline. Keep its evidence until the visible value actually changes. */
+/* 旧账本没有身份字段，继续按原规则比值；缺读或离线不算换设备。 */
+static int cap_identity(const struct cap_record *r) {
+  struct stat st;
+  if (!r->ino) return 1;
+  if (stat(r->path, &st)) return -1;
+  return r->ino == st.st_ino && r->dev == st.st_dev;
+}
+
+/* 先打开写描述符再核对节点和值。换设备时绝不把旧授权带到新节点。 */
+static int cap_write_checked(const struct cap_record *r, long current, long want) {
+  int fd = open(r->path, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return CAP_REJECTED;
+  struct stat st;
+  if (fstat(fd, &st) || (r->ino && (r->ino != st.st_ino || r->dev != st.st_dev)) ||
+      cap_identity(r) != 1 || read_num(r->path) != current ||
+      (r->cpu && !cpu_floor_allows(r->path, want))) {
+    close(fd); return CAP_ERROR;
+  }
+#ifdef SF_TEST
+  if (!strncmp(r->path, TMP_RUN "/", sizeof(TMP_RUN "/") - 1) && ftruncate(fd, 0)) {
+    close(fd); return CAP_ERROR;
+  }
+#endif
+  char text[32];
+  int n = snprintf(text, sizeof text, "%ld\n", want);
+  ssize_t count = write(fd, text, n);
+  close(fd);
+  return count == n ? CAP_READY : CAP_REJECTED;
+}
+
+/* scaling_max_freq 读到的是多个 QoS 请求的最小值。更低的回读只说明当前
+ * 不能写，不代表模块请求消失；高于目标才可证明原限频已失效。 */
+static int cap_cpu_masked(const struct cap_record *r, long cur) {
+  return r->cpu && cur > 0 && cur < r->wanted && r->wanted < r->before;
+}
+
+/* 外部低帽只留证观察，不阻塞游戏退出；离线、未确认和写失败仍要重试。 */
+static int cap_only_masked(void) {
+  if (!g_cap_records_n || g_cap_records_bad) return 0;
+  for (int i = 0; i < g_cap_records_n; i++) {
+    const struct cap_record *r = &g_cap_records[i];
+    if (!r->cpu || !cap_cpu_masked(r, read_num(r->path))) return 0;
+  }
+  return 1;
+}
 static int cap_request_unresolved(const struct cap_record *r, long cur) {
   return r->settle_until && cur == r->previous && cur != r->wanted &&
          (r->cpu || cap_in_window(r->settle_until));
@@ -101,7 +155,14 @@ static int cap_observe_record(const char *path, long got) {
   if (g_cap_records_bad) return CAP_ERROR;
   if (!r) return CAP_READY;
   if (got < 0) return CAP_SETTLING;
+  int same = cap_identity(r);
+  if (same < 0) return CAP_SETTLING;
+  if (!same) {
+    log("频率节点已重建，撤销旧归属，不写新节点：%s", path);
+    return cap_record_set(path, NULL) ? CAP_ERROR : CAP_READY;
+  }
   if (got == r->wanted && !r->settle_until) return CAP_READY;
+  if (cap_cpu_masked(r, got)) return CAP_SETTLING;
   if (cap_request_unresolved(r, got)) return CAP_SETTLING;
   struct cap_record next = *r;
   const struct cap_record *keep = NULL;
@@ -116,21 +177,31 @@ static int cap_observe_record(const char *path, long got) {
 static int cap_apply_tracked(const char *path, long before, long current, long want, int cpu) {
   if (strlen(path) >= sizeof g_cap_records[0].path || strpbrk(path, " \r\n\t")) return CAP_ERROR;
   if (read_num(path) != current || (cpu && !cpu_floor_allows(path, want))) return CAP_ERROR;
+  int had_record = cap_record_find(path) != NULL;
   int observed = cap_observe_record(path, current);
   if (observed != CAP_READY) return observed;
   const struct cap_record *r = cap_record_find(path);
+  /* 上层采样后节点可能重建。二次核对已撤账时，旧 before 和放宽授权一并失效。 */
+  if (!r && (had_record || before != current)) return CAP_ERROR;
   struct cap_record prior;
   if (r) { prior = *r; before = r->before; }
+  struct stat st;
+  if (stat(path, &st) || !st.st_ino || (r && r->ino && (st.st_dev != r->dev || st.st_ino != r->ino))) return CAP_ERROR;
   struct cap_record next = {.before = before, .previous = current, .wanted = want, .cpu = cpu,
-                            .settle_until = mono_ms() + CAP_SETTLE_MS};
+                            .settle_until = mono_ms() + CAP_SETTLE_MS, .dev = st.st_dev, .ino = st.st_ino};
   snprintf(next.path, sizeof next.path, "%s", path);
   if (cap_record_set(path, &next)) { log("WARN 封顶账本写入失败：%s", path); return CAP_ERROR; }
-  if (read_num(path) != current || (cpu && !cpu_floor_allows(path, want))) {
+  int rc = cap_write_checked(&next, current, want);
+  if (rc == CAP_ERROR) {
     cap_record_set(path, r ? &prior : NULL);
     return CAP_ERROR;
   }
-  int rc = write_num(path, want);
   long got = read_num(path);
+  /* 异步 QoS 回执只短暂补读，绝不补写；不同的有效上限立即让位。 */
+  if (!rc && cpu) for (int i = 0; i < 2 && (got < 0 || got == current); i++) {
+    usleep(1000);
+    got = read_num(path);
+  }
   if (rc && got == current) {
     /* No accepted write, so do not block a genuinely unsupported backend. */
     return cap_record_set(path, r ? &prior : NULL) ? CAP_ERROR : CAP_REJECTED;
@@ -156,24 +227,40 @@ static int cap_restore_stage(const struct cap_record *r) {
 static int cap_restore_one(const struct cap_record *r) {
   long cur = read_num(r->path);
   if (cur < 0) return -1;
+  int same = cap_identity(r);
+  if (same <= 0) return same;
+  if (cap_cpu_masked(r, cur)) return -1;
   /* In particular, a first pending write may still read the original value. */
   if (cap_request_unresolved(r, cur)) return -1;
-  if (cur == r->before || (cur != r->wanted && cur != r->previous)) return 0;
+  /* CPU 只认已提交的目标，旧频点和高水位不能作为交权凭据。 */
+  if (cur == r->before || (cur != r->wanted && (r->cpu || cur != r->previous))) return 0;
   if (cap_record_is_floor(r)) {
     char max_path[320];
     snprintf(max_path, sizeof max_path, "%.*s/scaling_max_freq", (int)(strrchr(r->path, '/') - r->path), r->path);
     long max = read_num(max_path);
     if (max <= 0 || r->before > max) return -1;
   }
-  if ((r->cpu && !cpu_floor_allows(r->path, r->before)) || read_num(r->path) != cur ||
-      write_num(r->path, r->before)) return -1;
-  return read_num(r->path) == r->before ? 0 : -1;
+  if (cap_write_checked(r, cur, r->before) != CAP_READY) return -1;
+  long got = read_num(r->path);
+  /* 对齐上游的 35ms 回读窗口：cpufreq 工作线程尚未执行时只读，不重复写。 */
+  if (r->cpu) {
+    for (int i = 0; i < 7 && got == cur; i++) {
+      usleep(5000);
+      got = read_num(r->path);
+    }
+    if (cap_cpu_masked(r, got)) return -1;
+    if (got > 0 && got != cur && got != r->before) {
+      log("CPU 交还后系统另设上限 %ld，保留平台值 (%s)", got, r->path);
+      return 0;
+    }
+  }
+  return got == r->before ? 0 : -1;
 }
 
 static void cap_restore_saved(void) {
   FILE *f = fopen(CAPS_JOURNAL, "r");
   if (!f) return;
-  char line[448];
+  char line[544];
   struct cap_record rows[CAP_TRACK_MAX];
   int n = 0;
   while (fgets(line, sizeof line, f)) {
@@ -194,7 +281,7 @@ static void cap_restore_saved(void) {
   if (cap_records_save(rows, keep)) { g_cap_records_bad = 1; log("WARN 无法更新封顶账本"); return; }
   memcpy(g_cap_records, rows, keep * sizeof *rows);
   g_cap_records_n = keep;
-  if (keep) log("WARN 有 %d 个频率帽暂未恢复，保留账本", keep);
+  if (keep) log("频率帽暂未恢复 %d 项，保留账本%s", keep, cap_only_masked() ? "（外部低帽遮挡）" : "");
 }
 
 static int cap_restore_pending(const char *path) {

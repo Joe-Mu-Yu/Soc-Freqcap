@@ -201,12 +201,7 @@ chk "$(sort "$T/data/games.txt" | grep -Ev '^\s*(#|$)' | uniq -d | wc -l | tr -d
     "名单里没有重复条目"
 
 echo "== 场景 7：按芯片套默认（单一来源 adapt/*.conf）=="
-# SM8750（8 Elite）→ BIG 46 / LITTLE 51 / GPU 45
-# SM8850（8E5）→ 46 / 52 / 42；SM8845（8 Gen 5）→ 51 / 53 / 41
-# SM8975（8E Extreme Gen 6）→ BIG 40 / MID 47 / LITTLE 51 / GPU 41
-# MT6991（天玑 9400/9400+）→ 80 / 67 / 75 / GPU 35
-# MT6993（天玑 9500）→ 72 / 63 / 71 / GPU 35
-# MT6995（天玑 9600 Pro）→ 73 / 56 / 65 / GPU 37
+# 新装按省电表，升级不覆盖。
 # 只对全新安装生效；升级配置一个字节都不改（哪怕值刚好等于旧默认）。
 _g() { sed -n "s/^$2=//p" "$1" | head -n 1; }
 preset_case() {   # $1=芯片代号 $2=期望BIG $3=期望LITTLE $4=no|yes|yes-defaults [$5=期望GPU]
@@ -233,47 +228,46 @@ preset_case() {   # $1=芯片代号 $2=期望BIG $3=期望LITTLE $4=no|yes|yes-d
     chk "$g" "$5" "芯片 $1（$4）→ GPU_PCT=$g 期望 $5"
   fi
 }
-preset_case SM8750 62 68 no 46
-preset_case SM8850 60 68 no 42
-preset_case SM8845 60 69 no 41
-preset_case SM8975 60 70 no 38
-preset_case SM8650 59 90 no 50
-preset_case SM8550 66 89 no 59
-preset_case SM8475 78 90 no 50
-preset_case MT6991 60 97 no 32
-preset_case MT6993 60 86 no 33
-preset_case MT6995 60 78 no 31
-preset_case MT6991Z 60 97 no 32      # 带后缀的芯片串也按包含命中
-preset_case MT0000 65 65 no          # 其它芯片保持通用默认
-preset_case SM8750 40 65 yes         # 升级 + 用户改过：40 必须活着
-# 升级但值刚好等于旧默认，也不许套——没有"值等于默认就视为没改过"的启发式。
-preset_case SM8750 65 65 yes-defaults
+preset_case SM8750 45 57 no 36
+preset_case SM8850 46 55 no 35
+preset_case SM8845 52 57 no 35
+preset_case SM8975 48 58 no 32
+preset_case SM8650 55 77 no 41
+preset_case SM8550 58 77 no 52
+preset_case SM8475 63 78 no 41
+preset_case MT6991 51 76 no 26
+preset_case MT6993 50 70 no 27
+preset_case MT6995 50 65 no 25
+preset_case MT6991Z 51 76 no 26
+preset_case MT0000 62 80 no 49
+preset_case SM8750 40 80 yes
+preset_case SM8750 62 80 yes-defaults
 
 # SM8975 是三簇：中间簇吃 CPU_PCT_MID（不是 MID2）
 rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
 cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"; cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
 eval "getprop() { case \"\$1\" in ro.soc.model) echo SM8975;; ro.board.platform) echo X;; esac; }"
 mk_case; runcase
-chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID)" "68" "SM8975 三簇的中核套到 CPU_PCT_MID"
-chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID2)" "64" "SM8975 不碰 MID2"
+chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID)" "55" "SM8975 三簇的中核套到 CPU_PCT_MID"
+chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID2)" "67" "SM8975 不碰 MID2"
 
 # 天玑三套同样是三簇：中核吃 CPU_PCT_MID
-for _soc in MT6991:60 MT6993:68 MT6995:68; do
+for _soc in MT6991:55 MT6993:54 MT6995:55; do
   rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
   cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"; cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
   eval "getprop() { case \"\$1\" in ro.soc.model) echo '${_soc%%:*} ';; ro.board.platform) echo X;; esac; }"
   mk_case; runcase
   chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID)" "${_soc##*:}" "${_soc%%:*} 中核套到 CPU_PCT_MID"
-  chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID2)" "64" "${_soc%%:*} 不碰 MID2"
+  chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID2)" "67" "${_soc%%:*} 不碰 MID2"
 done
 
-# SM8650 有四个频率域（两个 A720 簇同频）：MID / MID2 都应套到 76
+# SM8650 有四个频率域：两档中簇按各自频表落到 1920 MHz
 rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
 cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"; cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
 eval "getprop() { case \"\$1\" in ro.soc.model) echo SM8650;; ro.board.platform) echo X;; esac; }"
 mk_case; runcase
-chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID)" "76" "SM8650 中簇套到 CPU_PCT_MID"
-chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID2)" "76" "SM8650 另一中簇套到 CPU_PCT_MID2"
+chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID)" "65" "SM8650 中簇套到 CPU_PCT_MID"
+chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID2)" "61" "SM8650 另一中簇套到 CPU_PCT_MID2"
 
 echo "== 荣耀/华为：旧默认的 conservative 被清掉 =="
 # V2.1 出厂写 conservative；部分荣耀/华为内核切过去会硬重启。
@@ -297,9 +291,9 @@ rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
 cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"; cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
 eval "getprop() { case \"\$1\" in ro.soc.model) echo SM8750;; ro.board.platform) echo X;; esac; }"
 mk_case; runcase
-chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID2)" "64" "芯片默认不动 MID2"
-chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID)" "66" "芯片默认不动 MID"
-chk "$(_g "$T/data/socfreq.conf" GPU_PCT)" "46" "8E 芯片默认的 GPU_PCT 是 46"
+chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID2)" "67" "芯片默认不动 MID2"
+chk "$(_g "$T/data/socfreq.conf" CPU_PCT_MID)" "70" "芯片默认不动 MID"
+chk "$(_g "$T/data/socfreq.conf" GPU_PCT)" "36" "8E 芯片默认的 GPU_PCT 是 36"
 chk "$(_g "$T/data/socfreq.conf" TH_HIGH)" "75" "8E 芯片默认 TH_HIGH=75"
 chk "$(_g "$T/data/socfreq.conf" TH_LOW)" "68" "8E 芯片默认 TH_LOW=68"
 chk "$(_g "$T/data/socfreq.conf" PSI_GAIN)" "5" "8E 芯片默认 PSI_GAIN=5"
@@ -310,7 +304,7 @@ rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
 cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"; cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
 eval "getprop() { case \"\$1\" in ro.soc.model) echo '';; ro.board.platform) echo sm8750;; esac; }"
 mk_case; runcase
-chk "$(_g "$T/data/socfreq.conf" CPU_PCT_LITTLE)" "68" "属性为空时退到 board.platform，且大小写不敏感"
+chk "$(_g "$T/data/socfreq.conf" CPU_PCT_LITTLE)" "57" "属性为空时退到 board.platform，且大小写不敏感"
 # 升级时整个配置文件逐字节不变（连注释/空白都不许动）
 rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
 cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"; cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
@@ -399,7 +393,7 @@ ad_fresh; ad_props Xiaomi Fixture kalama
 cp "$MOD/adapt/sm8550.conf" "$T/mod/adapt/"
 ad_exec
 chk "$(head -n 1 "$T/data/adapt.conf" 2>/dev/null)" "#from adapt/sm8550.conf" "kalama 安装时读取包里现有的 8 Gen 2 预设"
-chk "$(_g "$T/data/socfreq.conf" GPU_PCT)" "44" "kalama 首装省电值使用原预设"
+chk "$(_g "$T/data/socfreq.conf" GPU_PCT)" "52" "kalama 首装省电值使用原预设"
 
 # 5d) 同 SoC 不同核数：cores=7 的专用表要压过通用 SM8750 表
 ad_fresh; ad_props OPPO PKH110 SM8750
@@ -461,7 +455,7 @@ chk "$(has_ov)" "n" "包内模板文件不会装到真机上"
 ad_fresh; ad_props OnePlus PJZ110 SM8750
 printf '#match model=PJZ110\ncpu-dir /a 1\n' > "$T/mod/adapt/only.conf"
 ad_exec
-chk "$(_g "$T/data/socfreq.conf" CPU_PCT_BIG)" "65" "装适配表不动配置文件里的百分比"
+chk "$(_g "$T/data/socfreq.conf" CPU_PCT_BIG)" "62" "装适配表不动配置文件里的百分比"
 
 echo "== 场景 12：内置相机满血（只加已装、不动用户值）=="
 mkdir -p "$T/bin" "$T/binfail"
@@ -636,7 +630,7 @@ rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod"
 sed -e '/^GOV_UP_BIG=/d' -e '/^GOV_DOWN_BIG=/d' \
     -e '/^GOV_UP_MID=/d' -e '/^GOV_DOWN_MID=/d' \
     -e '/^GOV_UP_LITTLE=/d' -e '/^GOV_DOWN_LITTLE=/d' \
-    "$MOD/socfreq.conf" | sed -e 's/^SUP_STYLE=.*/GOV_UP_US=2600\nGOV_DOWN_US=900\n&/' \
+    "$MOD/socfreq.conf" | sed -e 's/^KERNEL_TUNE=.*/GOV_UP_US=2600\nGOV_DOWN_US=900\n&/' \
     > "$T/data/socfreq.conf"
 cp "$T/pkg_v1.txt" "$T/mod/games.txt"
 cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"
@@ -652,42 +646,42 @@ sed -e '/^GOV_UP_US=/d' -e '/^GOV_DOWN_US=/d' "$MOD/socfreq.conf" > "$T/data/soc
 cp "$T/pkg_v1.txt" "$T/mod/games.txt"
 cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"
 mk_case; runcase
-chk "$(sed -n 's/^GOV_UP_BIG=//p' "$T/data/socfreq.conf")" "500" \
-    "没有旧键时保留模板默认（超大核 500）"
-chk "$(sed -n 's/^GOV_UP_MID=//p' "$T/data/socfreq.conf")" "500" \
-    "没有旧键时保留模板默认（大核 500）"
+chk "$(sed -n 's/^GOV_UP_BIG=//p' "$T/data/socfreq.conf")" "" \
+    "已移除旧压制功能，不重新生成未设置的 GOV 键"
+chk "$(sed -n 's/^GOV_UP_MID=//p' "$T/data/socfreq.conf")" "" \
+    "已移除旧压制功能，不重新生成未设置的 GOV 键"
 
 echo "== 场景 27：旧键还是默认 1000 → 落新分簇默认，不算用户选择 =="
 rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod"
 sed -e '/^GOV_UP_BIG=/d' -e '/^GOV_DOWN_BIG=/d' \
     -e '/^GOV_UP_MID=/d' -e '/^GOV_DOWN_MID=/d' \
     -e '/^GOV_UP_LITTLE=/d' -e '/^GOV_DOWN_LITTLE=/d' \
-    "$MOD/socfreq.conf" | sed -e 's/^SUP_STYLE=.*/GOV_UP_US=1000\nGOV_DOWN_US=1000\n&/' \
+    "$MOD/socfreq.conf" | sed -e 's/^KERNEL_TUNE=.*/GOV_UP_US=1000\nGOV_DOWN_US=1000\n&/' \
     > "$T/data/socfreq.conf"
 cp "$T/pkg_v1.txt" "$T/mod/games.txt"
 cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"
 mk_case; runcase
-chk "$(sed -n 's/^GOV_UP_BIG=//p' "$T/data/socfreq.conf")" "500" \
-    "旧默认升频不迁移，用新默认（超大核 500）"
-chk "$(sed -n 's/^GOV_DOWN_LITTLE=//p' "$T/data/socfreq.conf")" "0" \
-    "旧默认降频不迁移，用新默认（小核 0）"
+chk "$(sed -n 's/^GOV_UP_BIG=//p' "$T/data/socfreq.conf")" "" \
+    "已移除旧压制功能，不重新生成未设置的 GOV 键"
+chk "$(sed -n 's/^GOV_DOWN_LITTLE=//p' "$T/data/socfreq.conf")" "" \
+    "已移除旧压制功能，不重新生成未设置的 GOV 键"
 
 echo "== 场景 28：只自定义了升频 → 升频保留、降频落新默认 =="
 rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod"
 sed -e '/^GOV_UP_BIG=/d' -e '/^GOV_DOWN_BIG=/d' \
     -e '/^GOV_UP_MID=/d' -e '/^GOV_DOWN_MID=/d' \
     -e '/^GOV_UP_LITTLE=/d' -e '/^GOV_DOWN_LITTLE=/d' \
-    "$MOD/socfreq.conf" | sed -e 's/^SUP_STYLE=.*/GOV_UP_US=2600\nGOV_DOWN_US=1000\n&/' \
+    "$MOD/socfreq.conf" | sed -e 's/^KERNEL_TUNE=.*/GOV_UP_US=2600\nGOV_DOWN_US=1000\n&/' \
     > "$T/data/socfreq.conf"
 cp "$T/pkg_v1.txt" "$T/mod/games.txt"
 cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"
 mk_case; runcase
 chk "$(sed -n 's/^GOV_UP_LITTLE=//p' "$T/data/socfreq.conf")" "2600" \
     "自定义升频摊到分簇键"
-chk "$(sed -n 's/^GOV_DOWN_BIG=//p' "$T/data/socfreq.conf")" "0" \
-    "旧默认降频落新默认（超大核 0）"
-chk "$(sed -n 's/^GOV_DOWN_MID=//p' "$T/data/socfreq.conf")" "0" \
-    "旧默认降频落新默认（大核 0）"
+chk "$(sed -n 's/^GOV_DOWN_BIG=//p' "$T/data/socfreq.conf")" "" \
+    "已移除旧压制功能，不重新生成未设置的 GOV 键"
+chk "$(sed -n 's/^GOV_DOWN_MID=//p' "$T/data/socfreq.conf")" "" \
+    "已移除旧压制功能，不重新生成未设置的 GOV 键"
 
 echo "== 场景 29：分类默认值按芯片省电预设生成 =="
 rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
@@ -697,70 +691,40 @@ cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
 cp "$T/pkg_v1.txt" "$T/mod/games.txt"
 eval "getprop() { case \"\$1\" in ro.soc.model) echo SM8750;; ro.board.platform) echo X;; esac; }"
 mk_case; runcase
-# SM8750 v3.4 三场景：视频 40/45，社交 46/51，阅读 33/39
-chk "$(_g "$T/data/app_categories.conf" video_cpu_big)" "40" "视频超大核 = 1689MHz 档"
-chk "$(_g "$T/data/app_categories.conf" video_cpu_little)" "45" "视频小核 = 1555MHz 档"
-chk "$(_g "$T/data/app_categories.conf" social_cpu_big)" "46" "社交超大核 = 1958MHz 档"
-chk "$(_g "$T/data/app_categories.conf" social_cpu_little)" "51" "社交小核 = 1785MHz 档"
-chk "$(_g "$T/data/app_categories.conf" reading_cpu_big)" "33" "阅读超大核 = 1401MHz 档"
-chk "$(_g "$T/data/app_categories.conf" reading_cpu_little)" "39" "阅读小核 = 1363MHz 档"
-chk "$(_g "$T/data/app_categories.conf" video_cpu_mid2)" "" "两簇机不写不存在的中核键"
-chk "$(_g "$T/data/defaults/app_categories.conf" video_cpu_big)" "40" \
-    "恢复默认那份也写入芯片分类默认值"
+chk "$(_g "$T/data/defaults/app_categories.conf" video_cpu_big)" 40 "省电视频档"
+chk "$(_g "$T/data/defaults/app_categories_bal.conf" video_cpu_big)" 46 "均衡视频档"
+chk "$(_g "$T/data/defaults/app_categories.conf" video_cpu_mid2)" "" "两簇机不写不存在的中核键"
+chk "$(_g "$T/data/app_categories.conf" video_cpu_big)" "" "新装不把默认写成用户覆盖"
+chk "$(_g "$T/data/defaults/socfreq.conf" CPU_PCT_LITTLE)" 57 "恢复默认与首装一致"
 has "$T/data/app_categories.conf" "video=com.ss.android.ugc.aweme" && _k=yes || _k=no
-chk "$_k" "yes" "生成默认值时保留视频包名"
+chk "$_k" yes "生成默认值时保留视频包名"
 
-echo "== 场景 30：升级迁移旧固定默认，保留用户改过的 GPU =="
-rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
-cp "$MOD/socfreq.conf" "$T/data/socfreq.conf"
-cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"
-cp "$MOD/app_categories.conf" "$T/mod/app_categories.conf"
-cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
-cp "$MOD/app_categories.conf" "$T/data/app_categories.conf"
-sed 's/^video_gpu=0$/video_gpu=33/' "$T/data/app_categories.conf" > "$T/data/cat.tmp"
-mv -f "$T/data/cat.tmp" "$T/data/app_categories.conf"
-eval "getprop() { case \"\$1\" in ro.soc.model) echo SM8750;; ro.board.platform) echo X;; esac; }"
+echo "== 场景 30：旧基线逐键迁移，保留自定义与显式 0 =="
+rm -f "$T/data/defaults/app_categories_bal.conf"
+printf 'video_cpu_big=40\nvideo_cpu_little=45\nvideo_gpu=32\nsocial_gpu=37\n' > "$T/data/defaults/app_categories.conf"
+printf 'video_cpu_big=40\nvideo_cpu_little=67\nvideo_gpu=0\nsocial_gpu=39\nvideo=com.test.user\n' > "$T/data/app_categories.conf"
+cp "$MOD/app_categories.conf" "$T/mod/"; cp "$MOD/socfreq.conf" "$T/mod/"
 mk_case; runcase
-chk "$(_g "$T/data/app_categories.conf" video_cpu_big)" "40" "旧固定默认升级后换成芯片默认"
-chk "$(_g "$T/data/app_categories.conf" video_gpu)" "32" "首次升级覆盖分类 GPU"
+chk "$(_g "$T/data/app_categories.conf" video_cpu_big)" "" "旧基线跟随新档位"
+chk "$(_g "$T/data/app_categories.conf" video_cpu_little)" 67 "保留改过的小核"
+chk "$(_g "$T/data/app_categories.conf" video_gpu)" 0 "保留手动关闭"
+chk "$(_g "$T/data/app_categories.conf" social_gpu)" 39 "保留手动 GPU"
+chk "$(_g "$T/data/app_categories.conf" video)" com.test.user "保留用户包名"
 
-echo "== 场景 31：v3.4 首次升级强制覆盖分类值 =="
-rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
-cp "$MOD/socfreq.conf" "$T/data/socfreq.conf"
-cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"
-cp "$MOD/app_categories.conf" "$T/mod/app_categories.conf"
-cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
-{
-  printf 'video_cpu=40\nvideo_gpu=0\nsocial_cpu=55\nsocial_gpu=0\n'
-  printf 'reading_cpu=50\nreading_gpu=0\n\n'
-  grep -E '^(video|social|reading)=' "$MOD/app_categories.conf"
-} > "$T/data/app_categories.conf"
-eval "getprop() { case \"\$1\" in ro.soc.model) echo SM8750;; ro.board.platform) echo X;; esac; }"
+echo "== 场景 31：没有基线保留旧统一键与用户数值 =="
+rm -f "$T/data/defaults/app_categories"*.conf
+printf 'video_cpu=40\nvideo_gpu=33\n' > "$T/data/app_categories.conf"
+cp "$MOD/app_categories.conf" "$T/mod/"; cp "$MOD/socfreq.conf" "$T/mod/"
 mk_case; runcase
-chk "$(_g "$T/data/app_categories.conf" video_cpu_big)" "40" "首次升级强制覆盖分类 CPU"
-chk "$(_g "$T/data/app_categories.conf" video_cpu)" "" "旧版统一键被移除"
-chk "$(_g "$T/data/app_categories.conf" video_gpu)" "32" "首次升级也覆盖分类 GPU"
+chk "$(_g "$T/data/app_categories.conf" video_cpu)" 40 "未知来源的统一值不覆盖"
+chk "$(_g "$T/data/app_categories.conf" video_gpu)" 33 "无基线不猜测"
 
-echo "== 场景 32：旧公式生成值升级到新公式，保留包名和 GPU =="
-rm -rf "$T/data" "$T/mod"; mkdir -p "$T/data" "$T/mod" "$T/mod/adapt"
-cp "$MOD/socfreq.conf" "$T/data/socfreq.conf"
-cp "$MOD/socfreq.conf" "$T/mod/socfreq.conf"
-cp "$MOD/app_categories.conf" "$T/mod/app_categories.conf"
-cp "$MOD"/adapt/*.conf "$T/mod/adapt/"
-{
-  printf 'video_cpu_big=41\nvideo_cpu_little=43\nvideo_gpu=33\n'
-  printf 'social_cpu_big=41\nsocial_cpu_little=58\nsocial_gpu=0\n'
-  printf 'reading_cpu_big=39\nreading_cpu_little=40\nreading_gpu=0\n\n'
-  grep -E '^(video|social|reading)=' "$MOD/app_categories.conf"
-} > "$T/data/app_categories.conf"
-eval "getprop() { case \"\$1\" in ro.soc.model) echo SM8750;; ro.board.platform) echo X;; esac; }"
+echo "== 场景 32：二次升级保留与基线相同的手动设置 =="
+printf 'video_cpu_big=40\n' >> "$T/data/app_categories.conf"
+cp "$MOD/app_categories.conf" "$T/mod/"; cp "$MOD/socfreq.conf" "$T/mod/"
 mk_case; runcase
-chk "$(_g "$T/data/app_categories.conf" video_cpu_little)" "45" "旧公式视频小核迁移到视频档"
-chk "$(_g "$T/data/app_categories.conf" social_cpu_little)" "51" "旧公式社交小核迁移到社交档"
-chk "$(_g "$T/data/app_categories.conf" reading_cpu_little)" "39" "旧公式阅读小核迁移到阅读档"
-chk "$(_g "$T/data/app_categories.conf" video_gpu)" "32" "首次升级覆盖分类 GPU"
-has "$T/data/app_categories.conf" "video=com.ss.android.ugc.aweme" && _k=yes || _k=no
-chk "$_k" "yes" "迁移保留分类包名"
+chk "$(_g "$T/data/app_categories.conf" video_cpu_big)" 40 "迁移只做一次"
+
 
 echo
 if [ "$fail" -eq 0 ]; then echo "装机迁移段台架：全部通过 ($pass)"; else echo "装机迁移段台架：$fail 项失败 / $pass 项通过"; fi

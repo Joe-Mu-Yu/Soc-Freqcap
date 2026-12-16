@@ -48,8 +48,8 @@ android {
         minSdk 23
         targetSdk 34
         // App 版本；设备页另从已安装模块读取核心版本。
-        versionCode 26002
-        versionName 'V2.6 Beta2'
+        versionCode 26003
+        versionName 'V2.6 Beta3'
         def preview = project.findProperty('socPreview') == 'true'
         if (preview) {
             applicationIdSuffix '.ktwo.preview'
@@ -115,7 +115,7 @@ android {
 
 tasks.named('preBuild') { dependsOn syncWebUi }
 
-// 导出的 APK 文件名由 versionName 生成，例如 Soc智能限频_V2.6_Beta1.apk。
+// 导出的 APK 文件名由 versionName 生成，例如 Soc智能限频_V2.6_Beta3.apk。
 // 桌面显示名不带版本（strings.xml 的 app_name），版本只体现在这里和「关于」页，
 // 免得桌面图标下面挂一长串版本号。
 def friendlyApk = "Soc智能限频_" + android.defaultConfig.versionName.replace(' ', '_') +

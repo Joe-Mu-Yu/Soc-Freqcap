@@ -463,6 +463,14 @@ static void sf_test_smart_audit(void) {
     for (int i = 0; i < 12; i++) smart_tick_ex(70, 95, 30, 1, 0, 0, 0);
     sf_check(g_sm.fsm == SMART_GAMING && g_sm.state == SMART_GAMING,
              "FSM：未分类前台 GPU 连续 6 拍高位进 GAMING", NULL);
+    sf_check(smart_tick_ex(20, 95, 30, 1, 1, 0, 1) && g_sm.fsm != SMART_GAMING &&
+             g_sm.gaming_streak == 0, "分类应用立即退出游戏态，不继承游戏计数", NULL);
+    SM_RESET();
+    for (int i = 0; i < 5; i++) smart_tick_ex(20, 95, 30, 1, 0, 0, 0);
+    smart_tick_ex(20, 95, 30, 1, 1, 0, 0);
+    sf_check(g_sm.gaming_streak == 1, "不同前台的 GPU 高载不能拼成连续六拍", NULL);
+    sf_check(kSmartGpuPct[SMART_LIGHT_IDLE] == 30 && kSmartGpuPct[SMART_SUSTAINED] == 50,
+             "Kin 轻载与持续高载 GPU 默认上限", NULL);
 
     /* Kin/ASB pkg_agrees：前台命中游戏名单 → 即时 GAMING（不等 6 拍 GPU 确认） */
     SM_RESET();
@@ -551,8 +559,8 @@ static void sf_test_smart_audit(void) {
     cfg.fsm_psi_mod = save_psi_mod; cfg.fsm_psi_hi = save_psi_hi;
     cfg.fsm_skin_hi = save_skin_hi; cfg.fsm_skin_lo = save_skin_lo;
     cfg.fsm_adpf_hi = save_adpf_hi;
-    sf_check(kSmartTickSec == 2 && kSmartGpuPct[SMART_DEEP_IDLE] == 40 &&
-             kSmartGpuPct[SMART_HEAVY] == 85 &&
+    sf_check(kSmartTickSec == 2 && kSmartGpuPct[SMART_DEEP_IDLE] == 20 &&
+             kSmartGpuPct[SMART_HEAVY] == 50 &&
              kSmartGpuPct[SMART_GAMING] == 100,
              "智能模式 2 秒一拍，状态 GPU 只压不抬", NULL);
     {
@@ -627,6 +635,12 @@ static void sf_test_app_categories(void) {
   long hw[4] = {4000000, 3000000, 2000000, 1000000};
   for (int i = 0; i < 4; i++) {
     snprintf(g_pol[i].name, sizeof g_pol[i].name, "policy%d", i * 2);
+    /* 分类硬帽要求真实 OPP，提供有效频表而非空目录。 */
+    snprintf(g_pol[i].dir, sizeof g_pol[i].dir, TMP_RUN "/cat-policy%d", i);
+    mkdir(g_pol[i].dir, 0700);
+    char tbl[224];
+    snprintf(tbl, sizeof tbl, "%s/scaling_available_frequencies", g_pol[i].dir);
+    sf_check(!write_text_file(tbl, "550000 1000000 1350000 1600000\n"), "分类测试频点表", NULL);
     g_pol[i].hw_max = hw[i];
     g_pol[i].vendor_max = hw[i];
     g_pol[i].tier = i;
@@ -698,6 +712,11 @@ static void sf_test_app_categories(void) {
            "用户文件缺失时仍能读到芯片分类默认值", NULL);
   remove(uf);
   remove(df);
+  for (int i = 0; i < 4; i++) {
+    char tbl[224];
+    snprintf(tbl, sizeof tbl, "%s/scaling_available_frequencies", g_pol[i].dir);
+    unlink(tbl); rmdir(g_pol[i].dir);
+  }
 }
 
 /* WALT 频率节点跟随封顶（GOV_WALT_FOLLOW）
@@ -780,6 +799,9 @@ static void sf_test_walt_follow(void) {
 }
 
 /* Beta9 的窄口验收：只用临时文件，不启动守护，也不写系统节点。 */
+#include "test_foreground_v3.h"
+#include "test_gpu_boost_v3.h"
+
 static int sf_beta9_checks(const char *dir) {
   char node[320], other[320], journal[320];
   if (snprintf(node, sizeof node, "%s/rate", dir) >= (int)sizeof node ||
@@ -787,13 +809,16 @@ static int sf_beta9_checks(const char *dir) {
       snprintf(journal, sizeof journal, "%s/ktune.saved", dir) >= (int)sizeof journal)
     return 2;
 
-  sf_check(ktune_preset_rate(2, 0, KT_UP, 200) == 1000 &&
-           ktune_preset_rate(2, 3, KT_UP, 1200) == 1500 &&
-           ktune_preset_rate(1, 0, KT_UP, 1700) == 500,
-           "保留用户最新版的省电与均衡升频预设", NULL);
-  sf_check(ktune_preset_rate(2, 0, KT_DOWN, 500) == 0 &&
-           ktune_preset_rate(2, 3, KT_DOWN, 4000) == 0 &&
-           kt_mode(3) == 3, "预设降频为零且保留自定义档", NULL);
+  sf_check(ktune_preset_rate("walt", 2, 0, KT_UP, 200) == 1000 &&
+           ktune_preset_rate("walt", 2, 3, KT_UP, 1200) == 750 &&
+           ktune_preset_rate("walt", 1, 0, KT_UP, 1700) == 500,
+           "WALT 升频预设按簇保留响应", NULL);
+  sf_check(ktune_preset_rate("sugov_ext", 2, 3, KT_UP, 0) == 1000 &&
+           ktune_preset_rate("sugov_ext", 1, 1, KT_UP, 0) == 500 &&
+           ktune_preset_rate("sugov_ext", 2, 0, KT_DOWN, 800) == 800 &&
+           ktune_preset_rate("schedutil", 2, 3, KT_UP, 1250) == 1250 &&
+           ktune_preset_rate("walt", 1, 0, KT_HS, 85) == 85 && kt_mode(3) == 3,
+           "sugov_ext 分档，保留原厂降频与 hispeed，不套用到 schedutil", NULL);
   struct ktune_node nodes[2] = {{.before = 400, .want = 600}, {.before = 450, .want = 650}};
   snprintf(nodes[0].path, sizeof nodes[0].path, "%s", node);
   snprintf(nodes[1].path, sizeof nodes[1].path, "%s", other);
@@ -806,7 +831,7 @@ static int sf_beta9_checks(const char *dir) {
   sf_check(ktune_commit("/proc/socfreq_beta9_no_ledger", nodes, 2) < 0 && read_num(node) == 400,
            "账本无法写入时节点不动", NULL);
 
-  struct policy p = {.hw_min = 600000, .hw_max = 3500000, .cap = 2000000,
+  struct policy p = {.hw_min = 600000, .hw_max = 3500000, .vendor_max = 3500000, .cap = 2000000,
                      .max_before = 2800000, .max_owned = 2000000};
   sf_check(cpu_cap_handoff_target(&p, 2000000) == 2800000 &&
            cpu_cap_handoff_target(&p, 1400000) == 0, "游戏恢复接管前上限且不抬厂商低帽", NULL);
@@ -816,10 +841,44 @@ static int sf_beta9_checks(const char *dir) {
   cpu_cap_observe(&p, 1400000);
   sf_check(!p.max_owned && !p.max_before && p.cap == 2000000 &&
            cpu_cap_handoff_target(&p, 2000000) == 0, "外部改帽不污染配置，也不因同值取得归属", NULL);
-  sf_check(lim_opp_safe(&p, 2000000, 1850000, 800000) &&
-           !lim_opp_safe(&p, 2000000, 1750000, 800000) &&
-           !lim_opp_safe(&p, 2000000, 1850000, 1850000),
-           "仅浅收真实频点，不低于原帽 90% 或挤住最低频", NULL);
+  sf_check(lim_opp_safe(&p, 2000000, 1850000, 800000, 800000, 32, 2) &&
+           !lim_opp_safe(&p, 2000000, 1750000, 800000, 800000, 32, 2) &&
+           !lim_opp_safe(&p, 2000000, 1850000, 1850000, 700000, 15, 1),
+           "普通负载保留 90%，不挤住系统下限", NULL);
+  sf_check(lim_opp_safe(&p, 1958400, 1689600, 1017600, 650000, 20, 1) &&
+           lim_opp_safe(&p, 1785600, 1555200, 556800, 610000, 20, 1) &&
+           !lim_opp_safe(&p, 1958400, 1689600, 1017600, 650000, 20, -1) &&
+           !lim_opp_safe(&p, 1958400, 1689600, 1017600, 900000, 20, 1) &&
+           !lim_opp_safe(&p, 1958400, 1401600, 1017600, 600000, 20, 1),
+           "8 Elite 稀疏档要求低压力与足够余量，禁止深压或缺测放宽", NULL);
+  sf_check(lim_demand(2000000, 1800000, 20, 20, -1) == 650000 &&
+           lim_demand(2000000, 1800000, 20, 20, 70) == 1580000 &&
+           lim_demand(2000000, 800000, 15, 85, -1) == 2000000,
+           "按频段加绝对余量，保留 perf 需求与忙核保护", NULL);
+  sf_check(home_cache_valid("com.android.launcher", "com.android.launcher", NULL, 5000, 1) &&
+           !home_cache_valid("com.android.launcher", "com.android.launcher", NULL, 20000, 1) &&
+           !home_cache_valid("com.android.launcher", "com.android.launcher", "com.example.game", 1000, 1) &&
+           !home_cache_valid("com.android.launcher", "com.android.launcher", NULL, 1000, 0),
+           "仅常态同桌面可短时复用，游戏、冲突、超时必须复核", NULL);
+  unsigned char online[MAX_CORES]; char subset[64];
+  memset(online, 1, sizeof online);
+  sf_check(cpuset_intersect("0-5", "2-7", online, 1, subset, sizeof subset) && !strcmp(subset, "2-5") &&
+           !cpuset_intersect("0-5", "1-3", online, 1, subset, sizeof subset) &&
+           !cpuset_intersect("0-2", "4-7", online, 2, subset, sizeof subset),
+           "cpuset 不扩展已有限制，不写空集或同值", NULL);
+  online[1] = online[2] = 0;
+  sf_check(!cpuset_intersect("0-2", "0-7", online, 2, subset, sizeof subset),
+           "在线核不足时保留系统后台掩码", NULL);
+  struct topo_entry hetero[9] = {{0}};
+  for (int c = 0; c < 9; c++) { hetero[c].cpu = c; hetero[c].tier = c < 3 ? 0 : c < 7 ? 2 : 3; }
+  char top9[64], fg9[64], sys9[64], bg9[64], re9[64];
+  cpuset_masks_from_topo(hetero, 9, top9, fg9, sys9, bg9, re9, sizeof top9);
+  sf_check(!strcmp(top9, "0-8") && !strcmp(fg9, "3-8") && !strcmp(bg9, "3,7-8") &&
+           !strcmp(sys9, "3-4,7-8"), "9 核倒序拓扑优先保留高编号效率核", NULL);
+  int saved_strength = cfg.strength;
+  cfg.strength = 30; int sav = !use_balanced_categories(); cfg.strength = 60;
+  sf_check(sav && use_balanced_categories(), "两档分类使用不同基线", NULL);
+  cfg.strength = saved_strength;
 
   char max_path[384], min_path[384];
   snprintf(max_path, sizeof max_path, "%s/scaling_max_freq", dir);
@@ -835,19 +894,37 @@ static int sf_beta9_checks(const char *dir) {
   cpu_cap_write(&p, max_path, 2400000, 1800000);
   if (write_text_file(max_path, "1200000\n")) return 2;
   g_cap_records_n = 0; cap_restore_saved();
-  sf_check(read_num(max_path) == 1200000 && !g_cap_records_n, "崩溃恢复不抬厂商写入的低帽", NULL);
+  sf_check(read_num(max_path) == 1200000 && cap_only_masked() && g_cap_records_n == 1,
+           "重启时不抬外部低帽，保留可能被遮挡的请求", NULL);
+  if (write_num(max_path, 1800000)) return 2;
+  cap_restore_saved();
+  sf_check(read_num(max_path) == 2400000 && !g_cap_records_n, "重启后自持帽重新可见，撤回到写前值", NULL);
   if (write_text_file(max_path, "2400000\n") || write_text_file(min_path, "1500000\n")) return 2;
   cpu_cap_observe(&p, 2400000);
   sf_check(cpu_cap_write(&p, max_path, 2400000, 1800000) > 0 &&
            cpu_cap_write(&p, max_path, 1800000, 1600000) > 0 &&
            floor_apply_tracked(min_path, 1500000, 900000) == 0, "日用、动态和下限改动共用所有权账本", NULL);
-  unlink(max_path);
+  char offline_path[384];
+  snprintf(offline_path, sizeof offline_path, "%s/policy.offline", dir);
+  if (rename(max_path, offline_path)) return 2;
   cap_release_remaining(0); cap_release_remaining(1);
   sf_check(g_cap_records_n == 2 && read_num(min_path) == 900000, "policy 暂时掉线保留交权记录", NULL);
-  if (write_text_file(max_path, "1600000\n")) return 2;
+  if (rename(offline_path, max_path)) return 2;
   cap_release_remaining(0); cap_release_remaining(1);
   sf_check(!g_cap_records_n && read_num(max_path) == 2400000 && read_num(min_path) == 1500000,
-           "节点回来后先交上限再还原下限", NULL);
+           "同一节点回来后先交上限再还原下限", NULL);
+  if (cap_apply_tracked(max_path, 2400000, 2400000, 1800000, 1) ||
+      rename(max_path, offline_path) || write_text_file(max_path, "1800000\n")) return 2;
+  g_cap_records_n = 0;
+  cap_restore_saved();
+  sf_check(!g_cap_records_n && read_num(max_path) == 1800000,
+           "频率节点同路径同值但身份变化，重启不重放旧上限", NULL);
+  if (unlink(offline_path)) return 2;
+  struct cap_record legacy_cap;
+  sf_check(cap_record_parse("/fake 2400000 1800000 1800000 1 0\n", &legacy_cap) && !legacy_cap.ino &&
+           cap_record_parse("/fake 2400000 1800000 1800000 1\n", &legacy_cap) && !legacy_cap.ino &&
+           !cap_record_parse("/fake 2400000 1800000 1800000 1 0 44\n", &legacy_cap),
+           "兼容旧版频率凭据，拒绝半条节点身份", NULL);
   if (floor_apply_tracked(min_path, 1500000, 900000) || write_text_file(min_path, "1100000\n")) return 2;
   cap_release_remaining(1);
   sf_check(!g_cap_records_n && read_num(min_path) == 1100000, "不覆盖系统更新后的下限", NULL);
@@ -884,10 +961,22 @@ static int sf_beta9_checks(const char *dir) {
   snprintf(opts, sizeof opts, "%s/scaling_available_frequencies", dir);
   snprintf(p.dir, sizeof p.dir, "%s", dir);
   if (write_text_file(opts, "600000 1689600 1958400 3500000\n")) return 2;
+  sf_check(lim_upper(&p, 1958400, 600000, 650000, 20, 1) == 1689600 &&
+           lim_upper(&p, 1958400, 600000, 650000, 20, 5) == 1958400,
+           "辅助上限只返回真实档位，排队时保持原帽", NULL);
   sf_check(fixed_snap(&p, 1944000, 0) == 1958400 && fixed_snap(&p, 1944000, 1) == 1689600 &&
            fixed_snap(&p, 300000, 2) == 600000, "日用最近档兼容，专属硬帽不向上吸附", NULL);
   p.cap_explicit = 1; p.cat_cap = 1689600;
   sf_check(cap_with_cat(&p, 1958400) == 1958400, "专属只覆盖明确指定的簇", NULL);
+  if (write_text_file(opts, "600000 1700000 1800000 1900000 2000000 3500000\n")) return 2;
+  sf_check(lim_upper(&p, 2000000, 600000, 500000, 12, 0) == 1900000 &&
+           lim_upper(&p, 2000000, 600000, 1860000, 12, 0) == 2000000 &&
+           lim_opp_safe(&p, 1996800, 1785600, 556800, 900000, 32, 1),
+           "稠密频表一次只降一档、档距预留半档，稀疏表按真实余量判断", NULL);
+  sf_check(gpu_load_parse("12 %", 0, 0) == 12 && gpu_load_parse("15 2 83", 0, 1) == 15 &&
+           gpu_load_parse("40 80", 1, 0) == 50 && gpu_load_parse("—", 0, 0) < 0 &&
+           gpu_load_parse("0 0", 1, 0) < 0 && gpu_load_parse("15 MHz", 0, 0) < 0,
+           "GPU 百分比、区间忙时及 GED 三列独立解析，错误读数不能算低载", NULL);
   unlink(opts);
   unlink(max_path); unlink(min_path);
 
@@ -895,6 +984,12 @@ static int sf_beta9_checks(const char *dir) {
   g_gpu.max_owner.owned = 1;
   g_gpu.max_owner.written = 500;
   g_gpu.max_owner.before = 700;
+  gpu_release_node(node, &g_gpu.max_owner);
+  sf_check(!g_gpu.max_owner.owned && read_num(node) == 500 &&
+           cap_apply_tracked(node, 700, 500, 600, 0) == CAP_ERROR && read_num(node) == 500,
+           "无账本不得靠缓存交权或沿用旧节点原值", NULL);
+  if (write_text_file(node, "700\n") || gpu_cap_node(node, 500, 0, &g_gpu.max_owner) != CAP_READY ||
+      read_num(node) != 500 || !cap_record_find(node)) return 2;
   gpu_release_node(node, &g_gpu.max_owner);
   sf_check(!g_gpu.max_owner.owned && read_num(node) == 700, "GPU 交权还原自己的原始节点值", NULL);
   g_gpu.max_owner.owned = 1;
@@ -917,21 +1012,28 @@ static int sf_beta9_checks(const char *dir) {
   unlink(g_gpu.max_node);
   memset(&g_gpu, 0, sizeof g_gpu);
 
-  char kgsl[320], ged[320], legacy[320], snap[320], rec[400];
-  snprintf(kgsl, sizeof kgsl, "%s/dcvs_boost", dir);
-  snprintf(ged, sizeof ged, "%s/boost_gpu_enable", dir);
-  snprintf(legacy, sizeof legacy, "%s/custom_boost_gpu_freq", dir);
-  snprintf(snap, sizeof snap, "%s/gpu_boost.saved", dir);
-  sf_boost_kgsl = kgsl; sf_boost_ged = ged; sf_boost_legacy = legacy; sf_boost_snap = snap;
+  const char *kgsl = boost_paths[GB_DCVS], *ged = boost_paths[GB_ENABLE];
+  const char *legacy = boost_paths[GB_OPP], *snap = GPU_BOOST_SNAP;
+  char rec[400];
+  mkdir_p(GB_KGSL "devfreq"); mkdir_p(GB_GED); mkdir_p(GB_ROOT "/sys/kernel/ged/hal");
+  mkdir_p(GB_ROOT "/proc/gpufreqv2"); mkdir_p(GB_DF "gpufreq_core");
+  cfg.gpu_min_lock = 0;
+  for (int i=0; i<GB_COUNT; i++) unlink(boost_paths[i]);
+  unlink(GB_ROOT MTK_OPP); unlink(GB_KGSL "num_pwrlevels"); unlink(snap);
+  boost_off_apply();
+  sf_check(!strcmp(g_boost_status,"unsupported"), "所有控制节点均缺失才报告不支持", NULL);
   cfg.gpu_boost_off = 1;
   if (write_text_file(legacy, "47\n")) return 2;
+  boost_scan_at=0;  /* 模拟下一次定期探测 */
   boost_off_apply();
-  sf_check(!strcmp(g_boost_status, "unsupported") && read_num(legacy) == 47,
-           "没有布尔开关时不会拿 GED 频率下限替代", NULL);
+  sf_check(!strcmp(g_boost_status,"no-table") && read_num(legacy)==47,
+           "GED 缺频表时不猜 OPP，不误报开关缺失",NULL);
+  unlink(legacy); boost_off_restore();
   if (mkdir(kgsl, 0755)) return 2;
   boost_off_apply();
   sf_check(!strcmp(g_boost_status, "inaccessible"), "非普通节点不误报缺失", NULL);
   rmdir(kgsl);
+  boost_off_restore();
   if (write_text_file(ged, "1 suffix\n")) return 2;
   boost_off_apply();
   sf_check(!strcmp(g_boost_status, "incompatible") && !g_boost_owned,
@@ -944,15 +1046,16 @@ static int sf_beta9_checks(const char *dir) {
   sf_check(read_num(ged) == 0 && !strcmp(g_boost_status, "paused"), "交权不主动开启已关闭的开关", NULL);
   if (write_text_file(ged, "1\n")) return 2;
   boost_off_apply();
-  sf_check(read_num(ged) == 0 && read_num(legacy) == 47 && g_boost_owned &&
-           !strcmp(g_boost_status, "active"), "GED 关闭抬频开关但不改变频率下限", NULL);
-  unlink(ged);
+  sf_check(read_num(ged)==0 && g_boost_owned && !strcmp(g_boost_status,"active"),
+           "只有 GED 布尔开关也可独立工作", NULL);
+  if (rename(ged, offline_path)) return 2;
   boost_off_restore();
   sf_check(g_boost_owned && !strcmp(g_boost_status, "restore-pending") && !access(snap, F_OK),
            "交权读不到时保留恢复账本", NULL);
-  if (write_text_file(ged, "0\n")) return 2;
+  if (rename(offline_path, ged)) return 2;
   boost_off_restore();
   sf_check(read_num(ged) == 1 && !g_boost_owned && access(snap, F_OK), "节点恢复后重试交权", NULL);
+  if (write_text_file(legacy,"47\n")) return 2;
   if (write_text_file(kgsl, "1\n")) return 2;
   boost_off_apply();
   sf_check(read_num(kgsl) == 0 && read_num(ged) == 1 && g_boost_owned && !strcmp(g_boost_source, "kgsl"),
@@ -976,10 +1079,91 @@ static int sf_beta9_checks(const char *dir) {
            !strcmp(boost_write_result(0, 0, 0, 1), "ineffective") &&
            !strcmp(boost_write_result(0, 0, -1, -1), "inaccessible"),
            "权限错误、驱动拒绝、回读不符和无法回读分别分类", NULL);
+  boost_off_restore(); unlink(kgsl); unlink(ged);
+  if (write_text_file(GB_ROOT MTK_OPP,"[00] freq: 1200000, volt: 80000\n[10] freq: 800000, volt: 75000\n[47] freq: 300000, volt: 60000\n") ||
+      write_text_file(legacy,"10\n") || write_text_file(boost_paths[GB_BOTTOM],"800000\n")) return 2;
+  boost_off_apply();
+  sf_check(!strcmp(g_boost_status,"floor") && read_num(legacy)==47 && read_num(boost_paths[GB_BOTTOM])==300000,
+           "没有布尔开关时按稀疏 OPP 索引和 kHz 两路降低 GED 下限",NULL);
+  if (rename(legacy, offline_path)) return 2;
+  boost_off_restore();
+  sf_check(g_boost_owned==(1u<<GB_OPP) && read_num(boost_paths[GB_BOTTOM])==800000,
+           "交权时单个节点离线不阻塞其余节点",NULL);
+  if (rename(offline_path, legacy)) return 2;
+  boost_off_restore();
+  sf_check(!g_boost_owned && read_num(legacy)==10 && access(snap,F_OK),"离线节点重现后只重试未完成项",NULL);
+  unlink(legacy); unlink(boost_paths[GB_BOTTOM]); unlink(GB_ROOT MTK_OPP);
+  char old_opp[]="[00] freq = 900000, volt = 71000\n[07] freq = 350000, volt = 62000\n";
+  char bad_opp[]="[00] freq: 900000\n[01] freq: 300000oops\n";
+  long khz=0;
+  sf_check(boost_opp_lowest(old_opp,&khz)==7 && khz==350000 && boost_opp_lowest(bad_opp,&khz)<0,
+           "老 GED 表保留真实编号，拒绝残缺频率",NULL);
+  if (write_text_file(boost_paths[GB_ENABLE_ALT],"Y\n")) return 2;
+  boost_off_apply();
+  sf_check(read_num(boost_paths[GB_ENABLE_ALT])==0 && !strcmp(g_boost_status,"active"),"另一种 GED 开关支持 Y/N",NULL);
+  boost_off_restore(); unlink(boost_paths[GB_ENABLE_ALT]);
+  if (write_text_file(GB_DF "gpufreq_core/available_frequencies","200000000 500000000 900000000\n") ||
+      write_text_file(boost_paths[GB_CORE],"500000000\n")) return 2;
+  boost_off_apply();
+  sf_check(!strcmp(g_boost_source,"devfreq") && read_num(boost_paths[GB_CORE])==200000000,
+           "独立 GPU devfreq 读取升序频表",NULL);
+  boost_off_restore();
+  sf_check(read_num(boost_paths[GB_CORE])==500000000,"关闭后恢复 devfreq 原下限",NULL);
+  unlink(boost_paths[GB_CORE]);
+  if (write_text_file(GB_KGSL "num_pwrlevels","14\n") || write_text_file(GB_KGSL "freq_table_mhz","1100 443 222 160\n") ||
+      write_text_file(boost_paths[GB_MIN_LEVEL],"12\n") || write_text_file(boost_paths[GB_DEFAULT_LEVEL],"9\n") ||
+      write_text_file(boost_paths[GB_HZ],"443000000\n") || write_text_file(GB_KGSL "max_pwrlevel","10\n")) return 2;
+  boost_off_apply();
+  sf_check(!strcmp(g_boost_status,"floor") && read_num(boost_paths[GB_MIN_LEVEL])==13 &&
+           read_num(boost_paths[GB_DEFAULT_LEVEL])==13 && read_num(boost_paths[GB_HZ])==160000000 &&
+           read_num(GB_KGSL "max_pwrlevel")==10,"无 dcvs_boost 的高通按档数降下限，不改封顶",NULL);
+  if (write_text_file(boost_paths[GB_MHZ],"160\n")) return 2;
+  boost_scan_at=0; boost_off_apply();
+  sf_check(boost_slots[GB_MHZ].target==160 && boost_slots[GB_MIN_LEVEL].before==12,
+           "新出现的 MHz 节点可以补探测，已有记录不变",NULL);
+  if (write_num(boost_paths[GB_DEFAULT_LEVEL],11)) return 2;
+  boost_off_apply();
+  sf_check(!strcmp(g_boost_status,"partial") && read_num(boost_paths[GB_DEFAULT_LEVEL])==11,
+           "多节点中只有一项被接管时按项让位",NULL);
+  g_boost_owned=0; memset(boost_slots,0,sizeof boost_slots);
+  boost_off_restore();
+  sf_check(!g_boost_owned && read_num(boost_paths[GB_DEFAULT_LEVEL])==11 && read_num(boost_paths[GB_MIN_LEVEL])==12 &&
+           read_num(boost_paths[GB_HZ])==443000000 && access(snap,F_OK),"崩溃后恢复多项记录，保留厂商新值",NULL);
+  boost_off_apply();
+  if (write_num(boost_paths[GB_MIN_LEVEL],10) || write_num(boost_paths[GB_MHZ],389)) return 2;
+  boost_off_apply();
+  sf_check(read_num(boost_paths[GB_MHZ])==389 && read_num(boost_paths[GB_MIN_LEVEL])==10,
+           "厂商改动最低档后不再通过 MHz 别名反写",NULL);
+  boost_off_restore();
+  for (int i=0;i<GB_COUNT;i++) unlink(boost_paths[i]);
+  unlink(GB_KGSL "num_pwrlevels"); unlink(GB_KGSL "freq_table_mhz"); unlink(GB_KGSL "max_pwrlevel");
+  if (write_text_file(snap,"/sys/unknown 1 0 0\n")) return 2;
+  sf_check(boost_restore_snapshot()<0 && !access(snap,F_OK),"不回放未知路径",NULL);unlink(snap);
   cfg.gpu_boost_off = 0;
   boost_off_restore();
   unlink(kgsl); unlink(ged); unlink(legacy);
+  if (sf_test_gpu_boost_v3()) return 2;
 
+  sf_check(energy_wait_pct(100000, 112500, 250) == 5 && energy_wait_pct(0, 4000, 1000) == 0 &&
+           energy_wait_pct(100000, 99999, 250) < 0 && energy_wait_pct(0, 900000, 250) < 0 &&
+           energy_wait_pct(0, 300000, 3000) < 0, "短窗排队使用实际间隔，缺测和计数器回退不做低载证据", NULL);
+  struct lim_trial trial = {0};
+  sf_check(!lim_trial_candidate(&trial, 3000, 1996800, 1996800, 20) &&
+           !lim_trial_candidate(&trial, 4000, 1996800, 960000, 20) &&
+           !lim_trial_candidate(&trial, 5000, 1996800, 1996800, 20) &&
+           lim_trial_candidate(&trial, 6000, 1996800, 1996800, 24),
+           "低频空闲不写，孤立高频样本不能触发额外限频", NULL);
+  lim_trial_begin(&trial, 6000, 24);
+  sf_check(!lim_trial_expired(&trial, 6250, 26, 0) && lim_trial_expired(&trial, 6500, 40, 0) &&
+           lim_trial_expired(&trial, 6500, 20, 5) && lim_trial_expired(&trial, 6500, -1, 0) &&
+           lim_trial_expired(&trial, 6500, 20, -1) &&
+           lim_trial_expired(&trial, 12000, 20, 0), "负载反弹、短窗排队、缺测或到期均撤回，轻载不能无限续期", NULL);
+  lim_trial_stop(&trial, 6500, 1);
+  sf_check(trial.retry_at == 12500 && !lim_trial_candidate(&trial, 10500, 1996800, 1996800, 10),
+           "试降后出现压力时延长冷却", NULL);
+  sf_check(energy_policy_pressure(91, -1, 30) && energy_policy_pressure(70, 35, 30) &&
+           !energy_policy_pressure(25, 35, 30) && !energy_policy_pressure(-1, 90, 30),
+           "智能临时放宽只认本簇峰值，不把全机 PSI 当成本簇饱和", NULL);
   long quiet = 0;
   sf_check(!lim_should_trim(&quiet, 1000, 15, 0) && !lim_should_trim(&quiet, 3700, 15, 0) &&
            lim_should_trim(&quiet, 4000, 15, 0), "连续低载 3 秒才收紧", NULL);
@@ -1121,7 +1305,53 @@ static int sf_beta9_checks(const char *dir) {
   sf_check(fg_read_push(hint, fg, sizeof fg) == 1 && is_game(fg), "确认新版窗口提示来源", NULL);
   if (write_text_file(hint, "com.tencent.tmgp.cf\n")) return 2;
   sf_check(fg_read_push(hint, fg, sizeof fg) == 0 && is_game(fg), "兼容旧版单行提示但不赋予窗口证据", NULL);
+  if (write_text_file(hint, "com.tencent.tmgp.cf\nwindow\nextra\n")) return 2;
+  sf_check(fg_read_push(hint, fg, sizeof fg) < 0, "拒绝损坏或拼接的窗口推送", NULL);
+  struct timespec stale[2] = {{.tv_sec=time(NULL)-20}, {.tv_sec=time(NULL)-20}};
+  if (write_text_file(hint, "com.tencent.tmgp.cf\nwindow\n") || utimensat(AT_FDCWD, hint, stale, 0)) return 2;
+  sf_check(fg_read_push(hint, fg, sizeof fg) < 0, "断开心跳后不采信旧游戏", NULL);
+  w = sf_stream("  FocusedWindows:\n    displayId=1, name='abc com.chat.app/.Main'\n"
+                "    displayId=0, name='fff com.tencent.tmgp.cf:game/.Main'\n  FocusRequests:\n");
+  sf_check(w && !fg_input_stream(w, fg) && is_game(fg), "输入焦点只读主屏并去除进程后缀", NULL);
+  if (w) fclose(w);
+  w = sf_stream("  FocusedWindows:\n    displayId=0, name='abc com.tencent.wetype/.Ime'\n"
+                "  FocusRequests:\n    displayId=0, name='fff com.tencent.tmgp.cf/.Main'\n");
+  sf_check(w && fg_input_stream(w, fg) < 0, "输入法和历史焦点请求不是游戏证据", NULL);
+  if (w) fclose(w);
+  char candidate[PKG_LEN] = {0}, child[] = "com.tencent.tmgp.cf:game", mainproc[] = "com.tencent.tmgp.cf";
+  char homeproc[] = "com.android.launcher", sandbox[] = "com.google.android.webview:sandboxed_process0";
+  int black = 0, ambiguous = 0;
+  fg_add_candidate(candidate, sizeof candidate, child, &black, &ambiguous);
+  fg_add_candidate(candidate, sizeof candidate, sandbox, &black, &ambiguous);
+  fg_add_candidate(candidate, sizeof candidate, mainproc, &black, &ambiguous);
+  sf_check(!ambiguous && !black && is_game(candidate), "同包多进程及 WebView 沙箱不造成歧义", NULL);
+  fg_add_candidate(candidate, sizeof candidate, homeproc, &black, &ambiguous);
+  sf_check(ambiguous, "桌面和残留游戏并存必须复核，不能跳过桌面", NULL);
   unlink(hint);
+  sf_foreground_v3_checks();
+  {
+    long at = 0;
+    sf_check(scan_app("com.tencent.mm")==1 && scan_app("com.eg.android.AlipayGphone")==2 &&
+             !scan_app("com.tencent.mm.fake") && !scan_app("com.example"), "仅精确匹配微信和支付宝", NULL);
+    sf_check(scan_op_line("CAMERA: allow; time=+1s ago (running)")==1 &&
+             scan_op_line("  CAMERA: foreground; time=+3s ago; duration=300ms")==0 &&
+             scan_op_line("Uid mode: CAMERA: foreground")<0 && scan_op_line("CAMERA: allow; rejectTime=+1s ago")==0,
+             "相机历史、授权和拒绝日志不能当成当前相机占用", NULL);
+    sf_check(scan_hint_parse(SCAN_WX " scan 9000",1,10000,0,&at)==2 && at==9000 &&
+             !scan_hint_parse(SCAN_WX " scan 9000",1,10000,9000,&at) &&
+             !scan_hint_parse(SCAN_WX " scan 9000",2,10000,0,&at) &&
+             !scan_hint_parse(SCAN_ALI " probe 9000",2,11000,0,&at) &&
+             !scan_hint_parse(SCAN_ALI " scan 11000",2,10000,0,&at) &&
+             !scan_hint_parse(SCAN_ALI " scan 9000 extra",2,10000,0,&at),
+             "扫码提示绑定前台、不可重放、过期与未来时间均拒绝", NULL);
+    sf_check(!scan_step(1,10000,1,9999,0,1) && scan_step(1,10200,2,10199,-2,1) &&
+             scan_step(1,11300,0,0,1,1) && scan_step(1,12900,0,0,0,1) &&
+             !scan_step(1,14300,0,0,-1,1), "普通聊天不交权，扫码预热、在用续期、失去证据限时退出", NULL);
+    sf_check(scan_step(2,15000,0,0,1,0) && !scan_step(1,15100,0,0,0,0) &&
+             scan_step(1,16100,0,0,1,0) && !scan_step(0,16200,0,0,0,0) && !g_scan.app,
+             "未授权无障碍仍可核对相机，切包和熄屏清除保护", NULL);
+    g_scan = (struct scan_state){0};
+  }
   char clamp_node[320], string_journal[320];
   snprintf(clamp_node, sizeof clamp_node, "%s/cpu.uclamp.max", dir);
   snprintf(string_journal, sizeof string_journal, "%s/string.saved", dir);
@@ -1156,6 +1386,25 @@ static int sf_beta9_checks(const char *dir) {
   sf_check(bo_cpu_id(CPUBASE "/cpu7/online") == 7 && bo_cpu_id(CPUBASE "/cpu6/online") == 6 &&
            bo_cpu_id(CPUBASE "/cpufreq/policy6/scaling_max_freq") < 0,
            "大核恢复按真实 cpuN 排序，不误拆父目录", NULL);
+  /* 真机连续进出游戏：桌面动画时 policy0 暂为 2745600，不能记成下一局原值。 */
+  char qos_path[128], saved_msm_path[sizeof g_msm_max_path];
+  int saved_msm_ok = g_msm_ok;
+  memcpy(saved_msm_path, g_msm_max_path, sizeof saved_msm_path);
+  snprintf(qos_path, sizeof qos_path, "%s/msm_qos", dir);
+  snprintf(g_msm_max_path, sizeof g_msm_max_path, "%s", qos_path);
+  g_msm_ok = 1;
+  struct policy transition = {.be=CAP_BE_SYSFS, .hw_max=3532800, .pol_no=0};
+  g_cpu_reacquire_at = 4000;
+  if (write_text_file(qos_path, "0:2745600 6:3513600\n")) return 2;
+  sf_check(cpu_snapshot_busy(&transition, 3532800, 3999) && cpu_snapshot_busy(&transition, 2745600, 4000),
+           "退游戏首拍和 MSM 临时帽不能成为下次交权原值", NULL);
+  if (write_text_file(qos_path, "0:3532800 6:4320000\n")) return 2;
+  sf_check(!cpu_snapshot_busy(&transition, 3532800, 4000) && !cpu_snapshot_busy(&transition, 2400000, 4000),
+           "动画结束按实际 sysfs 取样，不用 MSM 值抬高现有上限", NULL);
+  g_cpu_reacquire_at = 0;
+  g_msm_ok = saved_msm_ok;
+  memcpy(g_msm_max_path, saved_msm_path, sizeof saved_msm_path);
+  unlink(qos_path);
   long msm_cur[MAX_CORES]; unsigned char msm_seen[MAX_CORES], msm_selected[MAX_CORES];
   struct msm_entry msm_rows[MAX_CORES] = {{0}};
   char msm_cmd[128];
@@ -1187,6 +1436,97 @@ static int sf_beta9_checks(const char *dir) {
   snprintf(wf, sizeof wf, "%s/rtg_boost_freq", dir);
   snprintf(extmax, sizeof extmax, "%s/scaling_max_freq", dir);
   if (write_text_file(wf, "1900000\n") || write_text_file(extmax, "1401600\n")) return 2;
+  /* 必须挂到真实巡检数组上，不能用 g_npol=0 绕过游戏交还。 */
+  g_npol = 1;
+  g_pol[0] = (struct policy){.hw_min=600000, .hw_max=3500000, .vendor_max=3500000, .cap=2000000};
+  snprintf(g_pol[0].dir, sizeof g_pol[0].dir, "%s", dir);
+  char check_min[320];
+  snprintf(check_min, sizeof check_min, "%s/scaling_min_freq", dir);
+  if (write_text_file(check_min, "600000\n")) return 2;
+  cfg.strategy = 0;
+  if (write_num(extmax, 2800000)) return 2;
+  caps_patrol(1);
+  {
+    char table[320], live[320];
+    snprintf(table, sizeof table, "%s/scaling_available_frequencies", dir);
+    snprintf(live, sizeof live, "%s/scaling_cur_freq", dir);
+    if (write_text_file(table, "600000 1600000 1800000 2000000 2800000 3500000\n") ||
+        write_text_file(live, "600000\n")) return 2;
+    int policy = cfg.screen_policy, was_off = g_screen_off, was_keep = g_soff_keep;
+    g_screen_off = g_soff_keep = 1; cfg.screen_policy = SCREEN_CAP; g_pol[0].be = CAP_BE_SYSFS;
+    for (int smart = 0; smart <= 1; smart++) {
+      cfg.strategy = smart;
+      g_sleep_trim = 1; caps_patrol(1); caps_patrol(0);
+      sf_check(read_num(extmax) == 1800000 && g_pol[0].cap == 2000000 && read_num(check_min) == 600000,
+               "深睡只试相邻一档，重复巡检不叠降、不动最低频", NULL);
+      if (write_num(extmax, 1401600)) return 2;
+      g_sleep_trim = 0; caps_patrol(0);
+      sf_check(read_num(extmax) == 1401600 && cap_only_masked(), "闹钟让位遇厂商低帽不抬高", NULL);
+      if (write_num(extmax, 1800000)) return 2;
+      caps_patrol(0);
+      sf_check(read_num(extmax) == 2000000 && g_pol[0].max_before == 2800000,
+               "深睡结束等待外部限制解除，仅回基础帽且不遗失原值", NULL);
+    }
+    g_sleep_trim = 1; cfg.screen_policy = SCREEN_UNCAP;
+    sf_check(sleep_target(&g_pol[0],2000000,2000000) == 2000000, "熄屏交权禁止深睡附加帽", NULL);
+    g_sleep_trim = 0; cfg.strategy = 0; cfg.screen_policy = policy;
+    g_screen_off = was_off; g_soff_keep = was_keep; g_pol[0].be = CAP_BE_AUTO;
+    unlink(table); unlink(live);
+  }
+  if (cpu_cap_write(&g_pol[0], extmax, 2000000, 1800000) != 1) return 2;
+  g_lim_target[0] = 1800000; g_lim_cap[0] = 2000000;
+  g_lim_trial[0].deadline = mono_ms() - 1;
+  caps_patrol(1);
+  sf_check(!g_lim_target[0] && read_num(extmax) == 2000000 && g_pol[0].max_before == 2800000,
+           "辅助帽到期只恢复用户上限，写前原值保留到交权", NULL);
+  if (cpu_cap_write(&g_pol[0], extmax, 2000000, 1800000) != 1) return 2;
+  g_lim_target[0] = 1800000; g_lim_cap[0] = 2000000;
+  if (write_num(extmax, 1401600)) return 2;
+  limiter_release_nodes();
+  sf_check(read_num(extmax) == 1401600 && !g_lim_target[0] && cap_only_masked(),
+           "撤销试降时厂商压得更低：保留可见上限、不接管下限", NULL);
+  if (write_num(extmax, 1800000)) return 2;
+  caps_patrol(1);
+  sf_check(read_num(extmax) == 2000000 && read_num(check_min) == 600000,
+           "厂商解除低帽后由日用巡检恢复基础上限，不锁死试降频点", NULL);
+  release_owned_caps(0);
+  if (write_num(extmax, 1401600)) return 2;
+  for (int smart = 0; smart <= 1; smart++) {
+    cfg.strategy = smart;
+    g_pol[0].vcap = 1209600;
+    g_pol[0].vcap_at = mono_sec() + 60;
+    caps_patrol(1);
+    sf_check(read_num(extmax) == 1401600 && !cap_record_find(extmax),
+             smart ? "智能强刷不把外部低帽压成更低的历史值" : "固定强刷保留外部低帽", NULL);
+    if (write_num(extmax, 2000000)) return 2;
+    caps_patrol(1);
+    sf_check(read_num(extmax) == 2000000 && !cap_record_find(extmax), "等值不接管", NULL);
+    if (write_num(extmax, 2800000)) return 2;
+    caps_patrol(1);
+    sf_check(read_num(extmax) == 2000000 && g_pol[0].max_before == 2800000 &&
+             cpu_cap_owned(&g_pol[0], 2000000), "系统上限较高才按当前目标封顶", NULL);
+    snprintf(g_game, PKG_LEN, "com.netease.party");
+    unlock_game();
+    sf_check(read_num(extmax) == 2800000 && !game_release_pending() &&
+             cpu_cap_write(&g_pol[0], extmax, 2800000, 2000000) < 0,
+             "游戏只还写前上限，不抬到历史高水位且不能再封顶", NULL);
+    strcpy(g_state, "normal"); strcpy(g_reason, "-");
+    caps_patrol(1);
+    if (write_num(extmax, 1401600)) return 2;
+    caps_patrol(1);
+    sf_check(cap_only_masked() && !g_pol[0].max_owned && read_num(extmax) == 1401600,
+             "巡检遇更低聚合值不改写、不丢账", NULL);
+    unlock_game();
+    sf_check(read_num(extmax) == 1401600 && cap_only_masked() && game_release_pending() && !game_exit_blocked(),
+             "外部低帽不写，仍待复核但不阻塞明确的游戏退出", NULL);
+    if (write_num(extmax, 2000000)) return 2;
+    g_game_release_next = 0;
+    retry_game_release();
+    sf_check(read_num(extmax) == 2800000 && !game_release_pending(), "游戏中低帽解除后撤掉显露的原日用请求", NULL);
+    if (write_num(extmax, 1401600)) return 2;
+    strcpy(g_state, "normal"); strcpy(g_reason, "-");
+  }
+  cfg.strategy = 0;
   walt_follow_node(wf, 1600000);
   const struct cap_record *wr = cap_record_find(wf);
   sf_check(wr && cap_restore_stage(wr) == 0 && read_num(wf) == 1600000,
@@ -1206,6 +1546,7 @@ static int sf_beta9_checks(const char *dir) {
   release_owned_caps(0);
   sf_check(read_num(extmax) == 1401600 && !cap_record_find(extmax),
            "与对照一致：自持 CPU 帽撤回写入前实值，而非硬件最高", NULL);
+  g_npol = 0;
   unlink(extmin);
   snprintf(g_state, sizeof g_state, "normal"); snprintf(g_reason, sizeof g_reason, "-");
   g_game[0] = 0; unlink(wf); unlink(extmax);
@@ -1245,6 +1586,29 @@ static int sf_beta9_checks(const char *dir) {
            energy_relief_target(1600000, 1800000, 1) == 1800000 &&
            energy_relief_target(1600000, 1800000, 0) == 1600000,
            "撤浅帽受热、屏幕、低电和用户上限约束", NULL);
+  sf_check(sleep_stamp_valid("123 99", 100, 123, 123) && !sleep_stamp_valid("123 99", 190, 123, 123) &&
+           !sleep_stamp_valid("123 99", 98, 123, 123) && !sleep_stamp_valid("123 99", 100, 123, 222) &&
+           !sleep_stamp_valid("123 99 bad", 100, 123, 123), "深睡凭据需同进程、未过期、无多余字段", NULL);
+  sf_check(sleep_opp_safe(1996800,1785600,556800,3532800) && !sleep_opp_safe(1958400,1689600,1017600,4320000) &&
+           !sleep_opp_safe(2000000,960000,500000,3500000) && !sleep_opp_safe(2000000,1800000,1800000,3500000),
+           "过疏频点、地板过高或跨度过大不压深睡上限", NULL);
+  struct standby_meter meter = {0};
+  standby_sample(&meter, 1000, DRAIN_OFF, 5000000);
+  standby_sample(&meter, 601000, DRAIN_OFF, 4996000);
+  standby_sample(&meter, 661000, DRAIN_IDLE, 4995000);
+  standby_sample(&meter, 1261000, DRAIN_IDLE, 4992000);
+  standby_sample(&meter, 1321000, DRAIN_IDLE, 4994000);
+  standby_sample(&meter, 1331000, DRAIN_IDLE, 4900000);
+  standby_sample(&meter, 1341000, DRAIN_NONE, -1);
+  standby_sample(&meter, 1351000, DRAIN_IDLE, 4899000);
+  sf_check(meter.elapsed[DRAIN_OFF] == 600000 && meter.used[DRAIN_OFF] == 4000 &&
+           meter.elapsed[DRAIN_IDLE] == 600000 && meter.used[DRAIN_IDLE] == 3000 &&
+           meter_sane(4428000,5920000) && !meter_sane(5000,6000) && !meter_sane(-1,6000000),
+           "按阶段累计电量计差，跨状态、跳变、回充及缺测不拼接", NULL);
+  struct lim_history hist = {0};
+  sf_check(lim_smoothed(&hist,1800000,0)==1800000 && lim_smoothed(&hist,600000,0)==1200000 &&
+           lim_smoothed(&hist,1900000,0)==1900000 && lim_smoothed(&hist,600000,1)==600000 && hist.width==8,
+           "按采样方式平滑下降，突发请求直接通过，切换来源清空历史", NULL);
   struct energy_window ew = {0};
   energy_window_update(&ew, 1000, 1000);
   energy_window_update(&ew, 6000, 2000);
@@ -1252,7 +1616,25 @@ static int sf_beta9_checks(const char *dir) {
   energy_window_update(&ew, 16000, 2000);
   energy_window_update(&ew, 30000, 3000);
   sf_check(ew.mj == 7500 && ew.covered_ms == 5000, "只积分相邻有效放电样本，不跨缺测、充电或长间隔", NULL);
+  sf_check(norm_temp_c(30595) == 30 && norm_temp_c(375) == 37 && norm_temp_c(34) == 34 &&
+           norm_temp_c(90000) < 0 && norm_temp_c(0) < 0, "外壳温度：毫度、十分之一度、整数及异常值", NULL);
   uint64_t profile = lrn_profile();
+  {
+    int rate = cfg.fsm_learn_rate, bias = cfg.fsm_battery_bias, progress = cfg.fsm_learn_progress;
+    sf_check(smart_weight(0, -1) == 250 && smart_weight(650, -1) == 600 &&
+             smart_weight(1000, -1) == 1000, "自动进度跟随置信度", NULL);
+    sf_check(smart_tuned_alpha(900, 0, 200, 100) == 680 && smart_tuned_alpha(100, 0, 200, 100) == 520 &&
+             smart_tuned_alpha(100, 900, 0, 0) == 500, "手动进度对双向历史加权，偏移在加权后叠加", NULL);
+    sf_check(smart_decimal("200.0", -1, -1) == -1 && smart_decimal("1001", 0, 80) == 80 &&
+             smart_decimal("0", 0, 80) == 0, "调节键严格解析，坏值不能暂停学习", NULL);
+    cfg.fsm_battery_bias = 650; cfg.fsm_learn_progress = 200; cfg.fsm_learn_rate = 0;
+    sf_check(profile == lrn_profile(), "三项调节不重置历史或代际", NULL);
+    g_ls.active = 1; g_ls.ticks = 32; g_ls.td_max = 65; g_ls.last_ms = g_ls.start_ms + 120000;
+    int old_obs = g_lrn.obs[0]; g_ls.bucket = 0;
+    lrn_sess_commit();
+    sf_check(!g_ls.active && g_lrn.obs[0] == old_obs, "学习速度 0 结束会话但不增加观测", NULL);
+    cfg.fsm_learn_rate = rate; cfg.fsm_battery_bias = bias; cfg.fsm_learn_progress = progress;
+  }
   int old_pct = cfg.pct[0];
   cfg.pct[0]++;
   sf_check(profile != lrn_profile(), "更改限频才更新学习代际指纹", NULL);
@@ -1593,7 +1975,7 @@ int sf_test_main(void) {
 
   /* 跟随最低频已移除；固定封顶沿用厂商下限，不必测试不存在的阶梯。 */
   sf_check(!lim_opp_safe(&(struct policy){.hw_min = 600000, .hw_max = 2000000},
-                        1800000, 1650000, 1650000), "辅助调速器不把封顶贴在系统下限上", NULL);
+                        1800000, 1650000, 1650000, 800000, 10, 1), "辅助调速器不把封顶贴在系统下限上", NULL);
 
   printf("\n== 智能学习方向信号（fsm_learn_dt）==\n");
   {
@@ -1852,7 +2234,7 @@ int sf_test_main(void) {
       }
       assign_pct(tp, NF);
 
-      /* 最高档拿 80%，最低档拿 20%，且每个簇的 cap 都不超过 hw*pct/100 */
+      /* 全局按最近 OPP，专属上限必须向下吸附。 */
       int ordered = 1;
       for (int i = 0; i < NF; i++)
         if (tp[i].pct < 20 || tp[i].pct > 80) ordered = 0;
@@ -1860,10 +2242,14 @@ int sf_test_main(void) {
       sf_check(tp[0].pct == 80, "最高档 policy0 拿 80%", NULL);
       sf_check(tp[NF - 1].pct == 20, "最低档拿 20%", NULL);
 
+      const long expected[] = {2400000, 1100000, 700000, 100000};
       int within = 1;
-      for (int i = 0; i < NF; i++)
-        if (tp[i].cap > tp[i].hw_max * tp[i].pct / 100) within = 0;
-      sf_check(within, "封顶值不超过意图百分比", NULL);
+      for (int i = 0; i < NF; i++) {
+        long raw = tp[i].hw_max * tp[i].pct / 100;
+        long hard = fixed_snap(&tp[i], raw, 1);
+        if (tp[i].cap != expected[i] || hard <= 0 || hard > raw) within = 0;
+      }
+      sf_check(within, "全局取最近档（等距取低），硬帽不超过意图百分比", NULL);
 
       int nonzero = 1;
       for (int i = 0; i < NF; i++)
@@ -2216,7 +2602,13 @@ int sf_test_main(void) {
      * 巡检的判断是 cur<=cap 就跳过，cap 没重算就永远停在旧值。 */
     struct policy tp[2];
     memset(tp, 0, sizeof tp);
-    snprintf(tp[0].dir, sizeof tp[0].dir, "/data/local/tmp/sf_nodir");
+    for (int i = 0; i < 2; i++) {
+      snprintf(tp[i].dir, sizeof tp[i].dir, TMP_RUN "/switch-policy%d", i);
+      mkdir(tp[i].dir, 0700);
+      char tbl[224]; snprintf(tbl, sizeof tbl, "%s/scaling_available_frequencies", tp[i].dir);
+      sf_check(!write_text_file(tbl, "20000 500000 1000000 1300000 1400000 1600000 1950000 2100000 2400000\n"),
+               "切档测试频点表", NULL);
+    }
     tp[0].hw_max = 3000000; tp[0].pol_no = 0; tp[0].tier = 0;
     tp[1].hw_max = 2000000; tp[1].pol_no = 1; tp[1].tier = 3;
     struct policy save[MAX_POLICY];
@@ -2251,6 +2643,10 @@ int sf_test_main(void) {
     memcpy(g_pol, save, sizeof g_pol);
     g_npol = save_n;
     cfg.pct[0] = save_big; cfg.pct[3] = save_lit;
+    for (int i = 0; i < 2; i++) {
+      char tbl[224]; snprintf(tbl, sizeof tbl, "%s/scaling_available_frequencies", tp[i].dir);
+      unlink(tbl); rmdir(tp[i].dir);
+    }
   }
 
   printf("\n== 核心离线/热插拔容错 ==\n");

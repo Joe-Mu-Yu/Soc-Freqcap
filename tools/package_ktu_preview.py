@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Assemble the unofficial KTU test module; never embed an APK or advertise OTA."""
 import argparse
 import hashlib

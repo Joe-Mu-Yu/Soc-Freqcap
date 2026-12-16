@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-only */
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
 (function (global) {
   'use strict';
   const appFields = {
@@ -40,6 +40,7 @@
   }
   function integer(v, lo, hi) {
     if (typeof v === 'string') {
+      if (lo === -1 && v === '-1') return -1;
       if (!/^(?:0|[1-9][0-9]{0,7})$/.test(v)) return null;
       v = Number(v);
     }
@@ -101,6 +102,14 @@
       if (config[k] === '0' || config[k] === '1') actual[v] = config[k] === '1';
     }
     const context = {device,config:actual};
+    // 快照指纹和加载状态只在本机使用，不进入上传的 context。
+    if (!pkg && f.strategy === 'smart') {
+      const loaded = f.smart_tuning_protocol === '2' ? {
+        FSM_BATTERY_BIAS: f.battery_bias, FSM_LEARN_PROGRESS: f.learn_progress, FSM_LEARN_RATE: f.learn_rate
+      } : null;
+      return {context,local:null,fixed,loaded,token:f.smart_token,weight:integer(f.learning_weight,0,1000),
+        enabled:f.fsm_bounds==='1' && f.fsm_learn==='1' && config.FSM_BOUNDS==='1' && config.FSM_LEARN==='1'};
+    }
     if (!pkg) return {context,local:null,fixed};
     if (!isPackage(pkg) || f.app_package !== pkg || !categories.includes(f.app_category) || !/^[0-9a-f]{64}$/.test(f.app_state_token||'')) throw new Error('TARGET');
     if (f.app_category === 'game' || ['full','keep','soff'].includes(f.app_mode)) throw new Error('APP_EXEMPT');

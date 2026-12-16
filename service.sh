@@ -141,6 +141,16 @@ stale() {
       *) _v=$((_v + 60)); [ "$_v" -gt "$_lim" ] && _lim="$_v" ;;
     esac
   fi
+  # 深睡期间墙钟在走，守护的 poll 和心跳使用的单调时钟却暂停。
+  # 只在表面过期时复核，避免夜间误杀；旧守护不支持时沿用 mtime。
+  if [ "$((_now - _mt))" -gt "$_lim" ]; then
+    _mono=$("$DAEMON" monotonic 2>/dev/null)
+    _beat=$(cat "$_hb" 2>/dev/null)
+    case "$_mono:$_beat" in
+      *[!0-9:]*|:*|*:) ;;
+      *) if [ "$_mono" -ge "$_beat" ] && [ "$((_mono - _beat))" -le "$_lim" ] && alive; then return 1; fi ;;
+    esac
+  fi
   [ "$((_now - _mt))" -gt "$_lim" ]
 }
 

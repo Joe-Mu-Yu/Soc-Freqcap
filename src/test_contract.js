@@ -656,47 +656,37 @@ console.log('\n== 出厂默认（熄屏轻巡检常开 / 充电不封顶 / 电�
   ok(/want == g_pol\[i\]\.unreach_cap && cur == g_pol\[i\]\.unreach_got[\s\S]{0,80}?unreach_at < 600/.test(csrc) &&
      /g_pol\[i\]\.unreach_cap = want;[\s\S]{0,120}?unreach_got = got/.test(csrc),
      '写不动的目标与回读值会被记住，10 分钟内不重复写');
-  /* 禁止 GPU Boost：关源头（dcvs_boost / touch_wake / devfreq_boost），
-     不是再压一道上限；交权态必须还原。 */
+  /* GPU 抬频控制：驱动开关与真实频率下限组合，独立于用户最高频。 */
+  const boostSrc = fs.readFileSync(require('path').join(__dirname, 'gpu_boost.h'), 'utf8');
   ok(/if \(g_lock_fd >= 0\)[\s\S]{0,160}ftruncate\(g_lock_fd, 0\)/.test(csrc) &&
      !/unlink\(LOCK_FILE\)/.test(csrc),
      'cleanup 只清空锁文件、不删除（删了会出现两个守护各锁一个 inode）');
   ok(/int stale = lock_has_pid\(\) && !daemon_alive\(\)/.test(csrc),
      '干净退出后不误报"残留锁"');
-  ok(/^GPU_BOOST_OFF=1$/m.test(conf) && /cfg\.gpu_boost_off = 1;/.test(csrc),
-     'GPU Boost 默认开，缺键兜底也是 1（与页面 !== 0 一致）');
-  ok(/gbo\.checked = c\.GPU_BOOST_OFF !== '0'/.test(html),
-     '页面缺键时按开显示，和守护缺键默认一致');
-  ok(!/id="gpu_min_lock"/.test(html) && !/pairs\.push\(\['GPU_MIN_LOCK'/.test(html) &&
-     /一个开关同时管三件事/.test(html),
-     'GPU 下限锁定已并入「禁止 GPU Boost」，页面只剩一个开关');
-  ok(/KGSL_IDLE_TIMER/.test(csrc) && /KGSL_IDLE_MS\s+48/.test(csrc) &&
-     /force_no_nap/.test(csrc) &&
-     /boost_restore_path\(KGSL_IDLE_TIMER\)/.test(csrc) &&
-     /kgsl_idle_trim\(\);/.test(csrc),
-     'KGSL idle_timer 只降不升到 48ms、force_no_nap 归零，交权/关闭按账本还原');
-  ok(/gbo_seen \? gbo_val : \(gml_seen \? gml_val : 1\)/.test(csrc) &&
-     /cfg\.gpu_min_lock = cfg\.gpu_boost_off;/.test(csrc),
-     '旧配置只有 GPU_MIN_LOCK 时仍能迁移，两个都没有按开');
-  ok(/dcvs_boost[\s\S]{0,200}touch_wake/.test(csrc) &&
-     /static void boost_off_apply\(void\)[\s\S]{0,400}write_journaled\(NODES_JOURNAL, p, 0\)/.test(csrc),
-     '开关打开时把 boost 源写 0，并先记账原值');
-  ok(/if \(cfg\.gpu_boost_off\) boost_off_apply\(\);\s*else boost_off_restore\(\);/.test(csrc),
-     '常态按开关应用/还原，页面上关掉能立刻恢复');
+  ok(/^GPU_BOOST_OFF=0$/m.test(conf) && /cfg\.gpu_boost_off = 0;/.test(csrc) &&
+     /cfgSwitch\(c3, '禁止 GPU Boost', 'GPU_BOOST_OFF', 0/.test(html),
+     'GPU Boost 默认不干预，配置、页面与守护一致');
+  ok(/dcvs_boost/.test(boostSrc) && /min_pwrlevel/.test(boostSrc) && /default_pwrlevel/.test(boostSrc) &&
+     !/touch_wake|chmod\(|thermal_pwrlevel|max_pwrlevel/.test(boostSrc),
+     'GPU Boost 不改触摸、权限、热控和最高档');
+  ok(/cfg\.gpu_boost_off && !cfg\.strategy && !g_screen_off && reclaim_caps_allowed\(\)/.test(csrc) &&
+     /boost_commit\(g_boost_owned\|bit\)[\s\S]*?boost_write_checked\(i,s,s->target\)/.test(boostSrc) &&
+     /if \(boost_save\(mask\)\) return -1;/.test(boostSrc), '日用亮屏才工作，每个节点写前留账');
+  ok(csrc.includes('gbo_detail=%s') && apiSrc.includes('|gbo_detail|') &&
+     html.includes('boostSummary()') && html.includes('renderBoostReport(n, s, c)'),
+     'GPU 概览和控制明细来自同一次守护快照');
   {
     const hb = (csrc.match(/static void hand_back_full[\s\S]*?\n\}/) || [''])[0];
     ok(/boost_off_restore\(\)/.test(hb),
        '游戏/满血/熄屏交权时还原 boost 源（不把省电项带进游戏）');
-    ok(/long own = g_pol\[i\]\.last_cap > 0[\s\S]{0,220}?保留厂商上限/.test(hb) &&
-       /g_gpu\.active > 0 && gcur != g_gpu\.active[\s\S]{0,100}?保留厂商上限/.test(hb),
+    const journal = fs.readFileSync(MOD0 + '/src/cap_journal.h', 'utf8');
+    ok(hb.includes('release_owned_caps(1)') && csrc.includes('gpu_handoff()') &&
+       journal.includes('if (cap_cpu_masked(r, cur)) return -1;') &&
+       journal.includes('cur != r->wanted') && !hb.includes('handoff_raise_caps('),
        '交权只撤模块自己的帽；厂商游戏/热控已压低的上限不被抬回满频');
   }
-  ok(/mtk_opp_lowest_index_text\([\s\S]{0,900}best_hz/.test(csrc) &&
-     /write_journaled\(NODES_JOURNAL, MTK_BOOST_NODE, idx\)/.test(csrc),
-     '天玑按 OPP 表最低频档的索引写 custom_boost_gpu_freq（不写死 0）');
-  ok(/boost_restore_path\(MTK_BOOST_NODE\)/.test(csrc) &&
-     /if \(idx == -2\) idx = mtk_boost_lowest_index\(\)/.test(csrc),
-     '天玑 boost 节点同样记账、交权/关闭时还原；索引只算一次');
+  ok(/boost_opp_lowest/.test(boostSrc) && /gpu_bottom_freq/.test(boostSrc) && /custom_boost_gpu_freq/.test(boostSrc) &&
+     /boost_restore_snapshot/.test(boostSrc), '天玑按频表分开处理 OPP 索引与频率，并支持多节点恢复');
   ok(/GPU_BOOST_OFF\)\s+is_switch/.test(apiSrc) && /GPU_BOOST_OFF/.test(apiSrc),
      'api 侧校验 GPU_BOOST_OFF 只能是 0/1');
   ok(/id="gpu_boost_off"/.test(html) && /pairs\.push\(\['GPU_BOOST_OFF'/.test(html) &&
@@ -3780,20 +3770,23 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /now - g_csfix_ms < 1000/.test(csrc),
      '游戏 cpuset 被收窄时写回全核（1s 节流）');
 
-  /* 前台检测 1:1 Kin getTopAppFast */
-  ok(/static int fg_scan_top_app\(char \*best, size_t bn, int \*want_found, const char \*want,\s*\n?\s*int \*saw_black\)/.test(csrc) &&
+  /* 对齐 Kin 的唯一候选和切换通知。 */
+  ok(/static int fg_scan_top_app\([^)]*int \*saw_black, int \*ambig\)/.test(csrc) &&
      /\"\/dev\/cpuset\/top-app\/cgroup.procs\",/.test(csrc) &&
      /\"\/dev\/cpuset\/top-app\/tasks\",/.test(csrc),
      '前台快路径：top-app cgroup.procs 优先、tasks 兜底（与 Kin 同序）');
-  ok(/now - g_fast_ms < 300/.test(csrc) && /g_fast_black = black;/.test(csrc),
+  ok(/now - g_fast_ms < 300/.test(csrc) && /g_fast_black = ambig \? 0 : black;/.test(csrc),
      '300ms 缓存（空结果也缓存）+ 黑名单标记');
   ok(/static int fg_valid_pkg\(const char \*p\)/.test(csrc) &&
      /static int fg_blacklisted\(const char \*p\)/.test(csrc) &&
      /com\.miui\.home/.test(csrc) && /launcher/.test(csrc),
      '包名校验 + 桌面/输入法/systemui 黑名单');
   ok(/g_last_good\[0\] && g_last_good_ms > 0 && now - g_last_good_ms < 2000/.test(csrc) &&
-     /fg_scan_top_app\(tmp, sizeof tmp, &in_top, g_last_good, NULL\)/.test(csrc),
-     '黑名单/取空时回 last_good，并要求它仍在 top-app（小窗盖住游戏）');
+     /fg_scan_top_app\(tmp, sizeof tmp, &in_top, g_last_good, NULL, &mixed\)/.test(csrc),
+     '短时缓存必须仍是 top-app 唯一候选');
+  ok(csrc.includes('fg_input_stream') && csrc.includes('FocusedWindows:') && csrc.includes('IN_MOVED_TO') &&
+     csrc.includes('fstat(fd, &st)') && csrc.includes('daily_watch_acc(g_daily_watch)'),
+     '无障碍原子快照、目录重挂与主屏输入焦点复核');
 
   /* DND / WiFi 省电（只做这两条，不做厂商限制组件恢复） */
   ok(/static void dnd_engage\(void\)/.test(csrc) && /static void dnd_release\(void\)/.test(csrc) &&
@@ -3866,15 +3859,15 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /kBalMaxB_F = 1881600/.test(csrc) && /kBatMaxB_C = 1632000/.test(csrc) &&
      /FSM_REF_MAX_B 3302400/.test(csrc),
      'ASB 频阶常量：LEVEL 六级 + battery/balanced 包络 + SM8650 参考峰值');
-  ok(/static void fsm_caps_of\(int slot, int state, long hw_max, long hw_min/.test(csrc) &&
+  ok(/static void fsm_caps_at\(int slot, int state, long hw_max, long hw_min/.test(csrc) &&
      /fsm_scale_khz\(\(long\)maxK, hw, floor, ref, w\)/.test(csrc) &&
      /state == SMART_SUSTAINED && w > 0\.45f/.test(csrc),
      '模型：按状态级别 lerp、SUSTAINED 权重钳 0.45、按本机峰值缩放');
   ok(/cfg\.strategy == 1 && cfg\.fsm_bounds && !big_min_hit/.test(csrc) &&
      /long user_ceil = cap_from_pct\(&p\[i\], eff_pct\(cfg\.pct\[tierkey\], 0\)\)/.test(csrc) &&
-     /p\[i\]\.fsm_min_hz = mn;/.test(csrc) &&
-     /cfg\.fsm_bounds && g_pol\[i\]\.fsm_min_hz > 0 && user_target <= 0/.test(csrc),
-     '封顶与下限都接模型；用户 CPU_PCT_* 仍是硬天花板');
+     /fsm_caps_at\(tierkey == 0, st, p\[i\]\.hw_max, p\[i\]\.hw_min, &mx, NULL, alpha\)/.test(csrc) &&
+     !/p\[i\]\.fsm_min_hz = mn;/.test(csrc),
+     '智能模式只使用模型上限，CPU_PCT_* 是天花板，不设置最低频');
   ok(/int ma_valid = g_fsm_cur_ma > 0 && !g_fsm_chg;/.test(csrc) &&
      /d = \(!ma_valid \|\| g_fsm_cur_ma >= cfg\.fsm_cur_heavy\) \? SMART_HEAVY : SMART_MODERATE/.test(csrc),
      'ASB 电流闸门：放电才生效，充电/读不到旁路');
@@ -4000,7 +3993,7 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /sleep\(kSmartTickSec\)/.test(csrc) &&
      /sleep\(cfg\.strategy == 1 \? kSmartTickSec : cfg\.interval\)/.test(csrc),
      '智能模式按 2 秒一拍运行');
-  ok(/kSmartGpuPct\[SMART_STATE_COUNT\] = \{ 40, 45, 60, 85, 80, 100 \}/.test(csrc) &&
+  ok(/kSmartGpuPct\[SMART_STATE_COUNT\] = \{ 20, 30, 50, 50, 50, 100 \}/.test(csrc) &&
      /int cap = cfg\.fsm_gpu\[g_sm\.fsm\] > 0 \? cfg\.fsm_gpu\[g_sm\.fsm\]/.test(csrc) &&
      /cap < base/.test(csrc),
      '每状态 GPU 上限只和现有 GPU 上限取更低');
@@ -4047,7 +4040,7 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      /if \(want > prev \+ up\) want = prev \+ up;/.test(csrc) &&
      /long want_min = \(long\)cfg\.limiter_dyn_min \? want \* ratio \/ 100 : 0;/.test(csrc) &&
      /write_journaled\(NODES_JOURNAL, path, want\)/.test(csrc.slice(csrc.indexOf("void limiter_tick(void)"))),
-     '辅助调速器：负载驱动百分比收紧 + 速率限制 + min 联动（对齐 Scene）');
+     '辅助调速器：负载驱动百分比收紧 + 速率限制 + min 联动');
   ok(/if \(cfg\.limiter_sample == 3 && lim_perf_open\(\)\) g_lim_src = 1;/.test(csrc) &&
      /static int lim_sample_stat\(/.test(csrc) &&
      /static int lim_sample_sched\(/.test(csrc) &&
@@ -4183,7 +4176,7 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
   ok(/static int foreground_pkg_throttled_ex\(char \*out, int force\) \{[\s\S]{0,700}?fg_from_app\(c_pkg/.test(csrc) &&
      /snprintf\(g_fg_src, sizeof g_fg_src, "acc"\)/.test(csrc) &&
      /fgsrc=%s/.test(csrc) &&
-     /g_fg_src, fg_type_code\(\)/.test(csrc),
+     /suspended_game \? "none" : g_fg_src,\s*suspended_game \? -1 : fg_type_code\(\)/.test(csrc),
      '无障碍包名优先于 top-app/dumpsys，status 里能看出用的是哪一路（fgsrc）');
   ok(/FG_ACC/.test(apiSrc) && /FG_ACC\) is_switch/.test(apiSrc),
      'api.sh 接受 FG_ACC（0/1 校验）');
@@ -4236,9 +4229,9 @@ console.log('\n== 实时偏移（PSI / 温控 / 充电态）==');
      '后台 uclamp.max（50/60）与 cpuset 收口常驻开启，不随封顶档位、页面无开关、不碰前台');
   ok(/sys\/prctl\.h/.test(csrc) && /PR_SET_TIMERSLACK/.test(csrc) &&
      /set_timer_slack\(3000000000UL\)/.test(csrc) &&
-     /set_timer_slack\(5000000000UL\)/.test(csrc) &&
-     /set_timer_slack\(50000UL\)/.test(csrc),
-     '熄屏/深空闲 timer slack 3s/5s，亮屏恢复 50µs');
+     /set_timer_slack\(g_deep \? 5000000000UL : 3000000000UL\);\s*daily_wait\([^;]+;\s*set_timer_slack\(50000UL\)/.test(csrc) &&
+     /static void cleanup\(void\) \{\s*set_timer_slack\(50000UL\)/.test(csrc),
+     '熄屏长等待合并 3s/5s，唤醒处理和交权退出立即恢复 50µs');
   ok(/static uint64_t file_stamp\(const char \*path\)/.test(csrc) &&
      /st_mtim\.tv_nsec/.test(csrc) && /st_ino/.test(csrc) &&
      /cfg_stamp\(void\) \{[\s\S]{0,40}return file_stamp\(CFG_FILE\)/.test(csrc),
@@ -4314,8 +4307,9 @@ console.log('\n== restart 不吊住调用者 ==');
     // 键名会被粘成 "nscreen" 这种。
     const norm = pub.replace(/\\n/g, '\n');
     const keys = Array.from(new Set((norm.match(/[a-z_]+=%/g) || []).map(s => s.slice(0, -2))));
-    const wl = (apiSrc.match(/_st=\$\(grep -E '\^\(([^)]*)\)='/) || [, ''])[1].split('|');
-    const missing = keys.filter(k => !wl.includes(k) && k !== 'ver' && k !== 'ntier');
+    const wl = (apiSrc.match(/_st=\$\(grep -E '([^'\n]+)'/) || [, '^(?!)$'])[1];
+    const published = new RegExp(wl);
+    const missing = keys.filter(k => !published.test(k + '=') && k !== 'ver' && k !== 'ntier');
     ok(keys.length > 20 && missing.length === 0,
        `api 白名单覆盖守护发布的状态键（缺：${missing.join(',') || '无'}）`);
   }
@@ -4327,11 +4321,14 @@ console.log('\n== restart 不吊住调用者 ==');
      '息屏 60 秒收口，之后按 1/5/30/60 分钟复查');
   ok(/ds_doze_interval\(\)/.test(ds) && /ds_doze_check\(\)/.test(ds),
      '复查阶梯与复查函数都在');
-  ok(/ds_doze_force/.test(ds) && /cmd deviceidle force-idle deep/.test(ds)
-     && /dumpsys deviceidle force-idle deep/.test(ds),
+  const forceBody = (ds.match(/^ds_doze_force\(\) \{[\s\S]*?^\}/m) || [''])[0];
+  ok(/for src in cmd dumpsys; do/.test(forceBody) && /timeout 2 "\$src" deviceidle force-idle deep/.test(forceBody)
+     && /ds_force_state/.test(forceBody) && /ds_idle_get deep/.test(forceBody),
      '收口命令 cmd 优先、dumpsys 兜底');
-  ok(/dumpsys deviceidle get deep/.test(ds) && /重新收口/.test(ds),
-     '掉出 IDLE 就重新收口（拦截所有退出，常开）');
+  const checkIdle = (ds.match(/^ds_doze_check\(\) \{[\s\S]*?^\}/m) || [''])[0];
+  ok(/ds_alarm_soon force/.test(checkIdle) && /ds_idle_get deep/.test(checkIdle) && /MAINTENANCE/.test(checkIdle)
+     && /ds_doze_force/.test(checkIdle) && /ds_exit/.test(checkIdle),
+     '仅在闹钟放行且不处于系统维护窗口时考虑重新收口');
   ok(/ds_wait_sec/.test(ds) && /ds_doze_next/.test(ds),
      '维护轮跟着复查点缩短，1 分钟那次不会被 5 分钟的 tick 睡过去');
   ok(/MAX_WAKE_APPS=63/.test(ds), '唤醒榜应用数封顶 63，防止文件无限膨胀');
@@ -4394,17 +4391,19 @@ console.log('\n== restart 不吊住调用者 ==');
      '只剩一个总开关：doze/appops 不再从配置读，不出现"两个都叫 Doze"的选项');
   /* 熄屏巡检不能把 system_server 当轮询接口。 */
   {
-    const calls = ds.split('\n').filter(l => /(^|[^#\w])dumpsys /.test(l) && !/^\s*#/.test(l));
-    ok(calls.length > 0 && calls.every(l => /timeout \d+ dumpsys /.test(l)),
+    const calls = ds.split('\n').filter(l => !/^\s*#|^\s*for src in /.test(l) && /(^|[^#\w])(dumpsys |"\$src" deviceidle )/.test(l));
+    ok(/ds_probe_stream\(\) \{\s*timeout 2 "\$@"/.test(ds) && calls.length > 0 &&
+       calls.every(l => /(?:timeout \d+|ds_probe_stream) (dumpsys |"\$src" deviceidle )/.test(l)),
        '每个 dumpsys 都套了 timeout：一次卡住不能把整轮巡检挂死、深睡再也退不出来');
   }
   {
     const code = ds.split('\n').filter(l => !/^\s*#/.test(l)).join('\n');
-    ok(code.indexOf('dumpsys display') < 0, '不再调 dumpsys display（熄屏时最贵的一坨）');
+    ok(/for src in power display; do/.test(code) && /ds_probe_stream dumpsys "\$src"/.test(code) && !/dumpsys display/.test(code),
+       '主屏状态缺测时才依序回退 display，禁止无条件额外 dump');
   }
   ok(/DS_BL=\$\{DS_BL:-\/sys\/class\/backlight\}/.test(ds)
      && /ds_screen_on\(\)[\s\S]{0,900}ds_screen_node/.test(ds)
-     && /ds_dumpsys_awake\(\)[\s\S]{0,220}timeout 2 dumpsys power/.test(ds),
+     && /ds_dumpsys_awake\(\)[\s\S]{0,220}for src in power display; do[\s\S]{0,80}ds_probe_stream dumpsys "\$src"/.test(ds),
      '亮屏主判据是背光节点，dumpsys power 只做复核和兜底');
   ok(/WAKE_SAMPLE_INTERVAL=\$\{DS_WAKE_INTERVAL:-900\}/.test(ds)
      && /MEDIA_CHECK_INTERVAL=\$\{DS_MEDIA_INTERVAL:-300\}/.test(ds)
@@ -4425,7 +4424,7 @@ console.log('\n== restart 不吊住调用者 ==');
      && /ds_game_active\(\)[\s\S]{0,700}game_pkg[\s\S]{0,300}fg/.test(ds)
      && /if ds_game_active; then[\s\S]{0,400}暂不进入深睡/.test(ds),
      '游戏还在前台（熄屏挂机）时不 force-idle：Doze 会挂住游戏，系统也会把这段记成待机');
-  ok(/dumpsys deviceidle force-idle deep/.test(ds) && /dumpsys deviceidle unforce/.test(ds),
+  ok(/deviceidle force-idle deep/.test(forceBody) && /dumpsys deviceidle unforce/.test(ds) && /cmd deviceidle unforce/.test(ds),
      '强制深睡与解除强制成对出现');
   {
     const enter = (ds.match(/ds_enter\(\) \{[\s\S]*?\n\}/) || [''])[0];
@@ -4498,8 +4497,8 @@ console.log('\n== restart 不吊住调用者 ==');
   ok(/深度睡眠配置[\s\S]{0,360}?enable=1/.test(fs.readFileSync(MOD0 + '/scripts/deep_sleep.sh', 'utf8')) &&
      /新装默认开启/.test(DOC),
      '深睡模板与文档都写清新装默认开、升级保留原值');
-  ok(/满 (\*\*)?20 秒(\*\*)?[，,]?进入深睡流程/.test(DOC) &&
-     /从熄屏算起满 (\*\*)?60 秒/.test(DOC) && !/再满 (\*\*)?60 秒/.test(DOC),
+  ok(/满 (\*\*)?20 秒(\*\*)?[^\n]{0,45}进入白名单阶段/.test(DOC) &&
+     /熄屏满 (\*\*)?60 秒[^\n]*force-idle deep/.test(DOC) && !/再满 (\*\*)?60 秒/.test(DOC),
      '深睡文档时序与代码一致：20 秒进流程、熄屏起 60 秒 force-idle');
   ok(/ds_get\)\s+cmd_ds_get/.test(apiSrc) && /ds_state\)\s+cmd_ds_state/.test(apiSrc)
      && /ds_set\)\s+cmd_ds_set/.test(apiSrc)
@@ -4649,8 +4648,8 @@ console.log('\n== restart 不吊住调用者 ==');
   const verNoV = ver.replace(/^V/, '');
   ok(csrc.includes(`SF_VERSION "${verNoV}"`),
      `守护源码版本号 = module.prop（${verNoV}）`);
-  ok(html.includes(`id="ver">${ver}<`) && html.includes(`id="ver2">${ver}<`),
-     `页面模块/守护版本 = module.prop（${ver}）`);
+  ok(html.includes(`id="verPill">${ver}<`) && html.includes('s.ver'),
+     `页面版本与 module.prop 一致并读取守护版本（${ver}）`);
   ok(/\.sub\{[^}]*white-space:normal/.test(html),
      '标题副行允许换行，窄屏不会把版本号省略成 "…"');
   ok(/<html lang="zh-CN" data-style="glass">/.test(html),

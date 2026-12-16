@@ -33,6 +33,8 @@ printf '#!/bin/sh\nprintf "ver=2.5\\nalive=1\\n"\n' > "$T/module/socfreqd"
 chmod +x "$T/module/socfreqd"
 s=$(printf 'strat=1\nstate=normal\nlmwant=3\nlmsrc=off\nlmwhy=smart\ngbo=ineffective\ngbo_src=ged\nsmart_cpu=21\nsmart_gpu=31\nsmart_temp=38\nhandoff_pending=0\nlearn_gen=2\nlearn_note=saved\nenergy_mj=10000\nenergy_seconds=5\ntelemetry_ms=1000\nrelief=0')
 s=$(printf '%s\ncpu_cap0=3,1801728,1785600,1785600,base,0\ngpu_cap=396000000,389000000,389000000,1,0' "$s")
+s=$(printf '%s\ngbo_detail=dcvs,active,0,0,bool,0;level,external,12,13,opp,15' "$s")
+s=$(printf '%s\nstat_power=idle\nstat_meter=1\nstat_on_ms=5050\nstat_off_ms=601000\nstat_off_uah=6000\nstat_idle_ms=600000\nstat_idle_uah=5000\nstat_trials=4\nstat_releases=2\nstat_sleep_caps=1\nstat_gpu_yields=2\nstat_cpu_ms=333' "$s")
 printf '%s\n' "$s" > "$SOCFREQ_DATA_DIR/run/status"
 c=$(A status)
 while IFS= read -r v; do chk "$c" "$v"; done <<< "$s"
@@ -55,27 +57,45 @@ chmod +x "$T/stub/getprop"
 P() { PATH="$T/stub:$PATH" SF_TEST_CORES="${CORES_PROP:-8}" A "$@"; }
 for prop in '' 'Qualcomm Technologies, Inc' 'Qualcomm Technologies, Inc SM8550-AC' 'SM8550AC'; do
   c=$(MODEL_PROP="$prop" BOARD_PROP=kalama P preset_get)
-  for v in none=0 soc=SM8550 name=sm8550 sav_big=46 sav_mid=69 bal_big=86 bal_gpu=59; do chk "$c" "$v"; done
+  for v in none=0 soc=SM8550 name=sm8550 sav_big=58 sav_mid=69 bal_big=74 bal_gpu=59; do chk "$c" "$v"; done
 done
 chk "$(MODEL_PROP=generic CHIP_PROP=SM8550-AB P preset_get)" name=sm8550
 chk "$(MODEL_PROP=SM8650 BOARD_PROP=kalama P preset_get)" name=sm8650
-chk "$(MODEL_PROP=unknown BOARD_PROP=kalamaish P preset_get)" none=1
+chk "$(MODEL_PROP=unknown BOARD_PROP=kalamaish P preset_get)" name=_generic
 chk "$(MODEL_PROP=MT6991Z P preset_get)" name=mt6991
 chk "$(BOARD_PROP=sun BRAND_PROP=OPPO CORES_PROP=7 P preset_get)" name=sm8750_7core
 chk "$(BOARD_PROP=sun BRAND_PROP=OPPO CORES_PROP=8 P preset_get)" name=sm8750
-for chip in sm8350 sm8450 sm8475 sm8550 sm8650 sm8750 sm8845 sm8850 sm8975 mt6983 mt6989 mt6991 mt6993 mt6995; do
+for chip in sm7475 sm7675 sm7750 sm8250 sm8635 sm8735 mt6893 mt6895 mt6897 mt6899 mt6985 sm8350 sm8450 sm8475 sm8550 sm8650 sm8750 sm8845 sm8850 sm8975 mt6983 mt6989 mt6991 mt6993 mt6995; do
   chk "$(MODEL_PROP="Qualcomm, $chip" P preset_get)" "name=$chip"
 done
 chk "$(BOARD_PROP=cape P preset_get)" name=sm8475
-chk "$(BOARD_PROP=waipio P preset_get)" none=1
+chk "$(BOARD_PROP=waipio P preset_get)" name=_generic
 chk "$(MODEL_PROP=SM8450 BOARD_PROP=cape P preset_get)" name=sm8450
 chk "$(BOARD_PROP=lahaina P preset_get)" name=sm8350
-chk "$(MODEL_PROP=SM8350-AC BOARD_PROP=lahaina P preset_get)" none=1
-chk "$(BOARD_PROP=canoe P preset_get)" none=1
+chk "$(MODEL_PROP=SM8350-AC BOARD_PROP=lahaina P preset_get)" name=_generic
+chk "$(BOARD_PROP=canoe P preset_get)" name=_generic
 chk "$(MODEL_PROP=cape VENDOR_SOC_PROP=SM8850AC P preset_get)" name=sm8850
 chk "$(BOARD_PROP=canoe VENDOR_SOC_PROP=SM8845-P P preset_get)" name=sm8845
 chk "$(BOARD_PROP=canoe VENDOR_SOC_PROP=SM8850AC P preset_get)" name=sm8850
 MODEL_PROP=generic BOARD_PROP=kalama P preset_apply bal >/dev/null
-c=$(A conf_get); chk "$c" CPU_PCT_BIG=86; chk "$c" GPU_PCT=59
+c=$(A conf_get); chk "$c" CPU_PCT_BIG=74; chk "$c" GPU_PCT=59
+chk "$(MODEL_PROP=GS301 P preset_get)" name=gs301
+chk "$(BOARD_PROP=Zuma P preset_get)" name=gs301
+chk "$(BOARD_PROP=o1_asic P preset_get)" name=o1_asic
+chk "$(MODEL_PROP=SM8750 CORES_PROP=7 P preset_get)" name=sm8750_7core
+printf 'video_cpu_big=40\n' > "$SOCFREQ_DATA_DIR/defaults/app_categories.conf"
+printf 'video_cpu_big=46\n' > "$SOCFREQ_DATA_DIR/defaults/app_categories_bal.conf"
+printf 'video=com.fixture.video\n' > "$catf"
+chk "$(A cat_get)" video_cpu_big=46
+MODEL_PROP=SM8750 P preset_apply sav >/dev/null
+chk "$(A cat_get)" video_cpu_big=40
+A cat_set video cpu_big 0 >/dev/null
+MODEL_PROP=SM8750 P preset_apply bal >/dev/null
+chk "$(A cat_get)" video_cpu_big=0
+chk "$(A cat_get)" video=com.fixture.video
+MODEL_PROP=generic P preset_apply sav >/dev/null
+c=$(A conf_get); chk "$c" CPU_PCT_BIG=62; chk "$c" CPU_PCT_LITTLE=80
+MODEL_PROP=generic P preset_apply sav >/dev/null
+chk "$(A conf_get)" CPU_PCT_BIG=62
 echo 'PASS SM8550 aliases, fallback, exact token matching, specialized match and preset apply'
 echo 'PASS V2.5 API persistence, rollback, sampling modes, category transaction and status payload'

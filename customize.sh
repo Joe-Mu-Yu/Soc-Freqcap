@@ -176,6 +176,9 @@ _adapt_match() {
   . "$MODPATH/scripts/soc_preset.sh"
   ADAPT_SOC=$(soc_detect)
   ADAPT_FILE=$(soc_preset_file "$MODPATH/adapt" "$ADAPT_SOC" "${SF_TEST_CORES:-$(_cpu_count)}")
+  if [ -z "$ADAPT_FILE" ] && [ -f "$MODPATH/adapt/_generic.conf" ]; then
+    ADAPT_FILE="$MODPATH/adapt/_generic.conf"
+  fi
 }
 
 # 全新安装时把命中文件里的 default_* 套进用户配置。只认白名单键，
@@ -214,152 +217,55 @@ _soc_defaults() {
   fi
 }
 
-# 应用分类默认值按芯片省电预设生成：
-_cat_pct() {
-  _v=$(($1 + $2))
-  [ "$_v" -lt 1 ] && _v=1
-  [ "$_v" -gt 100 ] && _v=100
-  printf '%s' "$_v"
-}
-
-_cat_make_block() {
-  _sav_big=$(sed -n 's/^preset_sav_big=//p' "$ADAPT_FILE" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-  _sav_mid2=$(sed -n 's/^preset_sav_mid2=//p' "$ADAPT_FILE" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-  _sav_mid=$(sed -n 's/^preset_sav_mid=//p' "$ADAPT_FILE" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-  _sav_little=$(sed -n 's/^preset_sav_little=//p' "$ADAPT_FILE" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-  case "$_sav_big" in ''|*[!0-9]*) return 1 ;; esac
-  # 同档预设没写时用相邻簇兜底，避免 4 簇机少一档就没默认值
-  [ -n "$_sav_mid2" ] || _sav_mid2=$_sav_mid
-  [ -n "$_sav_mid" ] || _sav_mid=$_sav_mid2
-  [ -n "$_sav_little" ] || _sav_little=$_sav_mid
-  _cat_block="$DATA/.cat_defaults.$$"
-  _cat_old_block="$DATA/.cat_defaults_old.$$"
-  : > "$_cat_block"
-  : > "$_cat_old_block"
-  for _c in video social reading; do
-    case "$_c" in
-      video)   _ba=-5; _oa=0;  _oba=-5; _ooa=-8 ;;
-      social)  _ba=-5; _oa=10; _oba=-5; _ooa=7 ;;
-      reading) _ba=-7; _oa=-10; _oba=-7; _ooa=-11 ;;
-    esac
-    _ov=$(_cat_pct "$_sav_big" "$_oba")
-    printf '%s_cpu_big=%s\n' "$_c" "$_ov" >> "$_cat_old_block"
-    for _spec in "mid2:$_sav_mid2" "mid:$_sav_mid" "little:$_sav_little"; do
-      _t=${_spec%%:*}; _b=${_spec#*:}
-      case "$_b" in ''|*[!0-9]*) continue ;; esac
-      _ov=$(_cat_pct "$_b" "$_ooa")
-      printf '%s_cpu_%s=%s\n' "$_c" "$_t" "$_ov" >> "$_cat_old_block"
-    done
-
-    _cb=$(sed -n "s/^cat_${_c}_big=//p" "$ADAPT_FILE" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-    case "$_cb" in ''|*[!0-9]*) _cb= ;; esac
-    if [ -n "$_cb" ]; then
-      _v=$(_cat_pct "$_cb" 0)
-      printf '%s_cpu_big=%s\n' "$_c" "$_v" >> "$_cat_block"
-      for _t in mid2 mid little; do
-        _cv=$(sed -n "s/^cat_${_c}_${_t}=//p" "$ADAPT_FILE" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-        case "$_cv" in ''|*[!0-9]*) continue ;; esac
-        _v=$(_cat_pct "$_cv" 0)
-        printf '%s_cpu_%s=%s\n' "$_c" "$_t" "$_v" >> "$_cat_block"
-      done
-      _cg=$(sed -n "s/^cat_${_c}_gpu=//p" "$ADAPT_FILE" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-      case "$_cg" in ''|*[!0-9]*) _cg=0 ;; esac
-      printf '%s_gpu=%s\n' "$_c" "$_cg" >> "$_cat_block"
-      continue
-    fi
-
-    _v=$(_cat_pct "$_sav_big" "$_ba")
-    printf '%s_cpu_big=%s\n' "$_c" "$_v" >> "$_cat_block"
-    for _spec in "mid2:$_sav_mid2" "mid:$_sav_mid" "little:$_sav_little"; do
-      _t=${_spec%%:*}; _b=${_spec#*:}
-      case "$_b" in ''|*[!0-9]*) continue ;; esac
-      _v=$(_cat_pct "$_b" "$_oa")
-      printf '%s_cpu_%s=%s\n' "$_c" "$_t" "$_v" >> "$_cat_block"
-    done
-    printf '%s_gpu=0\n' "$_c" >> "$_cat_block"
-  done
-}
-
-_cat_old_defaults() {
-  _f=$1
-  [ -f "$_f" ] || return 1
-  _ok=1
-  for _spec in video:44 social:55 reading:50; do
-    _c=${_spec%%:*}; _d=${_spec#*:}
-    _v=$(sed -n "s/^${_c}_cpu=//p" "$_f" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-    [ -n "$_v" ] && [ "$_v" != "$_d" ] && _ok=0
-    for _t in big mid2 mid little; do
-      _v=$(sed -n "s/^${_c}_cpu_${_t}=//p" "$_f" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-      [ -n "$_v" ] && [ "$_v" != "$_d" ] && _ok=0
-    done
-  done
-  [ "$_ok" = 1 ]
-}
-
-# 旧公式生成过、但用户没改 CPU 的文件也迁移到新公式；改过任意一档就保留。
-_cat_old_generated() {
-  _f=$1
-  [ -f "$_f" ] && [ -f "$_cat_old_block" ] || return 1
-  _hit=0
-  while IFS='=' read -r _k _v; do
-    case "$_k" in
-      *_cpu_big|*_cpu_mid2|*_cpu_mid|*_cpu_little) ;;
-      *) continue ;;
-    esac
-    _cur=$(sed -n "s/^${_k}=//p" "$_f" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-    [ "$_cur" = "$_v" ] || return 1
-    _hit=1
-  done < "$_cat_old_block"
-  [ "$_hit" = 1 ]
-}
-
-_cat_rewrite() {
-  _f=$1
-  [ -f "$_f" ] || return 0
-  _block=$_cat_block
-  if [ "${2:-0}" = 1 ]; then
-    _block="$_cat_block.keep"
-    cp -f "$_cat_block" "$_block" 2>/dev/null
-    for _c in video social reading; do
-      _g=$(sed -n "s/^${_c}_gpu=//p" "$_f" 2>/dev/null | head -n 1 | tr -d ' \r\t')
-      case "$_g" in ''|*[!0-9]*) _g=0 ;; esac
-      sed "s/^${_c}_gpu=.*/${_c}_gpu=$_g/" "$_block" > "$_block.n" 2>/dev/null \
-        && mv -f "$_block.n" "$_block"
-    done
-  fi
-  {
-    printf '# 应用分类：按场景覆盖当前封顶。0 = 不设置/跟随全局。\n'
-    cat "$_block" 2>/dev/null
-    awk '
-      /^[ \t]*(video|social|reading)_(cpu|cpu_big|cpu_mid2|cpu_mid|cpu_little|gpu)[ \t]*=/ { next }
-      /^[ \t]*# 应用分类/ { next }
-      { print }
-    ' "$_f" 2>/dev/null
-  } > "$_f.cat.$$" 2>/dev/null && mv -f "$_f.cat.$$" "$_f"
-  chmod 0644 "$_f" 2>/dev/null
-  [ "$_block" = "$_cat_block" ] || rm -f "$_block"
-}
-
+# 数值基线与用户覆盖分离。只迁移和上次安装基线完全相同的字段，
+# 不改包名、显式零值和旧统一 cpu 键；完成迁移后同值手动覆盖也保留。
 _cat_soc_defaults() {
-  [ -n "$ADAPT_FILE" ] && [ -f "$ADAPT_FILE" ] || return 0
-  _cat_make_block || return 0
-  _cat_rewrite "$DATA/defaults/app_categories.conf" 0
-  _force_mark="$DATA/.cat_scene_v3_4"
-  _force=0
-  [ -f "$_force_mark" ] || _force=1
-  if [ "$_force" = 1 ]; then
-    _cat_rewrite "$DATA/app_categories.conf" 0
-    : > "$_force_mark"
-  elif [ "$_FRESH_CONF" = 1 ] || _cat_old_defaults "$DATA/app_categories.conf" \
-     || _cat_old_generated "$DATA/app_categories.conf"; then
-    _cat_rewrite "$DATA/app_categories.conf" 1
+  local src="$DATA/app_categories.conf" def="$DATA/defaults/app_categories.conf"
+  local bal="$DATA/defaults/app_categories_bal.conf" old="$DATA/.cat_prev.$$"
+  [ -f "$src" ] && [ -f "$def" ] && [ -f "$ADAPT_FILE" ] || return 0
+  local mode dst
+  for mode in sav bal; do
+    dst="$def"; [ "$mode" = bal ] && dst="$bal"
+    awk -F= -v mode="$mode" '
+      FNR==NR {
+        if ($1 !~ /^cat_(bal_)?(video|social|reading)_(big|mid2|mid|little|gpu)$/ || $2 !~ /^[0-9]+$/ || $2>100) next
+        k=$1; sub(/^cat_/,"",k); isbal=sub(/^bal_/,"",k)
+        if (isbal && mode!="bal") next
+        split(k,a,"_"); key=a[1] "_" (a[2]=="gpu" ? "gpu" : "cpu_" a[2])
+        if (!(key in val)) order[++n]=key
+        if (isbal || !(key in val)) val[key]=$2
+        next
+      }
+      FNR==1 { if (!n) exit 1; for(i=1;i<=n;i++) print order[i] "=" val[order[i]] }
+      !/^[ \t]*(video|social|reading)_(cpu|cpu_big|cpu_mid2|cpu_mid|cpu_little|gpu)[ \t]*=/ {print}
+    ' "$ADAPT_FILE" "$def" > "$dst.tmp.$$" && [ -s "$dst.tmp.$$" ] || {
+      rm -f "$dst.tmp.$$" "$def.tmp.$$"; return 0
+    }
+  done
+  if [ "$_FRESH_CAT" = 1 ] || { [ ! -f "$bal" ] && [ -s "$old" ]; }; then
+    # 从旧版“包名与默认值混存”迁移。缺少旧基线时不推测哪些是手改。
+    awk -F= -v fresh="$_FRESH_CAT" -v prev="$old" '
+      FILENAME==prev {base[$1]=$2; next}
+      /^[ \t]*(video|social|reading)_(cpu_big|cpu_mid2|cpu_mid|cpu_little|gpu)[ \t]*=/ {
+        k=$1; v=$2; gsub(/[ \t\r]/,"",k); gsub(/[ \t\r]/,"",v)
+        if (fresh || (v+0>0 && (k in base) && base[k]==v)) next
+      }
+      {print}
+    ' "$old" "$src" > "$src.tmp.$$" && mv -f "$src.tmp.$$" "$src" || abort "分类迁移失败"
   fi
-  rm -f "$_cat_block" "$_cat_old_block" "$_cat_block.keep" "$_cat_block.keep.n" 2>/dev/null
+  mv -f "$def.tmp.$$" "$def" && mv -f "$bal.tmp.$$" "$bal" || abort "分类基线更新失败"
 }
 
 # 当前版本推荐默认留一份：模块目录里的 socfreq.conf 随后会被搬到数据目录/删掉，
 # 页面上的「恢复全部默认」使用这份版本化基线。
 mkdir -p "$DATA/defaults" 2>/dev/null
+_FRESH_CAT=0
+[ -f "$DATA/app_categories.conf" ] || _FRESH_CAT=1
+if [ -f "$DATA/defaults/app_categories.conf" ]; then
+  cp -f "$DATA/defaults/app_categories.conf" "$DATA/.cat_prev.$$" || abort "无法读取旧分类基线"
+else
+  : > "$DATA/.cat_prev.$$"
+fi
 for _f in socfreq.conf app_modes.conf app_categories.conf; do
   [ -f "$MODPATH/$_f" ] && cp -f "$MODPATH/$_f" "$DATA/defaults/$_f" 2>/dev/null
 done
@@ -376,50 +282,31 @@ for _f in socfreq.conf app_modes.conf app_categories.conf vendors.txt socfreqd.l
 done
 _adapt_match
 _cat_soc_defaults
+rm -f "$DATA/.cat_prev.$$"
 if [ "$_FRESH_CONF" = 1 ]; then
   _soc_defaults "$DATA/socfreq.conf"
 fi
 
-# 全新安装才应用已有 SoC 省电预设；升级保留用户的封顶与调优选择。
-_sav_from_adapt() {
-  _big=45; _lit=51; _gpu=36
-  _f="$ADAPT_FILE"
-  [ -n "$_f" ] || return 0
-  _v=$(sed -n 's/^preset_sav_big=//p' "$_f" | head -1)
-  [ -n "$_v" ] && _big=$_v
-  _v=$(sed -n 's/^preset_sav_little=//p' "$_f" | head -1)
-  [ -n "$_v" ] && _lit=$_v
-  _v=$(sed -n 's/^preset_sav_gpu=//p' "$_f" | head -1)
-  [ -n "$_v" ] && _gpu=$_v
-  ui_print "  省电默认（${ADAPT_SOC:-本机}）：大核 ${_big}% / 小核 ${_lit}% / GPU ${_gpu}%"
-}
-
+# 首装与恢复默认使用同一套预设；缺档沿用模板，不碰升级用户的现有上限。
 _install_soc_preset() {
-  _c="$DATA/socfreq.conf"
-  [ -f "$_c" ] || return 0
-  _big=45; _lit=51; _gpu=36
-  _sav_from_adapt
-  # Use the same save mode across all available tiers, not a save/balanced mix.
-  for _tier in mid2 mid; do
-    [ -n "$ADAPT_FILE" ] || break
-    _v=$(sed -n "s/^preset_sav_${_tier}=//p" "$ADAPT_FILE" | head -1)
-    case "$_v" in ''|*[!0-9]*) continue ;; esac
-    [ "$_v" -ge 1 ] && [ "$_v" -le 100 ] || continue
-    _k="CPU_PCT_$(printf '%s' "$_tier" | tr 'a-z' 'A-Z')"
-    if grep -q "^$_k=" "$_c"; then sed -i "s|^$_k=.*|$_k=$_v|" "$_c"
-    else printf '%s=%s\n' "$_k" "$_v" >> "$_c"; fi
-  done
-  for _kv in CPU_PCT_BIG=$_big CPU_PCT_LITTLE=$_lit GPU_PCT=$_gpu; do
-    _k=${_kv%%=*}; _v=${_kv#*=}
-    if grep -q "^$_k=" "$_c"; then
-      sed -i "s|^$_k=.*|$_k=$_v|" "$_c"
-    else
-      echo "$_k=$_v" >> "$_c"
-    fi
-  done
+  local dst="$1"
+  [ -s "$ADAPT_FILE" ] && [ -s "$dst" ] || return 0
+  awk -F= '
+    FNR==NR {
+      if ($1 ~ /^preset_sav_(big|mid2|mid|little|gpu)$/ && $2 ~ /^[0-9]+$/ && $2>=1 && $2<=100) {
+        tier=substr($1,12); val[tier=="gpu" ? "GPU_PCT" : "CPU_PCT_" toupper(tier)]=$2
+      }
+      next
+    }
+    $1 in val {print $1 "=" val[$1]; seen[$1]=1; next}
+    $1=="PERF_STRENGTH" && ("CPU_PCT_BIG" in val) {print "PERF_STRENGTH=30"; next}
+    {print}
+    END {for (k in val) if (!(k in seen)) print k "=" val[k]}
+  ' "$ADAPT_FILE" "$dst" > "$dst.tmp.$$" && mv -f "$dst.tmp.$$" "$dst" || abort "芯片默认值写入失败"
 }
-[ "$_FRESH_CONF" = 1 ] && _install_soc_preset
-
+_soc_defaults "$DATA/defaults/socfreq.conf"
+_install_soc_preset "$DATA/defaults/socfreq.conf"
+[ "$_FRESH_CONF" = 1 ] && _install_soc_preset "$DATA/socfreq.conf"
 
 # 机型适配表（adapt/）
 # 有些机器的节点长得不在预期路径上：一个 policy* 目录都读不到、

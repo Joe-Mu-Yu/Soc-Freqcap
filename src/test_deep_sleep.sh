@@ -37,9 +37,12 @@ d="$STUB_STATE"
 echo "$*" >> "$d/calls"
 case "$1" in
   power)       echo "mWakefulness=$(cat "$d/wake" 2>/dev/null)" ;;
+  battery)     cat "$d/battery" 2>/dev/null ;;
   display)     echo "mScreenState=$(cat "$d/screen" 2>/dev/null)" ;;
   media_session) cat "$d/media" 2>/dev/null ;;
-  alarm)       cat "$d/alarm" 2>/dev/null ;;
+  # 空输出不再代表无闹钟；此台架只模拟系统明确报告无下一闹钟。
+  # 失败、超时、混合格式和多用户快照另见 test_alarm_guard.sh。
+  alarm)       echo 'Next alarm clock information: none'; cat "$d/alarm" 2>/dev/null ;;
   deviceidle)
     case "$2" in
       whitelist)
@@ -58,9 +61,12 @@ case "$1" in
               sed 's/^/user,/; s/$/,10000/' "$d/whitelist" 2>/dev/null
             fi ;;
         esac ;;
-      force-idle) echo 1 > "$d/forced" ;;
+      force-idle) echo 1 > "$d/forced"; echo IDLE > "$d/deep" ;;
       unforce)    echo 0 > "$d/forced" ;;
-      get)        [ "$3" = "deep" ] && cat "$d/deep" 2>/dev/null ;;
+      get) case "$3" in
+             deep) cat "$d/deep" 2>/dev/null ;;
+             force) [ "$(cat "$d/forced")" = 1 ] && echo true || echo false ;;
+           esac ;;
       '')         echo "mForceIdle=$(cat "$d/forced" 2>/dev/null)" ;;
     esac ;;
 esac
@@ -78,7 +84,7 @@ cat > "$STUB/cmd" <<'EOS'
 echo "$*" >> "$STUB_STATE/calls"
 case "$*" in
   *android.app.role.SMS*) echo "com.test.sms" ;;
-  *deviceidle*force-idle*) echo 1 > "$STUB_STATE/forced" ;;
+  *deviceidle*force-idle*) echo 1 > "$STUB_STATE/forced"; echo IDLE > "$STUB_STATE/deep" ;;
 esac
 exit 0
 EOS
@@ -94,7 +100,8 @@ printf 'ACTIVE\n' > "$STATE/deep"
 # 背光节点：0=熄屏、>0=亮屏。线上路径是 /sys/class/backlight/*/brightness，
 # 台架用 DS_BL 指到临时目录，走的还是脚本里同一段枚举逻辑。
 BLD="$TMP/bl"; mkdir -p "$BLD/panel0-backlight"
-mkdir -p "$TMP/power_none"
+mkdir -p "$TMP/power_none/battery"
+echo Discharging > "$TMP/power_none/battery/status"
 bl(){ printf '%s\n' "$1" > "$BLD/panel0-backlight/brightness"; }
 bl 0
 
@@ -102,8 +109,8 @@ export PATH="$STUB:$PATH" SOCFREQ_DATA_DIR="$DATA" STUB_STATE="$STATE" DS_BL="$B
 export DS_STATUS="$TMP/status"
 # 台架不跑冻结（PC 没有 cgroup）；冻结本身在真机上用 src/test_freeze.sh 验。
 export DS_FREEZE=0 DS_APPOPS=0
-# 台架默认不接任何电源节点：真机上 /sys/class/power_supply 正在充电，
-# 不隔离的话第一轮就会被“充电中”挡掉，后面的用例全跟着错。
+# 只读临时目录里的电池、背光和屏幕节点。
+export DS_FB_BLANK="$TMP/blank"
 export DS_POWER_DIR="$TMP/power_none"
 export DS_WAKE_INTERVAL=0 DS_MEDIA_INTERVAL=0
 . "$MOD/scripts/deep_sleep.sh"
@@ -210,7 +217,11 @@ ok "$(DS_POWER_DIR="$PWR" ds_charging && echo y || echo n)" "y" \
 printf 'Full\r\n' > "$PWR/battery/status"
 ok "$(DS_POWER_DIR="$PWR" ds_charging && echo y || echo n)" "y" "status 带 CRLF 也认 Full"
 rm -rf "$PWR"
-ok "$(DS_POWER_DIR="$TMP/none" ds_charging && echo y || echo n)" "n" "没有任何电源节点时不算充电"
+DS_POWER_DIR="$TMP/none" ds_charging; ok "$?" 2 "无节点且系统无数据，电源状态未知"
+printf 'AC powered: false\nUSB powered: false\nWireless powered: true\n' > "$STATE/battery"
+DS_POWER_DIR="$TMP/none" ds_charging; ok "$?" 0 "电池服务识别无线供电"
+printf 'status: 3\r\n' > "$STATE/battery"
+DS_POWER_DIR="$TMP/none" ds_charging; ok "$?" 1 "电池服务报告放电"
 
 echo "== 闹钟守卫（闹钟前半小时不进深睡）=="
 _t=$(date +%s)
@@ -308,6 +319,7 @@ ok "$(cat "$STATE/forced")" "0" "游戏离开前台后进入深睡（不立即�
 
 echo "== Doze 时序：息屏 60 秒收口 =="
 : > "$STATE/alarm"; : > "$STATE/calls"
+echo 'Media Sessions Stack - 0 sessions:' > "$STATE/media"
 echo 0 > "$STATE/forced"
 printf 'ACTIVE\n' > "$STATE/deep"
 ok "$([ "$(awk -F= '$1=="dsactive"{print $2}' "$STATE_FILE")" = "1" ] && echo y || echo n)" "y" \
@@ -327,6 +339,7 @@ ok "$(grep -c '^deviceidle force-idle deep$' "$STATE/calls")" "1" "force-idle �
 ok "$ds_doze_sent" "1" "记下已收口"
 ok "$ds_doze_step" "0" "复查阶梯从第 0 步开始"
 ok "$([ "$ds_doze_next" -gt "$(date +%s)" ] && echo y || echo n)" "y" "排好了下一次复查"
+ok "$ds_idle:$(has "$STATE_FILE" dsidle=1)" 1:yes "读回真 IDLE 才发布"
 
 echo "== 复查：还在 IDLE 就不打扰 =="
 printf 'IDLE\n' > "$STATE/deep"
@@ -338,7 +351,7 @@ ok "$ds_doze_step" "1" "阶梯前进到第 1 步"
 ok "$([ "$(grep -c 'Doze 复查：仍在深度空闲' "$LOG" 2>/dev/null)" -ge 1 ] && echo y || echo n)" "y" \
    "日志写明仍在深睡"
 
-echo "== 拦截所有退出：掉出 IDLE 立刻重新收口 =="
+echo "== 阶梯到期后，已退出且闹钟放行才重新收口 =="
 printf 'ACTIVE\n' > "$STATE/deep"
 echo 0 > "$STATE/forced"
 ds_doze_next=$(( $(date +%s) - 1 ))
@@ -349,6 +362,10 @@ ok "$(grep -c '^deviceidle force-idle deep$' "$STATE/calls")" "1" "只补发一�
 ok "$([ "$(grep -c 'Doze 复查：已退出' "$LOG" 2>/dev/null)" -ge 1 ] && echo y || echo n)" "y" \
    "日志写明是退出后重进"
 ok "$ds_doze_step" "2" "阶梯继续前进"
+ok "$ds_idle:$(has "$STATE_FILE" dsalarm=clear)" 1:yes "重新收口也验证状态"
+printf 'IDLE_MAINTENANCE\n' > "$STATE/deep"; ds_doze_next=0; : > "$STATE/calls"; ds_tick
+ok "$(grep -c '^deviceidle force-idle' "$STATE/calls"):$ds_idle" 0:0 "系统维护窗口不补压、不发信号"
+ok "$([ -e "$DS_IDLE_FILE" ] && echo yes || echo no)" no "维护期间无残留信号"
 
 echo "== 复查间隔按 1/5/30/60 分钟 =="
 ok "$(ds_doze_interval 0)" "60" "第 1 次：1 分钟"
@@ -372,10 +389,14 @@ ok "$([ "$(grep -c '暂不进入系统 Doze' "$LOG" 2>/dev/null)" -ge 1 ] && ech
    "日志写明是因为闹钟"
 ok "$(grep -c '^deviceidle force-idle' "$STATE/calls")" "0" "闹钟窗口内一次 force-idle 都不发"
 : > "$STATE/alarm"
-ds_doze_checked=$(( $(date +%s) - 61 ))
+ok "$ds_active:$ds_alarm_wait" "0:1" "临近闹钟退出整轮深睡，进入等待态"
+ds_alarm_checked=$(( $(date +%s) - 61 ))
+ds_tick
+ok "$ds_active" "1" "明确无闹钟后才重新进入"
 ds_tick
 ok "$(cat "$STATE/forced")" "1" "闹钟消失后的下一轮补收口"
 printf 'enable=0\n' > "$DSLEEP_CONF"; ds_tick
+ok "$ds_idle:$([ -e "$DS_IDLE_FILE" ] && echo yes || echo no)" 0:no "关开关清除空闲信号"
 
 echo
 echo "== 与系统冻结器 / 系统 Doze 共存 =="
@@ -416,7 +437,7 @@ echo "== force 失败不能冒充已收口 =="
 : > "$STATE/calls"
 ds_active=1; ds_added=""; ds_doze_sent=0; ds_doze_checked=0; ds_doze_next=0
 DS_DOZE_ENABLED=1
-timeout() { return 1; }
+timeout() { case "$*" in *'deviceidle get force') echo false ;; *'deviceidle get deep') echo ACTIVE ;; *) return 1 ;; esac; }
 ds_doze_once
 unset -f timeout
 ok "$ds_doze_sent" "0" "两条 force 命令都失败时不标记所有权"

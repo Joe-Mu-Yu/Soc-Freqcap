@@ -308,6 +308,13 @@ main{ padding:0 16px calc(var(--tabbar-h) + var(--safe-b) + 32px); }
   background:var(--accent); color:var(--on-accent); box-shadow:none;
 }
 .seghint{ font-size:12px; color:var(--text-2); margin:8px 4px 0; }
+.boost-report{ margin:0 0 10px; padding:10px 12px; background:var(--surface-2); border-radius:12px; font-size:12px; color:var(--text-2); line-height:1.55; }
+.boost-report b{ display:block; color:var(--text); font-weight:600; }
+.boost-report .boost-line{ display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-top:5px; }
+.boost-line span:first-child{ flex-shrink:0; }
+.boost-line span:last-child{ text-align:right; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.boost-line.warn span:last-child{ color:var(--text); font-weight:500; }
+.boost-report .boost-note{ margin-top:7px; border-top:1px solid var(--line); padding-top:6px; }
 
 /* ── 性能强度卡 ─────────────────────────────────────────── */
 .strength{ padding:16px; }
@@ -805,7 +812,7 @@ window.addEventListener('error', function (e) {
     <h1 id="pageTitle">Soc智能限频</h1>
     <div class="appbar-s" id="pageSub">
       <span>梦笙Mess1on &amp; Ktwo ·</span>
-      <span class="verpill capsule" id="verPill">V2.6 Beta1</span>
+      <span class="verpill capsule" id="verPill">V2.6 Beta3</span>
     </div>
   </div>
   <button class="iconbtn" id="themeBtn" type="button" aria-label="切换主题">
@@ -922,7 +929,7 @@ window.addEventListener('error', function (e) {
   </section>
 
   <!-- ══════════ 我的 ══════════ -->
-  <section class="page" id="p-me" data-title="我的" data-sub="账号、设备与维护">
+  <section class="page" id="p-me" data-title="我的" data-sub="AI 额度、设备与维护">
     <div class="card sf-feature" id="sfAccount"></div>
     <div class="card device">
       <div class="device-t" id="devModel">—</div>
@@ -1657,6 +1664,11 @@ function stateInfo(s) {
     return { t: (s.screen === 'off' && s.soff_keep === '1') ? '熄屏 · 保持封顶' : '常态限频中', cls: '' };
   }
   if (st === 'game') {
+    if (s.reason === 'camera') return { t: s.screen !== 'on' ? '熄屏 · 已交还系统' :
+      s.handoff_pending === '0' ? '扫码相机 · 系统调度' : '扫码相机 · 正在交权', cls: s.handoff_pending === '0' ? '' : 'warn' };
+    if (s.reason === 'game' && s.handoff_pending === '1' && Object.keys(s).some(function (k) {
+      return /^cpu_cap\d+$/.test(k) && String(s[k]).includes(',handback,2,');
+    })) return { t: '游戏中 · 系统上限更低，等待复核', cls: 'warn' };
     if (s.handoff_pending === '1') return { t: s.reason === 'game' ? '已识别游戏 · 正在交还系统' : '正在交还系统', cls: 'warn' };
     var why = s.reason || '';
     var m = { boot: '开机满血 · 暂不封顶', screen: '熄屏解除 · 已交还系统', app: '应用满血 · 已交还系统' };
@@ -1693,13 +1705,14 @@ function renderCapReadback(s) {
   var details = $('#capReadback'), rows = $('#capReadbackRows');
   if (!details || !rows) return;
   function mhz(v, div) { return Number(v) > 0 ? (Number(v) / div).toFixed(1) : '—'; }
-  var sources = {base:'策略', app:'应用/最低档', category:'分类', aux:'辅助限频'};
+  var sources = {base:'策略', app:'应用/最低档', category:'分类', aux:'辅助限频', sleep:'深睡降频'};
   var game = s.state === 'game' && s.reason === 'game';
   var lines = Object.keys(s).filter(function (k) { return /^cpu_cap\d+$/.test(k); }).sort().map(function (k) {
     var v = String(s[k]).split(',');
     if (game && v[4] === 'handback') {
       return 'CPU ' + (['超大核','大核2','大核','小核'][Number(v[0])] || '') + '：' +
-        mhz(v[3],1000) + ' / ' + mhz(v[6],1000) + (v[5] === '1' ? ' · 模块请求待恢复' : '');
+        mhz(v[3],1000) + ' / ' + mhz(v[6],1000) + (v[5] === '1' ? ' · 模块请求待恢复' :
+          v[5] === '2' ? ' · 系统上限更低，等待复核' : Number(v[3]) > 0 && Number(v[3]) < Number(v[6]) ? ' · 仍有限制，无模块待撤请求' : '');
     }
     return 'CPU ' + (['超大核','大核2','大核','小核'][Number(v[0])] || '') + '：' +
       [mhz(v[1],1000), mhz(v[2],1000), mhz(v[3],1000)].join(' / ') + '　' + (sources[v[4]] || '') +
@@ -1728,7 +1741,7 @@ function renderMeter() {
   $('#tempC').textContent = num(s.temp, -1) >= 0 ? s.temp + '℃' : '—';
   $('#battPct').textContent = num(s.batt, -1) >= 0 ? s.batt + '%' : '—';
   $('#fgApp').textContent = '前台：' + (s.fg && s.fg !== '-' ? s.fg : '—');
-  $('#fgSrc').textContent = s.fgsrc && s.fgsrc !== 'none' ? s.fgsrc : '';
+  $('#fgSrc').textContent = foregroundSource(s.fgsrc);
 
   var note = $('#notice');
   var msgs = [];
@@ -1779,7 +1792,7 @@ function renderScene() {
   });
   var hint = $('#sceneHint');
   if (store.preset.unavailable === '1') hint.textContent = '暂未读到预设，请点右上角刷新';
-  else if (store.preset.none === '1') hint.textContent = '这台芯片没有适配预设，点省电按当前值等比下压';
+  else if (store.preset.none === '1') hint.textContent = '缺少芯片表，省电使用固定的通用档，不会重复叠加降频';
   else if (cur === 'custom') hint.textContent = '当前为自定义，点省电或均衡会覆盖各簇上限';
   else hint.textContent = '省电 / 均衡是作者预设；改动任意上限后自动变自定义';
 }
@@ -1794,9 +1807,9 @@ function applyScene(scene) {
   var args = ['conf_set_many', 'STRATEGY=cap', 'PERF_STRENGTH=30'];
   SCENE_KEYS.forEach(function (p) {
     var k = 'CPU_PCT_' + p[0];
-    args.push(k + '=' + Math.max(1, Math.round(num(store.conf[k], 60) * 0.78)));
+    args.push(k + '=' + ({ BIG: 62, MID2: 67, MID: 70, LITTLE: 80 })[p[0]]);
   });
-  args.push('GPU_PCT=' + Math.max(1, Math.round(num(store.conf.GPU_PCT, 100) * 0.85)));
+  args.push('GPU_PCT=49');
   return runConfigAction(args, message, applied);
 }
 
@@ -1962,17 +1975,17 @@ function renderFuncGrid() {
       ['aitune', 'auto', 'AI 调节', '识别当前模式与手机配置 · 整机或单应用'],
       ['global', 'tune2', '全局配置', '辅助调速、低电、夜间、系统优化']
     ]},
+    { title: '限频模式', items: [
+      ['capstrategy', 'wrench', '限频策略', '强度、禁止 GPU Boost、熄屏、核心控制'],
+      ['ktune', 'tune2', '内核参数调优', '一键选择均衡或省电']
+    ]},
     { title: '智能模式', items: [
       ['monitor', 'chart', '智能监控', '档位、alpha、温度、电流'],
       ['fsm', 'auto', '智能策略', '六态上限、应用分类'],
       ['smart', 'tune2', '智能设置', '开关、学习、温度控制']
     ]},
-    { title: '限频模式', items: [
-      ['capstrategy', 'wrench', '限频策略', '强度、禁止 GPU Boost、熄屏、核心控制'],
-      ['ktune', 'tune2', '内核参数调优', '一键选择均衡或省电']
-    ]},
     { title: '其他', items: [
-      ['apps', 'apps', '应用策略', '场景、名单'],
+      ['stats', 'chart', '统计', '亮屏功耗、待机耗电、调控次数'],
       ['sleep', 'moon', '后台与休眠', '熄屏、深睡、唤醒'],
       ['diag', 'wrench', '诊断与日志', '日志、探测频率'],
       ['misc', 'more', '其他设置', '导入导出、重启守护']
@@ -1993,7 +2006,6 @@ function renderFuncGrid() {
       b.appendChild(el('span', null, it[3]));
       b.onclick = function () {
         if (it[0] === 'perf') go('perf');
-        else if (it[0] === 'apps') go('apps');
         else if (it[0] === 'monitor' || it[0] === 'misc') go(it[0]);
         else openAdv(it[0]);
       };
@@ -2022,9 +2034,65 @@ var ADV_ENTRIES = [
   { id: 'global', label: '全局配置', hint: '游戏/后台、低电、夜间、温度、系统优化' },
   { id: 'smart', label: '智能设置', hint: '自动模式、学习、温度、低电' },
   { id: 'fsm', label: '智能策略', hint: '门限、驻留、切换' },
+  { id: 'stats', label: '统计', hint: '本次守护运行期间的整机放电样本' },
   { id: 'sleep', label: '后台与休眠', hint: '熄屏策略、深睡、唤醒' },
   { id: 'diag', label: '诊断与日志', hint: '日志详细度、探测频率、导出' }
 ];
+
+function renderEnergyStats(box) {
+  var s = store.status || {}, live = s.alive === '1';
+  box.innerHTML = '';
+  function duration(ms) {
+    var sec = Math.floor(ms / 1000);
+    return sec < 60 ? sec + ' 秒' : sec < 3600 ? Math.floor(sec / 60) + ' 分 ' + sec % 60 + ' 秒' :
+      Math.floor(sec / 3600) + ' 小时 ' + Math.floor(sec / 60) % 60 + ' 分';
+  }
+  function section(title) {
+    box.appendChild(el('div', 'secttl', title));
+    return box.appendChild(el('div', 'card'));
+  }
+  var hero = box.appendChild(el('div', 'card monhero'));
+  hero.appendChild(el('div', 'monlabel', '亮屏日用 · 平均整机功耗'));
+  if (!live || !s.stat_power) {
+    hero.appendChild(el('div', 'montitle', live ? '暂无统计' : '守护未运行'));
+    hero.appendChild(el('div', 'monsub', live ? '等待新版守护上报数据' : '启动守护后开始统计'));
+    return;
+  }
+  var ms = num(s.stat_on_ms, 0), mj = num(s.energy_mj, -1);
+  var valid = ms > 0 && mj > 0;
+  var reason = { plugged:'充电或满电，暂停采样', unknown:'无法确认放电状态', sensor:'功耗读数不可用',
+    idle:'正在采集深睡样本', off:'正在采集熄屏样本', handback:'系统接管，暂停日用采样', on:'正在采集亮屏样本' };
+  hero.appendChild(el('div', 'montitle', valid ? Math.round(mj * 1000 / ms) + ' mW' : '等待样本'));
+  hero.appendChild(el('div', 'monsub', reason[s.stat_power] || '等待电池数据'));
+  var day = section('亮屏日用');
+  day.appendChild(aiRow('累计耗电', valid ? (mj / 3600000).toFixed(3) + ' Wh' : '—'));
+  day.appendChild(aiRow('有效采样', duration(ms)));
+  var standby = section('待机耗电 · 电量计');
+  function bucket(key, title) {
+    var time = num(s['stat_' + key + '_ms'], 0), uah = num(s['stat_' + key + '_uah'], 0);
+    var rate = time >= 600000 && uah > 0 ? uah * 3600 / time : 0;
+    standby.appendChild(aiRow(title + ' · ' + duration(time), rate ? rate.toFixed(1) + ' mAh/h' : '样本不足'));
+    return rate;
+  }
+  var off = bucket('off', '普通熄屏'), idle = bucket('idle', '确认深睡');
+  if (off && idle) {
+    var delta = (idle / off - 1) * 100;
+    standby.appendChild(aiRow('深睡相对普通熄屏', Math.abs(delta) < 0.05 ? '持平' :
+      (delta < 0 ? '低 ' : '高 ') + Math.abs(delta).toFixed(1) + '%'));
+  }
+  box.appendChild(el('p', 'seghint', (s.stat_meter === '0' ? '当前没有可靠的电量计读数。' : '') +
+    '两种状态各累计至少 10 分钟有效放电后比较。普通熄屏也可能包含系统自然休眠；网络和后台任务不同，差值不等于模块净节电率。'));
+  var work = section('调控记录');
+  function count(key, label) { var n = num(s[key], -1); work.appendChild(aiRow(label, n < 0 ? '—' : n + ' 次')); }
+  count('stat_trials', '辅助调速器按簇试降');
+  count('stat_releases', '负载或采样异常提前撤回');
+  count('stat_sleep_caps', '深睡按簇降频');
+  count('stat_gpu_yields', 'GPU Boost 让位');
+  count('fgprobe', '前台慢探测');
+  var cpu = num(s.stat_cpu_ms, -1);
+  work.appendChild(aiRow('主守护 CPU 时间', cpu >= 0 ? (cpu / 1000).toFixed(2) + ' 秒' : '—'));
+  box.appendChild(el('p', 'seghint', '仅统计本次守护运行期间，重启后清零。亮屏功耗由电流和电压采样估算，排除充电、游戏及交权时段。调控次数不代表节电量。'));
+}
 
 function renderMonitor() {
   var box = $('#monitorBody');
@@ -2079,6 +2147,7 @@ function renderMonitor() {
   if (num(s.energy_seconds, 0) > 0)
     m.appendChild(aiRow('日用整机放电样本', (num(s.energy_mj, 0) / 3600000).toFixed(3) + ' Wh / 有效 ' + s.energy_seconds + ' s'));
   var learning = { collecting: '收集有效日用样本', insufficient: '上段样本不足，未学习', saved: '已记录有效样本',
+    paused: '已暂停新学习，保留历史',
     'write-failed': '写入失败，旧记录保留', 'profile-changed': '配置已更新，旧样本降权', disabled: '已关闭' };
   if (s.learn_note) m.appendChild(aiRow('学习状态', (learning[s.learn_note] || '等待样本') + ' · 代 ' + (s.learn_gen || '0')));
   if (s.relief === '1') m.appendChild(aiRow('交互保护', '暂时放宽智能附加限值'));
@@ -2151,31 +2220,15 @@ function renderSmartStrategy(body) {
   // 问答调优
   body.appendChild(el('div', 'secttl', '问答调优'));
   var qa = el('div', 'card list');
-  [['睡眠时间', '0 点睡 · 7 点起'], ['省电偏好', '想更流畅'], ['日常滑动/刷视频', '明显卡顿'],
-   ['玩游戏/重度使用', '基本不玩游戏'], ['手机发烫', '现在合适']].forEach(function (q) {
-    var row = el('div', 'row');
-    var l = el('div', 'lbl');
-    l.appendChild(el('b', null, q[0]));
-    row.appendChild(l);
-    row.appendChild(el('span', 'qval', q[1]));
-    qa.appendChild(row);
-  });
-  var ans = el('div', 'row');
-  var al = el('div', 'lbl');
-  al.appendChild(el('span', 'qtime', '回答时间 12-02 11:35'));
-  ans.appendChild(al);
-  var again = el('button', 'btn ghost sm', '重新回答');
-  again.type = 'button';
-  again.onclick = function () { toast('问答调优暂未接入守护'); };
-  ans.appendChild(again);
-  qa.appendChild(ans);
-  var hist = el('div', 'row');
-  var hl = el('div', 'lbl');
-  hl.appendChild(el('b', null, '历史记录'));
-  hist.appendChild(hl);
-  hist.appendChild(el('i', 'chev', '›'));
-  hist.onclick = function () { toast('暂无历史记录'); };
-  qa.appendChild(hist);
+  var survey = el('button', 'row tap');
+  survey.type = 'button';
+  var label = el('div', 'lbl');
+  label.appendChild(el('b', null, '按使用体验调优'));
+  label.appendChild(el('span', null, '在 AI 调节页回答，可只做本机预览，不消耗额度'));
+  survey.appendChild(label);
+  survey.appendChild(el('i', 'chev', '›'));
+  survey.onclick = function () { openAdv('aitune'); };
+  qa.appendChild(survey);
   body.appendChild(qa);
 
   // 状态频率策略
@@ -2284,12 +2337,13 @@ function cfgSlider(cardEl, label, key, min, max, def, unit, desc, enabled, step)
   rg.min = min; rg.max = max; rg.step = step || 1;
   rg.value = clamp(draftValue(key, v), min, max);
   rg.style.flex = '1';
-  var val = el('b', null, rg.value + (unit || ''));
+  function display() { return key === 'FSM_LEARN_PROGRESS' && rg.value === '-1' ? '自动' : rg.value + (unit || ''); }
+  var val = el('b', null, display());
   val.style.cssText = 'font-size:12px;min-width:44px;text-align:right';
   rg.style.setProperty('--p', ((rg.value - min) / (max - min) * 100) + '%');
   rg.oninput = function () {
     rg.style.setProperty('--p', ((rg.value - min) / (max - min) * 100) + '%');
-    val.textContent = rg.value + (unit || '');
+    val.textContent = display();
   };
   rg.onchange = function () {
     if (enabled === false) { toast('当前核心未接入'); return; }
@@ -2318,7 +2372,10 @@ function renderSmartSettings(body) {
   cfgSwitch(c1, 'CPU 频阶包络', 'FSM_BOUNDS', 1, '关闭后改用各状态的百分比曲线', smart);
   cfgSwitch(c1, '低温性能', 'COOL_PERF', 1, '凉快且轻载时放开一点', smart);
   cfgSwitch(c1, '充电时也省电', 'CHARGE_SAVER', 0, '充电时也把策略往省电推', smart);
-  cfgSlider(c1, '学习强度', 'FSM_LEARN_RATE', 10, 1000, 100, '', '学习量越大，影响越大', smart);
+  var learning = smart && store.conf.FSM_BOUNDS !== '0' && store.conf.FSM_LEARN !== '0';
+  cfgSlider(c1, '省电倾向偏移', 'FSM_BATTERY_BIAS', 0, 1000, 0, '', '在学习结果上增加省电倾向，不改变历史样本', learning);
+  cfgSlider(c1, '学习进度', 'FSM_LEARN_PROGRESS', -1, 1000, -1, '', '最左为自动，0 忽略历史，1000 完整采用历史', learning);
+  cfgSlider(c1, '学习速度', 'FSM_LEARN_RATE', 0, 1000, 80, '', '0 暂停新学习，保留已有经验', learning);
   cfgSlider(c1, '固定省电偏向', 'FSM_ALPHA', 0, 1000, 0, '', '仅关闭学习时生效', smart && store.conf.FSM_LEARN === '0');
   cfgSlider(c1, '高耗电判定', 'DRAIN_HIGH', 5, 40, 14, '%/h', '掉电超过该速率视为耗电偏高', smart);
 }
@@ -2384,7 +2441,7 @@ function renderKernelTune(body) {
   cfgSection(body, '内核参数动态调优');
   var card = el('div', 'card');
   card.appendChild(el('p', 'seghint',
-    '开启后调整 hispeed_load、升/降频限速，并按机型自适配 cpuset；关闭即还原。'));
+    '按实际调速器和核心拓扑调优；独立于频率预设，游戏及关闭时还原。'));
   var swRow = makeRow('内核参数动态调优', on ? '已开启' : '关闭', makeSwitch(on, function (v) {
     setK('KERNEL_TUNE', v ? '2' : '0').then(function () {
       if (route.tab === 'adv' && route.adv) renderAdvGroup(route.adv);
@@ -2418,8 +2475,8 @@ function renderKernelTune(body) {
   if (on) {
     cfgSection(body, '预设说明');
     var info0 = el('div', 'card list');
-    [['均衡', 'hispeed_load 95%；升频 500µs 起，降频不限速'],
-     ['省电', 'hispeed_load 90%；升频更保守，降频不限速']
+    [['均衡', '优先交互响应，WALT 与 sugov_ext 升频间隔 500µs'],
+     ['省电', '按调速器与簇分档，抑制无效升频；降频保留系统值']
     ].forEach(function (it) {
       var r = el('div', 'row');
       var l = el('div', 'lbl');
@@ -2516,8 +2573,8 @@ function renderCapStrategy(body) {
   cfgSection(body, '核心控制');
   var c3 = cfgCard(body);
   cfgSwitch(c3, '禁止 GPU Boost', 'GPU_BOOST_OFF', 0,
-    '只关闭内核支持的抬频开关，不锁频；游戏时还原', !smart);
-  var boostInfo = el('p', 'seghint'); boostInfo.id = 'gpuBoostStatus';
+    '抑制低负载时的额外抬频，保留按需升频。游戏、满血和熄屏时交还系统。', !smart);
+  var boostInfo = el('div', 'boost-report'); boostInfo.id = 'gpuBoostStatus';
   c3.appendChild(boostInfo);
   renderModeStatus();
   cfgSwitch(c3, '超大核离线', 'BIG_OFFLINE', 0, '常态关闭最高频簇，游戏时自动拉回', !smart);
@@ -2531,7 +2588,7 @@ function renderGlobalSettings(body) {
   cfgSwitch(lg, '辅助调速器', 'LIMITER', {
     get: function (c) { return c.LIMITER === '1' && c.LIMITER_APPS !== '0'; },
     patch: function (on) { return on ? { LIMITER: 1, LIMITER_APPS: 1 } : { LIMITER: 0 }; }
-  }, '低负载时轻度限频；游戏、智能模式、插电及动态封顶时暂停', true);
+  }, '持续轻载且频率仍偏高时，按簇限时试降一档。负载反弹即撤回；游戏、相机、智能模式和插电时暂停。', true);
   var sampleCur = store.conf.LIMITER_SAMPLE || '3';
   var segS = el('div', 'seg');
   segS.setAttribute('role', 'tablist');
@@ -2688,13 +2745,61 @@ function renderHomeLog() {
   }).catch(function () {});
 }
 
+function foregroundSource(src) {
+  switch (src) {
+    case 'acc': return '无障碍';
+    case 'top': return 'top-app';
+    case 'input': return '输入焦点';
+    case 'sys': return '系统探测';
+    default: return src && src !== 'none' ? src : '';
+  }
+}
+
+/* 前台来源是守护这次采纳的证据，不能反推系统授权。 */
+function gameWatchStatus() {
+  if (!nativeBridge) return '无障碍授权请在配套 App 中查看';
+  try {
+    if (nativeBridge.accStatus) {
+      switch (nativeBridge.accStatus()) {
+        case 'connected': return '无障碍已授权 · 服务已连接';
+        case 'granted': return '无障碍已授权 · 服务未连接';
+        case 'off': return '无障碍未授权';
+        case 'preview': return '预览版不提供无障碍服务';
+      }
+    } else if (nativeBridge.accEnabled) {
+      var enabled = nativeBridge.accEnabled();
+      if (enabled === true) return '无障碍已启用';
+      if (enabled === false) return '无障碍未启用';
+    }
+  } catch (e) {}
+  return '无法确认无障碍授权';
+}
+
+function showGameWatch() {
+  var body = el('div');
+  body.appendChild(el('b', null, gameWatchStatus()));
+  body.appendChild(el('p', null, '不开无障碍：保存成功后可以划掉后台卡片。限频和游戏识别由独立守护执行，无需保活 App。'));
+  body.appendChild(el('p', null, '开启无障碍：自动隐藏最近任务卡片，点桌面图标即可打开面板。请允许 App 后台运行；若服务经常断开，再检查自启动和省电限制。隐藏卡片不能保证进程常驻。'));
+  body.appendChild(el('p', null, '无障碍只用窗口包名、焦点和范围辅助识别，不读取屏幕文字。断开后守护仍会用 top-app 和系统焦点识别。'));
+  body.appendChild(el('p', null, '在系统设置 → 无障碍 → 已安装的服务中开启或关闭「Soc智能限频 · 游戏识别」。关闭后重新打开面板即可恢复卡片。'));
+  var actions = [{ label: '知道了' }];
+  if (!DEMO && nativeBridge && nativeBridge.openAccSettings) {
+    actions.unshift({ label: '打开无障碍设置', cls: 'primary', run: function () {
+      try { nativeBridge.openAccSettings(); }
+      catch (e) { toast('请手动打开系统设置 → 无障碍'); }
+    } });
+  }
+  openSheet('前台来源与游戏识别', body, actions);
+}
+
 function renderPolicy() {
   var box = $('#policyList');
   if (!box) return;
   var c = store.conf || {}, s = store.status || {};
   /* 每 2 秒轮询都会重跑这里。整块重建会让四个标签每拍"闪一次"，
      用户看到的就是隔几秒弹一下。值没变就不动 DOM。 */
-  var sig = [c.STRATEGY || '', s.fgsrc || '', c.GPU_BOOST_OFF || '', s.gbo || '', s.gbo_src || '', s.alive || '', s.ver || ''].join('|');
+  var acc = gameWatchStatus();
+  var sig = [c.STRATEGY || '', s.fgsrc || '', acc, c.GPU_BOOST_OFF || '', boostSummary(), s.alive || '', s.ver || ''].join('|');
   if (box.childElementCount && sig === lastPolicySig) return;
   lastPolicySig = sig;
   box.innerHTML = '';
@@ -2703,8 +2808,11 @@ function renderPolicy() {
     box.appendChild(makeRow(label, null, t));
   }
   item('调度策略', c.STRATEGY === 'smart' ? '智能' : '固定封顶');
-  item('前台来源', s.fgsrc && s.fgsrc !== 'none' ? s.fgsrc : '未上报', 'off');
-  item('禁止 GPU Boost', boostStatus(), s.gbo === 'active' ? '' : 'off');
+  var help = el('button', 'btn ghost sm', '识别说明');
+  help.type = 'button';
+  help.onclick = showGameWatch;
+  box.appendChild(makeRow('前台来源：' + (foregroundSource(s.fgsrc) || '未上报'), acc, help));
+  item('禁止 GPU Boost', boostSummary(), ['active','floor'].includes(s.gbo) ? '' : 'off');
   item('守护', s.ver ? 'V' + s.ver : '—', 'off');
 }
 
@@ -2714,11 +2822,86 @@ function boostStatus() {
   if (store.conf.GPU_BOOST_OFF !== '1') return '未开启';
   if (s.alive === '0') return '守护未运行';
   if (store.conf.STRATEGY === 'smart') return '仅固定封顶模式生效';
-  var source = ({ kgsl: '高通', ged: '天玑' })[s.gbo_src];
+  var source = ({ kgsl: '高通', ged: '天玑', devfreq: 'Devfreq' })[s.gbo_src];
   return ({ active: source ? '已禁止（' + source + '）' : '已禁止',
-    unsupported: '未找到支持的抬频开关', inaccessible: '无法访问内核开关',
-    incompatible: '内核开关格式不兼容', ineffective: '开关写入未生效',
-    unavailable: '节点未生效', external: '系统已改回，模块不再干预', paused: '已暂时交回系统' })[s.gbo] || '待生效';
+    floor: '已抑制抬频（' + (source || 'GPU') + '下限）', partial: '部分生效',
+    'no-table': '找到下限节点，但缺少有效频表',
+    unsupported: '内核未提供可用的 Boost 或下限节点', inaccessible: '无法访问 GPU 控制节点',
+    incompatible: 'GPU 节点数值不兼容', ineffective: 'GPU 控制写入未生效',
+    unavailable: '节点未生效', external: '系统已改回，暂时让位', paused: '已暂时交回系统',
+    pending: '等待回读', settling: '等待回读', observing: '等待低载确认' })[s.gbo] || '待生效';
+}
+
+function boostSummary() {
+  var s = store.status || {}, c = store.conf || {};
+  if (s.gbo === 'restore-pending' || c.GPU_BOOST_OFF !== '1' || s.alive === '0') return boostStatus();
+  if (c.STRATEGY === 'smart') return '智能模式暂停';
+  if (s.gbo === 'partial' && /(?:^|;)(?:dcvs|ged),ok,0,0,bool,/.test(s.gbo_detail || '')) {
+    if (/(?:^|;)(?:min|df|opp|bot),(?:watch|backoff),/.test(s.gbo_detail)) return '已关 · 下限让位';
+    return '已关 · 部分待核';
+  }
+  return ({active:'已生效', floor:'下限已抑制', partial:'部分生效', paused:'已交还',
+    unsupported:'不支持', inaccessible:'无法访问', incompatible:'不兼容', 'no-table':'缺少频表',
+    ineffective:'未生效', unavailable:'未生效', external:'已让位'})[s.gbo] || boostStatus();
+}
+
+function boostRows(detail) {
+  var labels = {dcvs:'DCVS 抬频', ged:'输入抬频', def:'默认启动档', min:'驱动下限',
+    df:'Devfreq 下限', opp:'自定义下限', bot:'平台下限'};
+  var states = {active:'已确认', ok:'已确认', met:'已满足', floor:'已满足', external:'系统已改回',
+    watch:'等待低载复核', backoff:'反复变化，已退避', stale:'节点已重建', lock:'现有下限策略管理',
+    denied:'无法访问', fail:'写入或回读未确认', table:'无可靠频表', invalid:'格式或单位不兼容',
+    pending:'待回读', settling:'待回读', observing:'等待低载', wait:'等待低载', busy:'负载较高',
+    ineffective:'回读不符', incompatible:'格式不兼容', inaccessible:'无法访问', 'no-table':'缺少频表',
+    unavailable:'暂不可用', unsupported:'不支持', clamped:'驱动限制', unverified:'未确认',
+    'restore-pending':'待还原', conflict:'其他限制生效', skipped:'已跳过'};
+  function fmt(raw, unit) {
+    var v = Number(raw);
+    if (v < 0 || v > 1e10) return '—';
+    if (unit === 'bool') return v === 0 ? '关' : v === 1 ? '开' : '—';
+    if (unit === 'level' || unit === 'opp') return '档 ' + v;
+    return Number((v / ({hz:1e6, khz:1e3, mhz:1})[unit]).toFixed(2)) + ' MHz';
+  }
+  var rows = [];
+  String(detail || '').split(';').forEach(function (entry) {
+    var v = entry.split(','), id = v[0], state = v[1];
+    if (v.length !== 6 || !Object.prototype.hasOwnProperty.call(labels, id) ||
+        !/^(bool|level|opp|mhz|khz|hz)$/.test(v[4]) ||
+        ![v[2],v[3],v[5]].every(function (x) { return /^(?:-1|\d{1,11})$/.test(x); })) return;
+    var ok = ['ok','met','active','floor'].includes(state);
+    var text = fmt(v[2],v[4]);
+    if (!ok && v[3] !== '-1' && v[2] !== v[3]) text += ' / 目标 ' + fmt(v[3],v[4]);
+    text += ' · ' + (Object.prototype.hasOwnProperty.call(states,state) ? states[state] : '待确认');
+    if (!ok && Number(v[5]) > 0) text += '（最早 ' + v[5] + ' 秒后复核）';
+    else if (!ok && v[5] === '-1') text += '（本轮让位）';
+    rows.push({ label:labels[id], text:text, ok:ok });
+  });
+  return rows;
+}
+
+function renderBoostReport(box, s, c) {
+  var enabled = c.GPU_BOOST_OFF === '1' && c.STRATEGY !== 'smart' && s.alive === '1';
+  var live = enabled && !['paused','off','restore-pending'].includes(s.gbo) && s.state === 'normal';
+  var driver = ({kgsl:'高通 KGSL', ged:'联发科 GED', devfreq:'Devfreq'})[s.gbo_src];
+  var title = live && driver ? driver + ' · ' + boostSummary() : boostStatus();
+  var key = [title, live, s.gbo_detail, s.gpu_cap].join('|');
+  if (key === box._reportKey) return;
+  box._reportKey = key;
+  while (box.firstChild) box.removeChild(box.firstChild);
+  box.appendChild(el('b', null, title));
+  if (!live) return;
+  var rows = boostRows(s.gbo_detail);
+  rows.forEach(function (r) {
+    var line = el('div', r.ok ? 'boost-line' : 'boost-line warn');
+    line.appendChild(el('span', null, r.label));
+    line.appendChild(el('span', null, r.text));
+    box.appendChild(line);
+  });
+  var cap = Number(String(s.gpu_cap || '').split(',')[2]);
+  var note = cap > 0 && cap <= 1e10 ? '上限回读 ' + Number((cap/1e6).toFixed(2)) + ' MHz，由限频策略单独管理。' : '';
+  if (rows.some(function (r) { return !r.ok; })) note += '未确认的控制项不会通过锁权限强制生效。';
+  if (s.gbo === 'partial' && !rows.length) note += '部分控制项未确认，请检查守护版本。';
+  if (note) box.appendChild(el('div','boost-note',note));
 }
 
 function limiterStatus(s, c) {
@@ -2726,6 +2909,7 @@ function limiterStatus(s, c) {
   var requested = c.LIMITER_SAMPLE || '3';
   if (s.lmwant && s.lmwant !== requested) return '等待守护载入采样设置';
   var why = { disabled: '辅助调速器未开启', 'apps-off': '普通应用采样已关闭',
+    camera: '相机使用期间暂停',
     smart: '智能模式下暂停', charging: '充电时暂停', 'screen-off': '熄屏时暂停',
     dynamic: '动态封顶运行中，辅助调速器暂停', handback: '系统接管期间暂停', interactive: '切换应用时暂缓额外限频' };
   if (why[s.lmwhy]) return why[s.lmwhy];
@@ -2745,7 +2929,7 @@ function renderModeStatus() {
   var n = document.getElementById('limiterSource');
   if (n) n.textContent = '实际采样：' + limiterStatus(s, c);
   n = document.getElementById('gpuBoostStatus');
-  if (n) n.textContent = '当前状态：' + boostStatus();
+  if (n) renderBoostReport(n, s, c);
   n = document.getElementById('smartModeStatus');
   if (n) n.textContent = s.alive !== '1' ? '守护未运行，设置仍会保存' :
     c.STRATEGY !== 'smart' ? '当前设置：固定封顶' : s.strat !== '1' ? '已保存，等待守护载入' :
@@ -3002,7 +3186,7 @@ function renderApps() {
     var policy = el('div', 'card list');
     policy.appendChild(makeRow('画像自动匹配', '未显式设置的应用按系统识别归类',
       makeSwitch(store.conf.APP_PROFILE === '1', function (v) { setK('APP_PROFILE', v ? 1 : 0); })));
-    policy.appendChild(makeRow('相机保持', '相机在前台时软钳上限',
+    policy.appendChild(makeRow('相机保持', '独立相机按下方上限运行；微信、支付宝扫码或调用相机时临时交还系统，结束后恢复。开启前台识别可更快响应。',
       makeSwitch(store.conf.CAMERA_HOLD === '1', function (v) { setK('CAMERA_HOLD', v ? 1 : 0); })));
     var camPct = el('input');
     camPct.type = 'number'; camPct.min = 1; camPct.max = 100;
@@ -3013,7 +3197,7 @@ function renderApps() {
       camPct.value = v;
       setK('CAMERA_HOLD_PCT', v);
     };
-    policy.appendChild(makeRow('相机上限', '百分比', camPct));
+    policy.appendChild(makeRow('独立相机上限', '百分比，不用于扫码保护', camPct));
     box.appendChild(policy);
 
     var set = {};
@@ -3101,7 +3285,8 @@ function renderApps() {
   var card = el('div', 'card');
   var state = d.enable == null ? '正在读取' : !on ? '未启用' : d.paused === '1' ? '已暂停' :
     d.noactive === '1' ? '由 NoActive 接管' : d.alive !== '1' ? '进程未运行' :
-    d.dsactive === '1' ? '深睡流程运行中' : '等待息屏';
+    d.dsidle === '1' ? '已确认深睡' : d.dsalarm === 'soon' || d.dsalarm === 'future' ? '闹钟或提醒避让中' :
+    d.dsactive === '1' ? '维护通知白名单' : '等待息屏';
   var dsControl = makeSwitch(on, function (v) {
     if (dsWriting) return;
     dsWriting = true;
@@ -3353,6 +3538,10 @@ function renderAdvGroup(id) {
   body.appendChild(back);
 
   if (id === 'aitune') { if (socFeatures) socFeatures.ai(body, route.aiTarget); return; }
+  if (id === 'stats') {
+    var stats = el('div'); stats.id = 'energyStats'; body.appendChild(stats);
+    renderEnergyStats(stats); return;
+  }
   if (id === 'ktune') { renderKernelTune(body); return; }
   if (id === 'fsm') { renderSmartStrategy(body); return; }
   if (id === 'smart') { renderSmartSettings(body); return; }
@@ -3464,7 +3653,7 @@ function openAdv(id, replace, parent, aiTarget) {
   var label = '高级';
   for (var i = 0; i < ADV_ENTRIES.length; i++) if (ADV_ENTRIES[i].id === id) label = ADV_ENTRIES[i].label;
   sec.setAttribute('data-title', label);
-  sec.setAttribute('data-sub', id === 'aitune' ? '只调当前运行模式 · 先预览再应用' : '改动立即生效');
+  sec.setAttribute('data-sub', id === 'stats' ? '本次守护运行期间' : id === 'aitune' ? '只调当前运行模式 · 先预览再应用' : '改动立即生效');
   $$('.page').forEach(function (p) { p.classList.remove('on'); });
   sec.classList.add('on');
   var back = $('#backBtn');
@@ -3666,7 +3855,7 @@ function refreshDozeState() {
   api('ds_state').then(function (t) {
     var d = parseKV(t);
     if (route.tab !== 'apps' || appTab !== 'doze' || dsWriting) return;
-    var changed = ['enable','alive','paused','noactive','dsactive'].some(function (k) {
+    var changed = ['enable','alive','paused','noactive','dsactive','dsidle','dsalarm'].some(function (k) {
       return d[k] !== appData.doze[k];
     });
     if (changed) {
@@ -3718,6 +3907,7 @@ function pollStatus() {
     renderModeStatus();
     renderDevice();
     if (route.tab === 'monitor') renderMonitor();
+    if (route.tab === 'adv' && route.adv === 'stats' && $('#energyStats')) renderEnergyStats($('#energyStats'));
   }).catch(function () {}).then(function () { pollBusy = false; });
 }
 
@@ -3883,7 +4073,8 @@ function bindEvents() {
 
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
-    if (socFeatures && (route.tab === 'me' || route.adv === 'aitune')) socFeatures.me();
+    if (store.ready && nativeBridge) renderPolicy();
+    if (socFeatures && route.tab === 'me') socFeatures.me();
     if (socFeatures && route.adv === 'aitune') socFeatures.refreshAiMode(true);
     if (DEMO) return;
     if (uncertain) reconcileUncertain();
@@ -3955,6 +4146,7 @@ function seedDemo() {
     CPU_MIN_PCT_BIG: '0', CPU_MIN_PCT_MID2: '0', CPU_MIN_PCT_MID: '0', CPU_MIN_PCT_LITTLE: '0',
     GPU_PCT: '100', CAP_BACKEND: 'auto', CPU_FLOOR_M: '0',
     MIN_WINDOW_STEPS: '5', FSM_BOUNDS: '1', FSM_ALPHA: '0', FSM_TEMP_IN: '75',
+    FSM_BATTERY_BIAS: '0', FSM_LEARN_PROGRESS: '-1', FSM_LEARN_RATE: '80',
     FSM_TEMP_OUT: '65', FSM_PSI_MOD: '20', FSM_PSI_HI: '60', FSM_UP_S: '2',
     FSM_DOWN_S: '6', FSM_DWELL_GAME_S: '8', FSM_LEARN: '1', TH_HIGH: '72',
     TH_LOW: '60', TH_STEP: '5', PSI_ADAPT: '0',
@@ -4076,10 +4268,14 @@ function applyAiAdvice(draft, changes) {
     args = ['ai_app_apply', local.pkg, draft.mode, local.token, caps];
   } else {
     args = [draft.mode === 'cap' ? 'ai_cap_apply' : 'ai_apply'];
+    if (draft.mode === 'smart') {
+      if (!/^[a-f0-9]{64}$/.test(draft.token || '')) throw new Error('AI_STALE');
+      args.push(draft.token);
+    }
     Object.keys(changes).forEach(function (k) {
       var old = draft.baseline[k];
-      if (old != null && old !== '' && !/^\d{1,8}$/.test(old)) throw new Error('AI_STALE');
-      args.push(k + '=' + (old || '-') + ':' + changes[k]);
+      if (old != null && old !== '' && !/^\d{1,8}$/.test(old) && !(k === 'FSM_LEARN_PROGRESS' && old === '-1')) throw new Error('AI_STALE');
+      args.push(k + '=' + (old == null || old === '' ? '-' : old) + ':' + changes[k]);
     });
   }
   configAction = true;
@@ -4112,7 +4308,7 @@ function boot() {
     aiOpen: function () { return route.adv === 'aitune'; },
     aiVisible: function () { return route.adv === 'aitune' && !document.hidden; },
     localBusy: function () { return saving || configAction || !!uncertain || Object.keys(pending).length>0; },
-    openMe: function () { go('me'); }, api: api,
+    api: api,
     readConfig: function () { return refreshConf('conf_sync'); },
     apply: applyAiAdvice,
     apps: function () { return appData.all.length ? appData.all : appData.apps; }

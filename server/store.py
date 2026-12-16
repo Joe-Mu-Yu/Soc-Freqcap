@@ -102,6 +102,10 @@ class Store:
     def throttle(self, action, peer, username):
         # Atomic admission counters, not account lockouts. No per-name row on an IP/global reject.
         ip_limit, global_limit = (30, 240) if action == "login" else (5, 40)
+        if action == 'guest':
+            ip_limit, global_limit = 24, 240
+        elif action == 'guest_quota':
+            ip_limit, global_limit = 120, 2400
         limits = [("global", global_limit), ("ip:" + peer, ip_limit)]
         if action == "login":
             limits.append(("name:" + username, 8))
@@ -116,6 +120,16 @@ class Store:
                                    retry=row[0] - now)
             db.executemany("INSERT INTO throttle VALUES (?, ?, 1) ON CONFLICT(bucket) "
                            "DO UPDATE SET attempts=attempts+1", [(k, now + 600) for k, _ in buckets])
+
+    def guest(self, installation, create=False):
+        # 不保存安装随机数。专用前缀不属于可登录用户名，复用原额度和并发事务。
+        name = ':guest:' + digest('smart-v2:' + installation).hex()
+        with self.db(create) as db:
+            if create:
+                db.execute('INSERT OR IGNORE INTO accounts(username,salt,password_hash) VALUES (?,?,?)',
+                           (name, b'', b''))
+            row = db.execute('SELECT id FROM accounts WHERE username=?', (name,)).fetchone()
+            return row[0] if row else None
 
     def register(self, username, password):
         salt = secrets.token_bytes(16)

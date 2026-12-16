@@ -285,30 +285,74 @@ if [ -r "$KTUNE" ]; then
 fi
 
 BOOST=/dev/soc_freqcap/gpu_boost.saved
-if [ -r "$BOOST" ]; then
-  read -r _bn _bb _bw _ba _bx < "$BOOST"
-  _valid=0
-  case "$_bn" in
-    /sys/module/ged/parameters/boost_gpu_enable|/sys/class/kgsl/kgsl-3d0/dcvs_boost)
-      [ "$_bb:$_bw:$_ba" = '1:0:0' ] && _valid=1 ;;
-    /sys/kernel/ged/hal/custom_boost_gpu_freq)
-      # Old versions saved the GED floor; only replay their recorded change.
-      case "$_bb" in
-        ''|*[!0-9]*|????*) ;;
-        *) case "$_ba" in
-             -1) [ "$_bb" -le 255 ] && [ "$_bw" = 99 ] && _valid=1 ;;
-             ''|*[!0-9]*|????*) ;;
-             *) [ "$_bb" -le 255 ] && [ "$_bw" = 99 ] && [ "$_ba" -le 255 ] && _valid=1 ;;
-           esac ;;
-      esac ;;
+# 二进制不可用时的兜底：只处理已知 GPU 节点，逐条核对归属，不猜测原值。
+gpu_boost_value() {
+  _bv=$(cat "$1" 2>/dev/null) || return 1
+  case "$1" in
+    */custom_boost_gpu_freq)
+      printf '%s\n' "$_bv" | awk '
+        NR==1 && /^[0-9]+$/ && $1<=255 {v=$1; next}
+        NR==2 && /^pid[:=][ \t]*[0-9]+[ \t,]*comm[:=][ \t]*[^ \t,]+[ \t,]+(value|freq)[:=][ \t]*[0-9]+$/ {
+          sub(/^.*[:=][ \t]*/, ""); if ($0+0==v+0) next
+        }
+        {bad=1}
+        END {if(bad || !NR) exit 1; print v}'
+      return $? ;;
+    */dcvs_boost|*/boost_gpu_enable|*/enable_gpu_boost)
+      case "$_bv" in Y|y) _bv=1 ;; N|n) _bv=0 ;; 0|1) ;; *) return 1 ;; esac ;;
   esac
-  if [ "$_valid" = 1 ] && [ -z "$_bx" ] && _bc=$(cat "$_bn" 2>/dev/null) && [ -n "$_bc" ]; then
+  case "$_bv" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$_bv"
+}
+gpu_boost_same() {
+  [ -f "$_bn" ] && [ ! -L "$_bn" ] || return 1
+  [ -z "$_bi" ] || [ "$(stat -L -c '%d:%i' "$_bn" 2>/dev/null)" = "$_bd:$_bi" ]
+}
+restore_gpu_boost() {
+  [ -r "$BOOST" ] || return 0
+  # 拒绝截断、额外列及重复路径，不允许错误行被忽略后删除整本账。
+  [ -s "$BOOST" ] && [ -z "$(tail -c 1 "$BOOST")" ] &&
+    awk 'NF!=4 && NF!=7 {exit 1} seen[$1]++ {exit 1}' "$BOOST" || return 1
+  _pending=0
+  # 新账本末三列是设备号、节点号和异步确认期限。旧四列仍可恢复。
+  while read -r _bn _bb _bw _ba _bd _bi _bt _bx; do
+    case "$_bb:$_bw:$_ba" in *[!0-9:-]*|:*|*::*|*:) _pending=1; continue ;; esac
+    case "$_bb$_bw" in *-*) _pending=1; continue ;; esac
+    case "$_bd:$_bi:$_bt" in ::) ;; *[!0-9:]*|:*|*::*|*:|*:0:*) _pending=1; continue ;; esac
+    _valid=0
+    case "$_bn" in
+      /sys/module/ged/parameters/boost_gpu_enable|/sys/module/ged/parameters/enable_gpu_boost|/sys/class/kgsl/kgsl-3d0/dcvs_boost)
+        [ "$_bb:$_bw:$_ba" = 1:0:0 ] && _valid=1 ;;
+      /sys/class/kgsl/kgsl-3d0/min_pwrlevel|/sys/class/kgsl/kgsl-3d0/default_pwrlevel|/sys/kernel/ged/hal/custom_boost_gpu_freq)
+        if [ -z "$_bi" ] && [ "$_bn:$_bw" = /sys/kernel/ged/hal/custom_boost_gpu_freq:99 ]; then
+          [ "$_bb" -le 255 ] && [ "$_ba" -ge -1 ] && [ "$_ba" -le 255 ] && _valid=1
+        else
+          [ "$_bw" = "$_ba" ] && [ "$_bb" -lt "$_bw" ] && [ "$_bw" -le 255 ] && _valid=1
+        fi ;;
+      /sys/class/kgsl/kgsl-3d0/min_clock_mhz|/sys/kernel/gpu/gpu_min_clock|/sys/class/kgsl/kgsl-3d0/devfreq/min_freq|/sys/module/ged/parameters/gpu_bottom_freq|\
+      /sys/class/devfreq/gpufreq_core/min_freq|/sys/class/devfreq/gpufreq/min_freq|/sys/class/devfreq/mtk-mali/min_freq|\
+      /sys/class/devfreq/mali0/min_freq|/sys/class/devfreq/13000000.mali/min_freq|/sys/class/devfreq/48000000.mali/min_freq)
+        case "$_bn" in */min_clock_mhz|*/gpu_min_clock) _limit=10000 ;; */gpu_bottom_freq) _limit=10000000 ;; *) _limit=10000000000 ;; esac
+        [ "$_bw" = "$_ba" ] && [ "$_bw" -gt 0 ] && [ "$_bb" -gt "$_bw" ] && [ "$_bb" -le "$_limit" ] && _valid=1 ;;
+      /sys/class/devfreq/*/min_freq)
+        [ -n "$_bi" ] && printf '%s\n' "$_bn" | grep -Eq '^/sys/class/devfreq/([[:xdigit:]]{4,16}\.)?(mali|gpu)[0-9]?/min_freq$' &&
+          [ "$_bw" = "$_ba" ] && [ "$_bw" -gt 0 ] && [ "$_bb" -gt "$_bw" ] && [ "$_bb" -le 10000000000 ] && _valid=1 ;;
+    esac
+    if [ "$_valid" != 1 ] || [ -n "$_bx" ] || ! gpu_boost_same || ! _bc=$(gpu_boost_value "$_bn"); then _pending=1; continue; fi
+    # 守护在写后未确认就退出，先等最后一个回读窗口，不能把旧值当作已交权。
+    if [ "${_bt:-0}" != 0 ] && [ "$_bc" != "$_bw" ]; then
+      sleep 3
+      gpu_boost_same && _bc=$(gpu_boost_value "$_bn") || { _pending=1; continue; }
+    fi
     if [ "$_bc" != "$_bb" ] && { [ "$_bc" = "$_bw" ] || [ "$_bc" = "$_ba" ]; }; then
-      printf '%s\n' "$_bb" > "$_bn" 2>/dev/null &&
-        [ "$(cat "$_bn" 2>/dev/null)" = "$_bb" ] && rm -f "$BOOST"
-    else rm -f "$BOOST"; fi
-  fi
-fi
+      [ "$(gpu_boost_value "$_bn")" = "$_bc" ] && gpu_boost_same || { _pending=1; continue; }
+      printf '%s\n' "$_bb" > "$_bn" 2>/dev/null || { _pending=1; continue; }
+      gpu_boost_same && [ "$(gpu_boost_value "$_bn")" = "$_bb" ] || _pending=1
+    fi
+  done < "$BOOST"
+  [ "$_pending" = 0 ] && rm -f "$BOOST"
+}
+restore_gpu_boost
 
 # MTK GPU limit_table 快照：守护没走正常退出时先写回，再删。
 # 这是 procfs 命令节点，不在 nodes.saved 的"路径=值"账本里。
