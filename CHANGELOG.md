@@ -42,14 +42,14 @@
 - 深度睡眠恢复为 Beta5 原脚本，保留原有 Doze 时序、消息和媒体保护与唤醒统计。
 - 修复滑条容器缺失时的样式异常和弹层圆角露黑；刷模块自动安装配套 App。
 
-安装包：[模块 ZIP](releases/Soc-Freqcap_V2.5.zip) · [控制端 APK](Soc智能限频_V2.5.apk)。两者请一起更新。
+安装包：[模块 ZIP](releases/Soc-Freqcap_V2.5.zip) · [控制端 APK](https://github.com/Mess1on/Soc-Freqcap/releases/download/v2.5/Soc-Freqcap_V2.5.apk)。两者请一起更新。
 
 ## V2.5 Beta9 ｜ versionCode 25019
 
 - 日用内核调优恢复统一的 CPU 升／降频间隔预设，不依赖芯片表；SM8750/WALT 按实际节点识别。只保留「关闭／均衡／省电」，默认省电。
 - 移除底层 GPU 数值和按频率域自定义入口；保留 GPU Boost 开关。旧自定义档自动按省电使用，其他限频设置不变。
 
-安装包：[模块 ZIP](releases/Soc-Freqcap_V2.5_Beta9.zip) · [控制端 APK](Soc智能限频_V2.5_Beta9.apk)。
+安装包：[模块 ZIP](releases/Soc-Freqcap_V2.5_Beta9.zip) · [控制端 APK](https://github.com/Mess1on/Soc-Freqcap/releases/download/v2.5-beta9/Soc-Freqcap_V2.5_Beta9.apk)。
 
 - **省电不再靠压更低**：保留现有 SoC 预设和 CPU/GPU 百分比。固定封顶不再把厂商瞬时低帽写回模块目标，也不反复写相同值；非决策温度采样降为约 15 秒一次，热控和智能模式的有效采样节奏不变。
 - **前台留余量**：内核预设仅调整升降频节奏，不再写前台任务组 `uclamp.max`；智能模式看到单核持续高负载时不因整机均值低而停在空闲档。可选辅助调速器默认关闭，低载稳定才最多收一个频点（10% 以内），高载、无效样本或换前台即撤。

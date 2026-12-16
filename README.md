@@ -81,11 +81,11 @@
 
 ## 更新
 
-**V2.6 Beta3（26003）**：[模块 ZIP](releases/Soc-Freqcap_V2.6_Beta3.zip) · [控制端 APK](Soc智能限频_V2.6_Beta3.apk) · [夸克网盘](https://pan.quark.cn/s/de5805a9b272) · [Beta2 历史包](releases/Soc-Freqcap_V2.6_Beta2.zip)。
+**V2.6 Beta3（26003）**：[模块 ZIP](releases/Soc-Freqcap_V2.6_Beta3.zip) · [控制端 APK](https://github.com/Mess1on/Soc-Freqcap/releases/download/v2.6-beta3/Soc._V2.6_Beta3.apk) · [夸克网盘](https://pan.quark.cn/s/de5805a9b272) · [全部历史版本](https://github.com/Mess1on/Soc-Freqcap/releases)。
 
 GitHub 发布包已接入管理器[云更新](update.json)。没有 `updateJson` 的本地测试包需手动刷一次 GitHub 发布 ZIP；仅安装 APK 不会启用模块更新。
 
-**V2.5 历史安装包：** [夸克网盘](https://pan.quark.cn/s/e746e5bdbb76)（模块 ZIP + 控制端 APK），不是 V2.6 Beta3 升级包。更早版本见 [releases/](releases/)；正式发版流程见 [docs/cli.md](docs/cli.md) 的「版本检查」一节。
+历史版本请在 [GitHub Releases](https://github.com/Mess1on/Soc-Freqcap/releases) 按版本号下载附件。模块请选 `Soc-Freqcap` 或 `Soc` 开头的 ZIP，不要刷入 GitHub 自动生成的 Source code。发布流程见 [版本检查](docs/cli.md#版本检查)。
 
 ## 快速开始
 

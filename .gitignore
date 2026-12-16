@@ -1,6 +1,8 @@
 # 打包产物（例外：releases/ 下归档的安装包要入库，供版本回溯）
 *.zip
 !releases/*.zip
+# 独立安装包只上传到 GitHub Releases，避免源码根目录堆积版本副本。
+/*.apk
 build/
 out/
 
