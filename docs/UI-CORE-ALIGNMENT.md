@@ -87,7 +87,9 @@ FSM_SKIN_HI/LO / FSM_ADPF_HI / FSM_HR_SOFT / FSM_HR_HARD
 | 学习关闭时的固定偏向 | `FSM_ALPHA` |
 | 低温性能 | `COOL_PERF` |
 | 充电时也省电 | `CHARGE_SAVER` |
-| 学习强度 | `FSM_LEARN_RATE` |
+| 省电倾向偏移 | `FSM_BATTERY_BIAS` |
+| 学习进度（-1 自动） | `FSM_LEARN_PROGRESS` |
+| 学习速度（0 暂停） | `FSM_LEARN_RATE` |
 | 高耗电判定 | `DRAIN_HIGH` |
 | 开始降温温度 | `TH_HIGH` |
 | 热保护温度 | `TH_PROTECT` |

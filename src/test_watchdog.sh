@@ -109,6 +109,17 @@ sed -i 's/^QUIET_NIGHT=1$/QUIET_NIGHT=0/' "$DATA/socfreq.conf"
 if stale; then ok "关闭夜间静默后 400 秒心跳恢复过期" 1 1
 else ok "关闭夜间静默后 400 秒心跳恢复过期" 0 1; fi
 
+# 休眠不推进 CLOCK_MONOTONIC；同一份过期 mtime 要区分休眠和真正卡死。
+DAEMON=mock_mono
+mock_mono() { [ "$1" = monotonic ] && echo "$mono"; }
+alive() { return 0; }
+echo 500 > "$HB"
+touch -t 200001010000 "$HB"
+mono=530
+if stale; then ok "深睡不误杀" 1 0; else ok "深睡不误杀" 0 0; fi
+mono=1000
+if stale; then ok "清醒时心跳卡死仍重启" 1 1; else ok "清醒时心跳卡死仍重启" 0 1; fi
+
 echo
 if [ "$fail" -eq 0 ]; then echo "全部通过 ($pass)"; else echo "$fail 项失败 / $pass 项通过"; fi
 exit "$fail"

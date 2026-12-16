@@ -42,25 +42,26 @@ static int kt_allowed_gov(const char *name) {
   return !strcmp(name, "walt") || !strcmp(name, "schedutil") || !strcmp(name, "sugov_ext");
 }
 
-/* 明确的省电/均衡预设（不依赖当前值）：
-   均衡 500µs 全档；省电 超大 1000 / 大 1250 / 中 1500 / 小 1500；降频一律 0。 */
-static long ktune_preset_rate(int style, int tier, int param, long current) {
-  if (style != 1 && style != 2) return current;
-  if (param == KT_HS) return style == 2 ? 90 : 95;
-  if (param == KT_DOWN) return 0;
-  if (style == 1) return 500;
-  static const long sav_up[4] = {1000, 1250, 1500, 1500};  /* big/mid2/mid/little */
-  return sav_up[tier & 3];
+/* 看实际调速器而非品牌。保留厂商的降频节奏和 hispeed，避免用统一数值
+   改写不同 ROM。WALT 低簇承担日常吞吐，不让它比超大核更晚响应。 */
+static long ktune_preset_rate(const char *gov, int style, int tier, int param, long current) {
+  if ((style != 1 && style != 2) || param != KT_UP) return current;
+  if (!strcmp(gov, "walt")) {
+    if (style == 1) return 500;
+    return tier == 3 ? 750 : 1000;
+  }
+  if (!strcmp(gov, "sugov_ext")) return style == 2 ? 1000 : 500;
+  /* schedutil 的限速实现差异很大，仅响应显式自定义。 */
+  return current;
 }
 
-static long ktune_requested(int style, int tier, int rank, int param, long current) {
+static long ktune_requested(const char *gov, int style, int tier, int rank, int param, long current) {
   if (!style) return current;
-  if (param == KT_HS && cfg.kt_hispeed >= 0) return cfg.kt_hispeed;
-  if (style == 3 && param != KT_HS) {
-    int value = param == KT_UP ? cfg.kt_up[rank] : cfg.kt_dn[rank];
+  if (style == 3) {
+    int value = param == KT_HS ? cfg.kt_hispeed : param == KT_UP ? cfg.kt_up[rank] : cfg.kt_dn[rank];
     if (value >= 0) return value;
   }
-  return ktune_preset_rate(style == 3 ? 1 : style, tier, param, current);
+  return ktune_preset_rate(gov, style == 3 ? 1 : style, tier, param, current);
 }
 
 static int kt_find_param(const char *root, const struct policy *p, const char *gov,
@@ -77,20 +78,27 @@ static int kt_find_param(const char *root, const struct policy *p, const char *g
   return 1;
 }
 
+/* 无匹配记录时只能得到现场值；它不是已验证的厂家默认值。 */
 static long kt_original(const char *journal, const char *path, long live) {
   FILE *f = journal ? fopen(journal, "r") : NULL;
   if (!f) return live;
   char line[400], node[KT_PATH_LEN];
   long before, want;
   while (fgets(line, sizeof line, f)) {
-    if (sscanf(line, "%319s %ld %ld", node, &before, &want) == 3 &&
-        want == live && before >= 0 && !strcmp(node, path)) {
+    int end = 0;
+    if (sscanf(line, "%319s %ld %ld%n", node, &before, &want, &end) == 3 &&
+        line[end] == '\n' && want == live && before >= 0 && !strcmp(node, path)) {
       live = before;
       break;
     }
   }
   fclose(f);
   return live;
+}
+
+/* 账本只记录发生变化的节点；只有目标仍与实测一致，base 才会不同于 live。 */
+static const char *kt_base_source(const struct kt_node *node) {
+  return node->base != node->live ? "journal" : "live";
 }
 
 static void kt_build_plan(struct kt_plan *plan, const struct policy *pol, int n,
@@ -136,7 +144,7 @@ static void kt_build_plan(struct kt_plan *plan, const struct policy *pol, int n,
       }
       row->node[k] = j;
       node->global |= global;
-      long want = ktune_requested(style, tier, rank, k, node->base);
+      long want = ktune_requested(row->gov, style, tier, rank, k, node->base);
       if (!node->refs) node->want = want;
       else if (node->param != k) node->conflict = 1;
       else if ((k == KT_UP || k == KT_HS) && want < node->want) node->want = want;

@@ -5,13 +5,13 @@
 **按百分比给 CPU / GPU 封顶，进游戏自动交还系统**
 
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-V2.6%20Beta1-2f6bff.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-V2.6%20Beta3-2f6bff.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%C2%B7%20arm64--v8a-3ddc84.svg)](#安装)
 [![Root](https://img.shields.io/badge/Root-KernelSU%20%7C%20Magisk%20%7C%20APatch-orange.svg)](#安装)
 
 适用于 KernelSU / Magisk / APatch 的调频模块，附带深度睡眠与独立 Android 控制端。
 
-版本：V2.6 Beta1（本地测试）
+版本：V2.6 Beta3（26003）｜[夸克网盘](https://pan.quark.cn/s/de5805a9b272) · [GitHub 下载](releases/Soc-Freqcap_V2.6_Beta3.zip)
 
 作者：梦笙Mess1on & Ktwo　·　[文档](#文档)　·　[配置](#配置)　·　[许可](#许可)
 
@@ -81,9 +81,11 @@
 
 ## 更新
 
-**V2.6 Beta1（26001）仅供本地测试。** 本版没有 `updateJson`，不会通过管理器查询在线更新。[update.json](update.json) 仅记录本地版本，不是稳定版更新清单，也不提供下载地址。待同版本 ZIP 和 APK 验证后，从管理器「从本地安装」选择该 ZIP。
+**V2.6 Beta3（26003）**：[模块 ZIP](releases/Soc-Freqcap_V2.6_Beta3.zip) · [控制端 APK](Soc智能限频_V2.6_Beta3.apk) · [夸克网盘](https://pan.quark.cn/s/de5805a9b272) · [Beta2 历史包](releases/Soc-Freqcap_V2.6_Beta2.zip)。
 
-**V2.5 历史安装包：** [夸克网盘](https://pan.quark.cn/s/e746e5bdbb76)（模块 ZIP + 控制端 APK），不是 V2.6 Beta1 升级包。更早版本见 [releases/](releases/)；正式发版流程见 [docs/cli.md](docs/cli.md) 的「版本检查」一节。
+GitHub 发布包已接入管理器[云更新](update.json)。没有 `updateJson` 的本地测试包需手动刷一次 GitHub 发布 ZIP；仅安装 APK 不会启用模块更新。
+
+**V2.5 历史安装包：** [夸克网盘](https://pan.quark.cn/s/e746e5bdbb76)（模块 ZIP + 控制端 APK），不是 V2.6 Beta3 升级包。更早版本见 [releases/](releases/)；正式发版流程见 [docs/cli.md](docs/cli.md) 的「版本检查」一节。
 
 ## 快速开始
 
@@ -97,6 +99,12 @@ $D/socfreqd cores                     # 各簇当前频点与封顶
 - **App**：打开独立控制台，查看「常态限频中」「游戏中 · 已解锁」等状态。
 - **日志**：`/data/adb/soc_freqcap/socfreqd.log`；深睡日志在同目录 `dsleep.log`。
 - **暂停**：App 内暂停会让守护停止并还原节点；打开 App 不会自动解除暂停、安全模式或停用状态。
+
+### App 需要保活吗？
+
+- **未开启无障碍**：等待配置保存成功后，可以划掉最近任务卡片。限频和游戏识别由独立守护 `socfreqd` 执行，App 不需要自启动或常驻。划掉卡片与在面板中点击「暂停」不同。
+- **开启「Soc智能限频 · 游戏识别」**：需要保持系统无障碍服务连接，不需要一直打开面板。面板会自动隐藏最近任务卡片，桌面图标保留。关闭服务后重新打开面板即可恢复卡片。
+- 隐藏卡片只防误划，不能保证系统不回收进程。若首页「前台来源」显示已授权但长期未连接，请检查系统无障碍、自启动和后台省电限制。服务断开时守护仍可通过 top-app、窗口和输入焦点识别。
 
 ## 配置
 

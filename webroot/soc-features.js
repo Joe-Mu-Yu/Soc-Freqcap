@@ -2,19 +2,18 @@
 (function (global) {
   'use strict';
   const errors = {
-    UNAUTHORIZED: '请先在「我的」登录。', SESSION_EXPIRED: '登录已过期，请重新登录。',
-    INVALID_CREDENTIALS: '账号或密码不正确。', INVALID_CREDENTIAL_FORMAT: '请检查账号和密码格式。',
-    USERNAME_TAKEN: '账号不可用，请换一个账号名。', ACCOUNT_EXISTS: '账号不可用，请换一个账号名。',
-    RATE_LIMITED: '尝试次数过多，请稍后再试。', AUTH_BUSY: '登录服务正忙，请稍后再试。',
+    UNAUTHORIZED: '免登录接口暂不可用，请稍后刷新。',
+    RATE_LIMITED: '尝试次数过多，请稍后再试。',
     CLIENT_BUSY: '还有操作在处理，请稍等。', SERVER_BUSY: '服务繁忙，请稍候重试。',
     NETWORK_ERROR: '网络暂不可用。可重试同一请求，不会重复扣次数。',
     SERVICE_UNAVAILABLE: '无法连接云端服务，请稍后重试。', AI_NOT_CONFIGURED: '云端暂未启用 AI。',
     BACKEND_NOT_CONFIGURED: '当前构建没有配置 SOC 云端地址。',
     AI_UNAVAILABLE: '云端 AI 暂不可用，本次不扣次数。', AI_BUSY: 'AI 正在处理其他请求，请稍后。',
-    AUTH_RATE_LIMITED: '登录操作过于频繁，请稍后重试。', AI_RATE_LIMITED: '请求太频繁，请稍后重试。',
-    AI_INVALID_RESPONSE: 'AI 返回的建议未通过校验，本次不扣次数。',
+    AUTH_RATE_LIMITED: '请求太频繁，请稍后重试。', AI_RATE_LIMITED: '请求太频繁，请稍后重试。',
+    AI_INVALID_RESPONSE: '云端没有返回可安全应用的改动，未扣次数。请刷新配置，换一个具体目标再试。',
     AI_UPSTREAM_FAILED: '上游 AI 请求未成功，本次不扣个人次数。',
     INVALID_TUNE_REQUEST: '设备或应用的数据不完整，没有发起 AI 调节。',
+    GUEST_UNAVAILABLE: '云端暂未开放免登录调节。仍可使用本机问答。',
     INVALID_TUNING_GOAL: '提示词格式不支持或超长，本次没有请求 AI。',
     CONTEXT_TOO_LARGE: '设备数据与提示词合计过长，请缩短提示词后再试。',
     APP_TUNING_PROTECTED: '目标应用受本机豁免规则保护。',
@@ -26,7 +25,7 @@
     AI_DAILY_BUDGET: '全站今日 100 万 Token 已用完或已预留，北京时间 00:00 重置。',
     QUOTA_RESERVED: '剩余次数正在处理，请稍后。', AI_PENDING: '上一次申请还在处理中，稍后可继续重试。',
     REQUEST_IN_PROGRESS: '上一次申请还在处理中，稍后可继续重试。', REQUEST_ID_CONFLICT: '请求已改变，请重新生成。',
-    SESSION_STORAGE: '无法安全保存登录状态，请重试。', BAD_RESPONSE: '服务返回的数据有误，请稍后再试。'
+    BAD_RESPONSE: '服务返回的数据有误，请稍后再试。'
   };
   const retryable = /^(NETWORK_ERROR|SERVICE_UNAVAILABLE|CLIENT_BUSY|SERVER_BUSY|STORAGE_UNAVAILABLE|AI_(BUSY|PENDING|UPSTREAM_FAILED|RATE_LIMITED)|REQUEST_IN_PROGRESS|RESERVATION_EXPIRED|QUOTA_RESERVED)$/;
   function node(tag, cls, text) {
@@ -87,8 +86,8 @@
     const native = global.SOC_APP_NATIVE || {};
     const available = typeof native.cloudAsync === 'function';
     const canProbe = typeof native.fpsAsync === 'function';
-    const cloud = (op, body) => bridgeCall('cloudAsync', [op, JSON.stringify(body || {})], op === 'tune' ? 51000 : 20000);
-    const account = {user:null, quota:null, busy:false, verified:false};
+    const cloud = (op, body) => bridgeCall('cloudAsync', [op, JSON.stringify(body || {})], op === 'guestTune' ? 51000 : 20000);
+    let quota=null, loading=false, quotaError='', revision=0;
     const frame = {busy:false, result:null, message:'', bad:false};
     const me = document.getElementById('sfAccount');
     const refs = {};
@@ -96,73 +95,40 @@
     function syncAI() { if (aiPanel) aiPanel.sync(); }
     function aiBusy() { return Boolean(aiPanel && aiPanel.busy()); }
 
-    function updateIdentity(r) {
-      if (r.ok && r.user) {
-        account.user = r.user; account.quota = r.quota; account.verified = true;
-      } else if (r.error === 'UNAUTHORIZED' || r.error === 'SESSION_EXPIRED') {
-        account.user = account.quota = null; account.verified = true;
-      } else if (!r.ok) { account.verified = false; }
+    function currentQuota() {
+      const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+      return quota?.day===today ? quota : null;
     }
     function quotaText() {
-      if (!account.user || !account.quota) return '';
-      const q = account.quota;
-      return q.day + ' · 还可用 ' + q.remaining + ' / ' + q.limit + ' 次（北京时间 00:00 重置）';
+      const q=currentQuota();
+      if (!q) return '免登录 · '+(loading?'正在查询额度…':quotaError || '额度待云端确认');
+      return '今日剩余 '+q.remaining+' / '+q.limit+' 次 · 免登录 · 北京时间 00:00 重置';
     }
     function syncMe() {
-      if (!refs.auth) return;
-      refs.auth.hidden = Boolean(account.user) || !available;
-      refs.logged.hidden = !account.user || !available;
-      refs.label.textContent = account.user ? '已登录 · ' + account.user.username : '登录后可在「功能 → AI 调节」使用云端模型。';
-      refs.quota.textContent = quotaText();
-      refs.summary.hidden = !available;
-      [refs.username, refs.password, refs.sign, refs.register, refs.logout, refs.refresh].forEach(n => n.disabled = account.busy || aiBusy());
+      if (!refs.quota) return;
+      refs.quota.textContent=quotaText();
+      refs.refresh.disabled=loading || aiBusy();
     }
-    async function identity(op, body, quiet) {
-      if (!available || account.busy || aiBusy()) return;
-      account.busy = true;
-      syncMe(); syncAI();
-      if (!quiet) note(refs.note, '正在连接…');
+    async function refreshQuota() {
+      if (!available || loading || aiBusy() || document.hidden) return;
+      const at=revision;
+      loading=true; syncMe(); syncAI();
       try {
-        const r = await cloud(op, body);
-        if (op === 'logout' && r.ok) {
-          account.user = account.quota = null; account.verified = true;
-            note(refs.note, '已退出账号。');
-        } else {
-          if (r.ok || op === 'me' || r.error === 'UNAUTHORIZED') updateIdentity(r);
-          note(refs.note, r.ok ? '' : (quiet && r.error === 'UNAUTHORIZED' ? '' : tidyError(r)), !r.ok);
-        }
-      } finally { account.busy = false; syncMe(); syncAI(); }
+        const r=await cloud('guestQuota');
+        // 慢查询不能把刚扣减的额度覆盖回去。
+        if (at!==revision) return;
+        if (r.ok && r.quota) {quota=r.quota;quotaError='';}
+        else quotaError=tidyError(r);
+      } catch (_) {quotaError='额度查询失败，请稍后刷新。';}
+      finally {loading=false;syncMe();syncAI();}
     }
     function mountMe() {
-      if (!me) return;
-      const label = node('h3', null, '账号');
-      const summary = node('p');
-      const detail = node('p', null, '当前环境没有原生账号接口，请用 Soc 智能限频 App。');
-      detail.hidden = available;
-      const auth = node('form', 'sf-form'); auth.hidden = true;
-      const username = node('input'); username.autocomplete = 'username'; username.spellcheck = false;
-      username.autocapitalize = 'none'; username.required = true; username.minLength = 3; username.maxLength = 32;
-      username.pattern = '[A-Za-z0-9_][A-Za-z0-9_.\\-]{2,31}';
-      const password = node('input'); password.type = 'password'; password.autocomplete = 'current-password';
-      password.required = true; password.minLength = 12; password.maxLength = 128;
-      const sign = button('登录', true), register = button('注册'); sign.type = 'submit';
-      const actions = node('div', 'sf-actions'); actions.append(sign, register);
-      auth.append(field('账号名（3–32 位字母、数字及 . _ -）', username), field('密码（至少 12 个字符）', password), actions);
-      const logged = node('div', 'sf-actions'); logged.hidden = true;
-      const logout = button('退出登录'), refresh = button('刷新额度'), q = node('p');
-      logged.append(refresh, logout);
-      auth.addEventListener('submit', e => { e.preventDefault(); send('login'); });
-      register.addEventListener('click', () => send('register'));
-      logout.addEventListener('click', () => identity('logout'));
-      refresh.addEventListener('click', () => identity('me'));
-      function send(op) {
-        if (!auth.reportValidity()) return;
-        const body = {username:username.value.trim(), password:password.value};
-        password.value = '';
-        identity(op, body);
-      }
-      Object.assign(refs, {label:summary, summary, quota:q, auth, logged, username, password, sign, register, logout, refresh, note:statusLine()});
-      me.append(label, detail, summary, q, auth, logged, refs.note);
+      if (!me || !available) return;
+      refs.quota=statusLine();
+      refs.refresh=button('刷新额度');
+      refs.refresh.onclick=refreshQuota;
+      me.append(node('h3',null,'AI 调节额度'),refs.quota,
+        node('p',null,'智能、固定限频和单应用共用本机额度。按随机安装标识计次，不需要账号。'),refs.refresh);
       syncMe();
     }
     function syncFrame() {
@@ -223,22 +189,20 @@
     mountMe();
     if (available && global.SocAiPanel && global.SocContext && global.SocAiPrompts) {
       aiPanel=global.SocAiPanel.mount({ ...adapter, workload:pkg=>bridgeCall('workloadAsync',[pkg],22500) }, {
-        user:()=>account.user && account.user.username, quota:quotaText, busy:()=>account.busy,
-        exhausted:()=>Boolean(account.quota && account.quota.remaining===0 &&
-          account.quota.day===new Date(Date.now()+8*3600000).toISOString().slice(0,10)),
+        quota:quotaText, busy:()=>false, guestQuota:refreshQuota,
+        exhausted:()=>currentQuota()?.remaining===0,
         frame:()=>frame.result, requestId, error:tidyError, retryable:code=>retryable.test(code), update:syncMe,
         async tune(payload) {
-          const r=await cloud('tune',payload);
-          if (r.quota) account.quota=r.quota;
-          if (!r.ok && (r.error==='UNAUTHORIZED'||r.error==='SESSION_EXPIRED')) updateIdentity(r);
+          const r=await cloud('guestTune',payload);
+          if (r.quota) {revision++;quota=r.quota;quotaError='';}
           syncMe(); return r;
         }
       });
     }
     return {
-      me: () => { if (me) identity('me', undefined, true); },
+      me: refreshQuota,
       ai: (parent,target) => {
-        if (aiPanel) { aiPanel.show(parent,target); if (me) identity('me',undefined,true); }
+        if (aiPanel) aiPanel.show(parent,target);
         else parent.append(node('p','seghint','请在最新版 App 中使用 AI 调节。'));
       }, frame: frameMount,
       refreshAiMode: force => { if (aiPanel) aiPanel.refreshMode(force); },

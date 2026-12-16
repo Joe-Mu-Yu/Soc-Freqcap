@@ -345,10 +345,9 @@ class MainActivity : ComponentActivity() {
         b.append("当前：").append(if (on) "已开启" else "未开启").append('\n')
         if (on) b.append("最近识别到：").append(if (last.isEmpty()) "（还没切换过窗口）" else last).append('\n')
         b.append('\n')
-            .append("部分系统上，守护自己取到的前台包名是错的（例如一直报 com.android.incallui），")
-            .append("结果游戏里也照常限频。开启后由系统把「当前窗口属于哪个应用」告诉本应用，")
-            .append("再交给守护判断，不依赖 dumpsys。\n\n")
-            .append("只读包名，不读屏幕内容、文字或任何个人信息。")
+            .append("配置保存后由独立守护执行。不开无障碍时可以直接划掉后台卡片，不需要 App 保活。\n\n")
+            .append("开启后会自动隐藏最近任务卡片，点桌面图标可重新打开。请允许 App 在后台运行；若服务常断开，再检查自启动和省电限制。\n\n")
+            .append("无障碍只用窗口包名、焦点和范围辅助识别，不读取屏幕文字。服务断开时守护仍会自行检测。")
         ui = ui.copy(
             dialog = DialogSpec(
                 "游戏识别", b.toString(),
@@ -369,6 +368,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /* ── 生命周期 ─────────────────────────────────────────── */
+
+    override fun onResume() {
+        super.onResume()
+        // 首次打开、从系统设置返回或复用已有任务时，按实际授权同步卡片。
+        GameWatchService.syncPanelRecents(this)
+    }
 
     private fun closeOrNavigateBack() {
         when {

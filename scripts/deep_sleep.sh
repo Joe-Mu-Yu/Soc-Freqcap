@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # 深度睡眠守护：熄屏且未充电满 20 秒后，按 Doze 收口：
 # 熄屏满 60 秒 force-idle，并临时放行 push/短信/媒体；
-# 之后按 1/5/30/60 分钟复查，掉出 IDLE 就重新压回去（拦截所有退出，恒开）。
+# 之后按 1/5/30/60 分钟复查，只有闹钟守卫放行才重新收口。
 # 亮屏或插电立即撤白名单并退出 Doze。
 # 不再冻结任何进程（墓碑功能已移除）；旧版本留下的冻结只在启动/退出时按账本解开。
 # 所有系统改动先写存档/账本，退出、启动、卸载都逐项逆操作。
@@ -15,6 +15,7 @@ DS_SNAP=$CONF_DIR/ds_snap.conf
 DS_STATS=$CONF_DIR/ds_stats.conf
 DS_WAKES=$CONF_DIR/ds_wakes.conf
 STATE_FILE=$CONF_DIR/ds_state
+DS_IDLE_FILE=$CONF_DIR/run/ds_idle
 # 主守护发布的状态（前台是谁、命中的游戏是谁）。只读不改。
 DS_STATUS=${DS_STATUS:-$CONF_DIR/run/status}
 LOG=$CONF_DIR/dsleep.log
@@ -31,7 +32,7 @@ POLL_INTERVAL=10
 # 300 秒是为了待机：整夜每 2 分钟醒一次纯属白耗，5 分钟足够。
 DS_ACTIVE_TICK=300
 DS_ACTIVE_FALLBACK=30
-# Doze 时序：熄屏满 60 秒收口，之后按 1/5/30/60 分钟复查，掉出即重收口。
+# Doze 时序：熄屏满 60 秒尝试收口，之后按 1/5/30/60 分钟复查，不干扰系统维护。
 # 3 分钟内分批冻结，之后不再新增，减少冻结组里 D 状态进程把整组卡住的机会。
 # 冻结（墓碑）已从深睡里移除：本模块不再冻结任何进程，只保留 Doze。
 # 这里保留一个恒为 0 的开关，是为了让下面"解冻清理"的代码还能跑 ，
@@ -44,7 +45,7 @@ DS_FREEZE_WINDOW=180
 DS_FREEZE_RESCAN=60
 # Doze 时序（对齐 AOSP DeepDoze）：
 #   息屏满 DS_DOZE_AT 秒 → force-idle；
-#   之后按 DS_DOZE_CHECK_MIN 里的分钟数复查，掉出 IDLE 就立刻重新收口，
+#   之后按 DS_DOZE_CHECK_MIN 里的分钟数复查，允许时才重新收口，
 #   走完最后一项以后每 60 分钟一次。时间单位：延迟是秒，复查是分钟。
 DS_DOZE_AT=60
 DS_DOZE_CHECK_MIN="1 5 30 60"
@@ -65,14 +66,12 @@ DS_OPS_LEDGER=$CONF_DIR/run/ops.saved
 # 白名单应用的 appops 账本：格式 pkg|op|old。
 DS_APP_OPS_LEDGER=$CONF_DIR/run/ds_appops.saved
 DS_LOCK_DIR=$CONF_DIR/run/dsleep.lock.d
-# 只有维护轮才读 dumpsys（一次就是一次 system_server 往返）。计数器是累计量，
-# 隔多久读都不丢增量：唤醒榜 15 分钟、媒体 5 分钟足够，退出时还会结算一次。
+# 唤醒统计 15 分钟、媒体名单 5 分钟维护一次；发布信号另需当轮媒体状态。
 WAKE_SAMPLE_INTERVAL=${DS_WAKE_INTERVAL:-900}
 MEDIA_CHECK_INTERVAL=${DS_MEDIA_INTERVAL:-300}
 # 深睡期间每 5 分钟确认一次白名单还在：ColorOS 等 ROM 可能清掉系统白名单。
 WHITE_RECHECK_INTERVAL=300
-# 闹钟守卫：时钟类应用有这么多秒内要响的闹钟时，不进入深睡（已经在里面就退出）。
-# 只让路闹钟前半小时，不是"有闹钟就永不深睡"。
+# 闹钟前半小时不进入；更远的提醒也不强制 Doze：普通 sleep 不能唤醒挂起的手机。
 ALARM_GUARD_SEC=1800
 MAX_WHITE=167
 MAX_WAKE_APPS=63
@@ -87,6 +86,10 @@ ds_white_seen=""
 ds_alarm_checked=0
 ds_alarm_logged=0
 ds_alarm_wait=0
+ds_alarm_reason=""
+ds_alarm_status=unknown
+ds_idle=0
+ds_unforce_pending=0
 ds_game_checked=0
 ds_was_charging=0
 ds_state_last=""
@@ -174,38 +177,49 @@ atomic_write() {
 #   - 节点说亮：直接信，不跑 dumpsys；
 #   - 节点说灭：最多每 60 秒让 dumpsys 复核一次，防个别 ROM 亮度节点假归零；
 #   - 节点连续 3 次和系统对不上：停用它，之后都问系统。
-# 节点读不到时才每轮都问系统（带 timeout，读不到就按熄屏处理，和旧版一致）。
+# 节点读不到时改问系统。无法确认熄屏时和亮屏一样让路。
 DS_BL=${DS_BL:-/sys/class/backlight}
 DS_FB_BLANK=${DS_FB_BLANK:-/sys/class/graphics/fb0/blank}
 
 ds_screen_node() {
-    local b v
+    local b v off=""
     if [ -r "$DS_FB_BLANK" ]; then
         v="$(cat "$DS_FB_BLANK" 2>/dev/null)"
-        case "$v" in
-            ''|*[!0-9]*) ;;
-            *) if [ "$v" -eq 0 ]; then echo on; else echo off; fi; return 0 ;;
-        esac
+        case "$v" in 0) echo on; return ;; 1|2|3|4) off=off ;; esac
     fi
     for b in "$DS_BL"/*/brightness; do
         [ -r "$b" ] || continue
         v="$(cat "$b" 2>/dev/null)"
         case "$v" in ''|*[!0-9]*) continue ;; esac
-        if [ "$v" -gt 0 ]; then echo on; else echo off; fi
-        return 0
+        if [ "$v" -gt 0 ]; then echo on; return; fi
+        off=off
     done
-    echo ""
+    echo "$off"
+}
+
+# 大型系统快照直接走管道，避免外置 printf 的参数长度限制；末行校验命令退出码。
+ds_probe_stream() {
+    timeout 2 "$@" 2>/dev/null
+    printf '\n__ds_probe_rc=%s\n' "$?"
 }
 
 # 系统口径：0=亮，1=灭，2=读不到。timeout 必须有，dumpsys 卡住不能带走整轮。
 ds_dumpsys_awake() {
-    local w
-    w="$(timeout 2 dumpsys power 2>/dev/null \
-         | grep -m1 -o 'mWakefulness=[A-Za-z]*' | cut -d= -f2)"
-    case "$w" in
-        Awake)         return 0 ;;
-        Asleep|Dozing) return 1 ;;
-    esac
+    local src w
+    for src in power display; do
+        w=$(ds_probe_stream dumpsys "$src" | LC_ALL=C awk '
+            { s=tolower($0); gsub(/[ \t\r]/,"",s) }
+            /Permission Denial|SecurityException|DUMP TIMEOUT/ { bad=1 }
+            s ~ /^(mwakefulness|minteractive|mscreenon|mscreenstate|displaypower:state)[:=]/ {
+                wake=(s ~ /^mwakefulness[:=]/)
+                sub(/^[^=]+=/,"",s); sub(/^[^:]+:/,"",s); sub(/[,;].*/,"",s)
+                if (s ~ /^(awake|dreaming|on|on_suspend|true)$/ || (wake && s ~ /^[12]$/)) lit=1
+                else if (s ~ /^(asleep|dozing|off|doze|doze_suspend|false)$/ || (wake && s ~ /^[03]$/)) dark=1
+                else bad=1
+            }
+            END { if ($0!="__ds_probe_rc=0") exit 1; if (lit) print "on"; else if (bad) print "unknown"; else if (dark) print "off" }') || continue
+        case "$w" in on) return 0 ;; off) return 1 ;; unknown) return 2 ;; esac
+    done
     return 2
 }
 
@@ -219,10 +233,13 @@ ds_screen_on() {
                 t=$(now)
                 # 刚对不上过：先按亮屏放过一分钟，别在两次复核之间反复进出深睡
                 [ "$t" -lt "$ds_scr_hold" ] && return 0
-                [ $((t - ds_scr_checked)) -lt 60 ] && return 1
+                # 收口和已强制期间不复用上一次的熄屏判断。
+                [ "${1:-}" != verify ] && [ $((t - ds_scr_checked)) -lt 60 ] && return 1
                 ds_scr_checked=$t
                 ds_dumpsys_awake
-                if [ $? -eq 0 ]; then
+                case $? in
+                  2) ds_scr_checked=0; return 0 ;;
+                  0)
                     ds_scr_bad=$((ds_scr_bad + 1))
                     if [ "$ds_scr_bad" -ge 3 ]; then
                         ds_scr_ok=0
@@ -230,14 +247,15 @@ ds_screen_on() {
                     fi
                     ds_scr_hold=$((t + 60))
                     return 0
-                fi
+                    ;;
+                esac
                 ds_scr_bad=0
                 return 1
                 ;;
         esac
     fi
     ds_dumpsys_awake
-    case $? in 0) return 0 ;; *) return 1 ;; esac
+    case $? in 1) return 1 ;; *) return 0 ;; esac
 }
 
 # 扫描所有电源节点：type 非 Battery 且 online=1 即充电中。
@@ -246,21 +264,47 @@ ds_screen_on() {
 # DS_POWER_DIR 只给台架替换路径用；线上就是 /sys/class/power_supply。
 DS_POWER_DIR=${DS_POWER_DIR:-/sys/class/power_supply}
 ds_charging() {
-    local d t o s
+    local d t o s unplugged=0 src result
     for d in "$DS_POWER_DIR"/*; do
-        [ -r "$d/online" ] || continue
+        [ -r "$d/online" ] || [ -r "$d/status" ] || continue
         t="$(cat "$d/type" 2>/dev/null)"
-        [ "$t" = "Battery" ] && continue
-        o="$(cat "$d/online" 2>/dev/null)"
-        [ "$o" = "1" ] && return 0
+        if [ -r "$d/online" ] && [ "$t" != Battery ]; then
+            o="$(cat "$d/online" 2>/dev/null)"
+            [ "$o" = 1 ] && return 0
+        fi
+        [ -r "$d/status" ] || continue
+        s="$(tr -d '\r\n' < "$d/status" 2>/dev/null)"
+        case "$s" in
+            Charging|Full|charging|full|Not\ charging|Not\ Charging) return 0 ;;
+            Discharging|discharging)
+                case "$t:${d##*/}" in Battery:*|*:battery|*:Battery) unplugged=1 ;; esac ;;
+        esac
     done
-    s=""
-    [ -r "$DS_POWER_DIR/battery/status" ] \
-        && s="$(tr -d '\r\n' < "$DS_POWER_DIR/battery/status" 2>/dev/null)"
-    case "$s" in
-        Charging|Full|charging|full) return 0 ;;
-    esac
-    return 1
+    [ "$unplugged" = 1 ] && return 1
+    # 没有可用的电池节点时，先查电池服务，再查电源服务。未知也要暂停。
+    for src in battery power; do
+        result=$(ds_probe_stream dumpsys "$src" | LC_ALL=C awk '
+            { s=tolower($0); gsub(/[ \t\r]/,"",s) }
+            /Permission Denial|SecurityException|DUMP TIMEOUT/ { bad=1 }
+            s ~ /^(acpowered|usbpowered|wirelesspowered|dockpowered|mispowered|mplugtype)[:=]/ {
+                key=s; sub(/[:=].*/,"",key); sub(/^[^:=]+[:=]/,"",s)
+                if (s ~ /^(true|[1-9][0-9]*)$/) plugged=1
+                else if (s ~ /^(false|0)$/) {
+                    if (key=="mispowered" || key=="mplugtype") off=1
+                    else unplugged[key]=1
+                }
+                else bad=1
+            }
+            s ~ /^status[:=](2|4|5|charging|full|notcharging)$/ { plugged=1 }
+            s ~ /^status[:=](3|discharging)$/ { off=1 }
+            END {
+                if ($0!="__ds_probe_rc=0") exit 1
+                if (plugged) print "on"
+                else if (!bad && (off || (unplugged["acpowered"] && unplugged["usbpowered"] && unplugged["wirelesspowered"]))) print "off"
+            }') || continue
+        case "$result" in on) return 0 ;; off) return 1 ;; esac
+    done
+    return 2
 }
 
 # 默认短信应用：Doze 只会把它的 SMS 广播压到出 Doze 才发，用户看到的就是
@@ -282,23 +326,184 @@ ds_sms_pkg() {
     return 1
 }
 
-# 闹钟守卫：时钟/日历/待办类应用有 ALARM_GUARD_SEC 内要响的闹钟时，不进入深睡。
-# 按 Alarm{} 行里的包名/组件关键字识别，取 origWhen；只让路临近的一次。
-ds_alarm_soon() {
-    local nows
-    nows=$(now)
-    timeout 3 dumpsys alarm 2>/dev/null | awk -v now="$nows" -v win="$ALARM_GUARD_SEC" '
-        /Alarm\{/ {
-            if (tolower($0) !~ /alarmclock|deskclock|calendar|reminder|todo|task/) next
-            if (!match($0, /origWhen[ =][0-9]+/)) next
-            s = substr($0, RSTART, RLENGTH)
-            sub(/^origWhen[ =]/, "", s)
-            t = s + 0
-            # 有的 ROM 打毫秒、有的打秒
-            if (t > 100000000000) t = t / 1000
-            if (t > now && t - now <= win) { f = 1; exit }
+# 墙钟既要像秒级时间戳，也要给 mksh 的 32 位运算留足余量。异常时不碰强制空闲。
+ds_clock_valid() {
+    case "$1" in *[!0-9]*|'') return 1 ;; 1*|2*) ;; *) return 1 ;; esac
+    [ "${#1}" = 10 ] && [ "$1" -ge 1577836800 ] && [ "$1" -lt 2147400000 ]
+}
+
+# 整份快照只扫描一次。只有明确的无闹钟记录可以放行；段头、空输出、无关定时器
+# 都不能证明安全。末行附上采集退出码，避免管道吞掉超时（即使之前已有有效行）。
+ds_alarm_scan() {
+    { timeout 3 dumpsys alarm 2>/dev/null; printf '\n__ds_alarm_rc=%s\n' "$?"; } |
+    LC_ALL=C awk -v now="$1" -v win="$ALARM_GUARD_SEC" '
+    # 不在 shell 里算毫秒。过期、截断、单位不明不能当作没有闹钟。
+    function stamp(v, t) {
+        if (v !~ /^[1-9][0-9]*$/ || (length(v)!=10 && length(v)!=13)) return 0
+        t=v+0
+        if (length(v)==13) t/=1000
+        return (t>=1577836800 && t<2147483648) ? t : 0
+    }
+    function clockrow(s, v,t) {
+        # user:0 pendingSend:false time:... = 日期 = +偏移；也有 user 10: 数字、
+        # AlarmClockInfo{triggerTime=...}、mNextAlarmClockForUser 的映射格式。
+        sub(/^[ \t:=,{}]+/,"",s)
+        sub(/^(for[ ]+)?(user(id)?|u)[ \t:=]*[0-9]+[ \t:=]*/,"",s)
+        if (match(s,/^[0-9]+[ \t]*[:=]/) && RLENGTH<10) s=substr(s,RLENGTH+1)
+        sub(/^[ \t]+/,"",s)
+        if (s ~ /^pendingsend[ :=]+true/) bad=1
+        sub(/^pendingsend[ :=]+false[ \t,]*/,"",s)
+        sub(/^m?nextalarmclock[ \t:={]*/,"",s)
+        sub(/^alarmclockinfo[ \t:={]*/,"",s)
+        sub(/^(m?triggertime(millis)?|trigger|time)[ \t:=]+/,"",s)
+        if (s ~ /^(none|null|\(none\))[ }]*$/) { known=1; return }
+        if (!match(s,/^[0-9]+/)) { bad=1; return }
+        v=substr(s,1,RLENGTH); t=stamp(v)
+        if (!t || t<now || substr(s,length(v)+1,1) ~ /[a-z_.]/) bad=1
+        else if (t-now<=win) soon=1
+        else future=1
+        known=1
+    }
+    # 普通 RTC 闹钟不一定注册为 AlarmClock。只在同一条待发记录内关联
+    # 包名、组件、tag 和 origWhen；不把 task、*walarm*、统计榜当作用户提醒。
+    function finish( s,v,t,strong) {
+        if (rec=="") return
+        s=rec; rec=""
+        gsub(/(^|[ \t])alarmclock[ :=]+(null|false)([ \t}]|$)/," ",s)
+        # WAKE_FROM_IDLE 是独立的唤醒证据，不能因包名陌生或下一闹钟段空白漏掉。
+        if (s ~ /[ \t]flags=0x[0-9a-f]*[2367abef]([ \t}]|$)/) { soon=1; return }
+        # 只排除宽窗口、每六小时重复的日历维护；精确 RTC_WAKEUP 即使同名也要让路。
+        if (s ~ /^elapsed(_realtime)?_wakeup[ \t]/ &&
+            s ~ /tag=[*]walarm[*]:com[.](android|coloros)[.]providers[.]calendar[.]intent[.](calendarprovider2|taskprovider)([ \t}]|$)/ &&
+            s ~ /window[ :=]+[+]4h30m0s0ms([ \t}]|$)/ && s ~ /repeatinterval[ :=]+21600000([ \t}]|$)/ &&
+            s !~ /alarmclock|deskclock|alert|remind|notify|notification|alarm_fired|闹钟|提醒/) return
+        # 非唤醒 RTC 的刷新动作不等于响铃。去掉该动作后仍需检查同一记录的其它提醒证据。
+        if (s ~ /^rtc[ \t]/ && s !~ /type[ :=]+[023]([^0-9]|$)/)
+            sub(/tag=[*]alarm[*]:com[.]google[.]android[.]gms[.]reminders[.]notification[.]action_refresh_time_reminders([ \t}]|$)/," ",s)
+        # .alarm. / .clock. 常是普通定时器的命名空间，不能单凭这一段认作时钟。
+        strong=(s ~ /alarmclock|deskclock|bbkclock|clockpackage|reminder|alarmalert|alarm_alert|alarm_fired|event[_ .]?(alert|notify)|闹钟|提醒/ ||
+                s ~ /com[.](android|miui|xiaomi|vivo|bbk|oplus|coloros)[.](alarm|clock)([ \/}:,]|$)/)
+        if (!strong) {
+            if (s !~ /calendar|todo|ticktick|com[.]google[.]android[.]apps[.]tasks|待办/) return
+            # 日历/待办的同步、清理、刷新不是提醒。带明确提醒动作时仍以前者为准。
+            if (s ~ /calendarsync|syncadapter|[._:]sync|cleanup|maintenance|widgetupdate|refreshwidget|jobscheduler/ && s !~ /alert|remind|notify|notification/) return
         }
-        END { exit !f }'
+        if (match(s,/origwhen[ :=]+[0-9]+/)) {
+            v=substr(s,RSTART,RLENGTH); sub(/^origwhen[ :=]+/,"",v)
+            t=stamp(v)
+            if (s ~ /^elapsed|type[ :=]+[23]([^0-9]|$)/) {
+                # elapsed 时基以开机毫秒表示，不把它当 Unix 秒或毫秒。
+                if (elapsed>0 && v+0>elapsed+win*1000) { future=1; return }
+            } else if (t>now+win) { future=1; return }
+        }
+        # 只有相对时间、时基不明或无法解码的可靠提醒，宁可让路。
+        soon=1
+    }
+    {
+        s=tolower($0); sub(/^[ \t]+/,"",s); sub(/[ \t\r]+$/,"",s)
+        if (s=="") next
+        if (s ~ /permission denial|securityexception|dump timeout|timed out|exception occurred|error dumping|dump of service .* failed/) bad=1
+        if (s ~ /^nowrtc[ :=]/) {
+            v=s; sub(/^nowrtc[ :=]+/,"",v); sub(/[ =\t].*/,"",v)
+            t=stamp(v); if (!t || t<now-10 || t>now+10) bad=1
+            rtc=1
+        }
+        if (match(s,/nowelapsed[ :=]+[0-9]+/)) {
+            v=substr(s,RSTART,RLENGTH); sub(/^nowelapsed[ :=]+/,"",v); elapsed=v+0
+        }
+        # 部分版本的下一闹钟段没有 none。独立核对用户唤醒计划、完整待发列表和每条标志。
+        # “0 个用户唤醒”本身并不排除当前用户设置了闹钟。
+        if (s == "scheduled user wakeups:") { usersection=1; next }
+        if (usersection && s ~ /^user wakeup store file path:/) next
+        if (usersection) {
+            usersection=0
+            if (s ~ /^[0-9]+ user wakeups? scheduled:$/) {
+                if (s+0>0) soon=1
+                else zero_users++
+            } else bad=1
+        }
+        if (counted && s == "lazyalarmstore stats:") { finish(); closed=1; next }
+        if (s == "pending user blocked background alarms:") { blocked=1; next }
+        if (blocked) { blocked=0; if (s=="none") no_blocked=1; else unsafe=1 }
+        if (s == "alarm stats:") complete=1
+        # 部分系统在没有注册闹钟时直接换段。只有墙钟和逐条待发计数都吻合，
+        # 才允许白名单阶段；空段本身永远不允许 force-idle。
+        if (s ~ /^[0-9]+[ \t]+pending alarms?:$/) {
+            finish(); history=0
+            if (counted) bad=1
+            if (section && !rows) ordinary=1
+            section=0; counted=1; expected=s+0; records=0
+            next
+        }
+        if (s ~ /^m?next[ ]*alarm[ ]*clock([ ]*information|foruser)?[ \t:=\[]/) {
+            if (section && !rows) bad=1
+            finish(); section=1; rows=0
+            sub(/^m?next[ ]*alarm[ ]*clock([ ]*information|foruser)?[ \t:=]*/,"",s)
+            if (s=="") next
+        } else if (section && (s ~ /^(pending |batch |alarm stats|top alarms|last |next |__ds_alarm_rc=)/ || s ~ /alarm[{]/)) {
+            if (!rows) bad=1
+            section=0
+        }
+        if (section) {
+            gsub(/\[[0-9]+\]/,"",s)
+            n=split(s,a,/,[ \t]*([0-9]+[ ]*=|user[ :=]+[0-9]+[ :=]+)/)
+            for (i=1;i<=n;i++) clockrow(a[i])
+            rows++; next
+        }
+        if (s ~ /^(top alarms:|alarm stats|.*alarm history:|past.due alarms:|recent .*alarms:|last .*alarms:)/) { finish(); history=1; next }
+        if (s ~ /^pending alarm/) history=0
+        if (history) next
+        if (s ~ /alarm[{]/ || s ~ /^(rtc|elapsed(_realtime)?)(_wakeup)?[ ]+#/) {
+            finish(); rec=s
+            if (counted && s ~ /^(rtc|elapsed(_realtime)?)(_wakeup)?[ ]+#[0-9]+: *alarm[{][^}]+[}]/) {
+                records++; split(s,h,/[ \t]+/); sub(/^#/,"",h[2]); sub(/:$/,"",h[2])
+                if (closed || h[2]+0!=records || s !~ / type [0-3] origwhen [0-9]+ whenelapsed [0-9]+ [^}]+[}] uid [0-9]+/) unsafe=1
+                kind=h[1]; needflag=1
+            } else if (counted) unsafe=1
+        } else if (s ~ /^(batch |pending |__ds_alarm_rc=)/) finish()
+        else if (rec!="") {
+            if (counted && s ~ /^type=/) {
+                if (!needflag || index(s,"type=" kind " ")!=1 || s !~ / origwhen=.+ flags=0x[0-9a-f]+([ \t]|$)/) unsafe=1
+                else flags++
+                needflag=0
+            }
+            rec=rec " " s
+        }
+        else if (s ~ /^(alarmclock|alarmclockinfo)[ :={]/ && s !~ /[ :=](null|false)$/) soon=1
+    }
+    END {
+        finish()
+        if ($0!="__ds_alarm_rc=0" || bad || (counted && records!=expected)) print "unknown"
+        else if (soon) print "soon"
+        else if (future) print "future"
+        else if (ordinary && rtc && elapsed>0 && expected>0 && flags==records && !unsafe &&
+                 closed && no_blocked && zero_users==1 && complete) print "clear"
+        else if (ordinary && rtc) print "ordinary"
+        else if (!known || ordinary) print "unknown"
+        else print "clear"
+    }'
+}
+
+# 返回 0 表示必须让路。远期闹钟允许普通白名单阶段，但不能依赖非唤醒定时器
+# 在半小时前一定能醒来撤 force。只接受解析器明确返回的结果，异常退出也拦截。
+ds_alarm_soon() {
+    local nows result end
+    ds_alarm_reason="闹钟信息不确定"
+    ds_alarm_status=unknown
+    nows=$(now) && ds_clock_valid "$nows" || return 0
+    [ "$nows" -ge "$ds_alarm_checked" ] || return 0
+    result=$(ds_alarm_scan "$nows") || return 0
+    end=$(now) && ds_clock_valid "$end" || return 0
+    [ "$end" -ge "$nows" ] && [ $((end - nows)) -le 10 ] || return 0
+    ds_alarm_checked=$nows
+    case "$result" in clear|soon|future|ordinary) ds_alarm_status=$result ;; *) return 0 ;; esac
+    case "$result" in
+        clear) return 1 ;;
+        future) ds_alarm_reason="存在远期闹钟或提醒"; [ "${1:-}" = force ] ;;
+        ordinary) ds_alarm_reason="闹钟段为空，仅维护白名单"; [ "${1:-}" = force ] ;;
+        soon) ds_alarm_reason="闹钟或提醒临近" ;;
+        *) return 0 ;;
+    esac
 }
 
 # 主守护报的"游戏在前台"：game_pkg 和 fg 相同才算。
@@ -470,9 +675,96 @@ ds_snap_write() {
     } | atomic_write "$DS_SNAP" 0644
 }
 
-# 快照还在 = 上次没走正常退出。启动时立即还原并删除。
+# 仅识别明确的深层状态。轻度空闲 mLightState、历史记录或错误文本不能冒充 IDLE。
+ds_idle_get() {
+    local key="$1" src value
+    for src in cmd dumpsys dump; do
+        value=$({
+            if [ "$src" = dump ]; then
+                ds_probe_stream dumpsys deviceidle
+            else
+                ds_probe_stream "$src" deviceidle get "$key"
+            fi
+        } | LC_ALL=C awk -v key="$key" -v src="$src" '
+            function take(v) {
+                if (key=="force") {
+                    if (v=="TRUE" || v=="1") v="true"
+                    else if (v=="FALSE" || v=="0") v="false"
+                    else bad=1
+                } else if (v !~ /^(ACTIVE|INACTIVE|IDLE_PENDING|SENSING|LOCATING|IDLE|IDLE_MAINTENANCE|MAINTENANCE|QUICK_DOZE_DELAY)$/) bad=1
+                if (result!="" && result!=v) bad=1
+                result=v
+            }
+            {
+                if ($0 ~ /^__ds_probe_rc=/) next
+                s=toupper($0); sub(/^[ \t]+/,"",s); sub(/[ \t\r]+$/,"",s)
+                if (!length(s)) next
+                if (s ~ /PERMISSION DENIAL|SECURITYEXCEPTION|DUMP TIMEOUT|TIMED OUT|ERROR DUMPING/) bad=1
+                gsub(/[ \t]*[:=][ \t]*/,"=",s)
+                if (src!="dump" && s !~ /=/) { take(s); next }
+                n=split(s,a,/[ \t,]+/)
+                for (i=1;i<=n;i++) {
+                    if ((key=="force" && a[i] ~ /^MFORCEIDLE=/) || (key=="deep" && a[i] ~ /^M(DEEP)?STATE=/)) {
+                        sub(/^[^=]*=/,"",a[i]); take(a[i])
+                    } else if (src!="dump") bad=1
+                }
+            }
+            END { if ($0=="__ds_probe_rc=0" && !bad && result!="") print result }') || continue
+        [ -n "$value" ] && { echo "$value"; return 0; }
+    done
+    return 1
+}
+
+ds_force_state() { ds_idle_get force; }
+
+ds_idle_clear() {
+    ds_idle=0
+    if [ -e "$DS_IDLE_FILE" ] || [ -e "$DS_IDLE_FILE.tmp" ]; then
+        rm -f "$DS_IDLE_FILE" "$DS_IDLE_FILE.tmp" 2>/dev/null
+    fi
+}
+
+# 仅在本轮验证通过后原子替换；不用墙钟，也不在正常续期之间删除信号。
+ds_idle_publish() {
+    local up rest
+    if [ "$ds_active:$ds_doze_sent:$ds_unforce_pending:$ds_alarm_status" = 1:1:0:clear ] &&
+       read -r up rest < /proc/uptime; then
+        up=${up%%.*}
+        case "$up" in
+            ''|*[!0-9]*) ;;
+            *) if printf '%s %s\n' "$$" "$up" | atomic_write "$DS_IDLE_FILE" 0644; then
+                   ds_idle=1
+                   return 0
+               fi ;;
+        esac
+    fi
+    ds_idle_clear
+}
+
+ds_unforce() {
+    ds_idle_clear
+    if { timeout 2 dumpsys deviceidle unforce >/dev/null 2>&1 && [ "$(ds_force_state)" = false ]; } ||
+       { timeout 2 cmd deviceidle unforce >/dev/null 2>&1 && [ "$(ds_force_state)" = false ]; }; then
+        ds_unforce_pending=0
+        return 0
+    fi
+    [ "$ds_unforce_pending" = 1 ] || log_ds "解除强制 Doze 失败，保留快照重试"
+    ds_unforce_pending=1
+    return 1
+}
+
+ds_snap_finish() {
+    if [ "$ds_unforce_pending" = 1 ]; then
+        echo dozed=1 | atomic_write "$DS_SNAP" 0644
+        return 1
+    fi
+    rm -f "$DS_SNAP"
+}
+
+# 快照还在 = 上次没走正常退出。启动时立即还原。
 ds_snap_restore_if_any() {
     local c="" a added="" dozed=""
+    ds_idle_clear
     [ -f "$DS_SNAP" ] || return 0
     while IFS='=' read -r k v; do
         case "$k" in
@@ -481,14 +773,14 @@ ds_snap_restore_if_any() {
             dozed) dozed="$v" ;;
         esac
     done <"$DS_SNAP" 2>/dev/null
-    [ "$dozed" = "1" ] && timeout 2 dumpsys deviceidle unforce >/dev/null 2>&1
+    [ "$dozed" = "1" ] && ds_unforce
     if [ "$c" = "@none" ]; then
         settings delete global device_idle_constants >/dev/null 2>&1
     elif [ -n "$c" ]; then
         settings put global device_idle_constants "$c" >/dev/null 2>&1
     fi
     for a in $added; do ds_white_del "$a"; done
-    rm -f "$DS_SNAP"
+    ds_snap_finish || return 1
     log_ds "检测到上次未正常退出，已按存档还原"
 }
 
@@ -607,9 +899,26 @@ ds_wakes_update() {
 
 # ============================ 媒体保护 ========================================
 
-# 同一行里同时有 PlaybackState、{state=3、package= 才算在播。
+# 仍只输出原有的媒体白名单包。另用退出码表示能否确认静音，分行的播放状态也要拦。
 ds_media_playing() {
-    timeout 2 dumpsys media_session 2>/dev/null | awk '
+    local rc
+    { timeout 2 dumpsys media_session 2>/dev/null; printf '\n__ds_media_rc=%s\n' "$?"; } | LC_ALL=C awk '
+        /Permission Denial|SecurityException|DUMP TIMEOUT|timed out/ { bad=1 }
+        {
+            s=tolower($0); gsub(/[ \t\r]/,"",s)
+            # 兼容 Sessions Stack - have N sessions 与 Media Sessions Stack - N sessions。
+            if (s ~ /^((media)?sessions?stack-(have)?)?[0-9]+sessions?:?$/ || s ~ /^(mediasessions|sessions|sessioncount)[:=][0-9]+$/) {
+                sub(/^[^0-9]*/,"",s); sub(/[^0-9].*/,"",s); count+=s+0; known=1
+            }
+            # 只有空状态导致歧义时才读音频服务；正在播放、缺会话和超时一律不放行。
+            if (s ~ /^(state|playbackstate)[:=]null$/) { if (known) empty++; ambiguous=1 }
+            if (s ~ /^(state|playbackstate)[:=]playing/) bad=1
+            if (s ~ /playbackstate[{]/) {
+                if (s ~ /playbackstate[{].*playbackstate[{]/) bad=1
+                seen++
+                if (s !~ /playbackstate[{]state=([012]|none(\(0\))?|stopped(\(1\))?|paused(\(2\))?)([,}]|$)/) bad=1
+            }
+        }
         index($0,"PlaybackState") && index($0,"{state=3") && index($0,"package=") {
             line=$0
             pos=index(line,"package=")
@@ -617,7 +926,22 @@ ds_media_playing() {
             split(pkg,x," ")
             sub(/[^A-Za-z0-9._].*$/,"",x[1])
             if (x[1]!="") print x[1]
+        }
+        END {
+            if ($0!="__ds_media_rc=0" || bad || (!known && !seen) || (known && count!=seen+empty)) exit 1
+            if (ambiguous) exit 7
         }'
+    rc=$?
+    [ "$rc" = 7 ] || return "$rc"
+    # 部分系统保留无状态媒体会话。只认活动播放器清单，不扫描历史 started 事件。
+    ds_probe_stream dumpsys audio | LC_ALL=C awk '
+        /Permission Denial|SecurityException|DUMP TIMEOUT/ { bad=1 }
+        /^[ \t]*players:[ \t]*$/ { if (started) bad=1; started=1; next }
+        started && !done && /ducked players piids:/ { done=1; next }
+        started && !done && /[^ \t]/ {
+            if ($0 !~ /AudioPlaybackConfiguration piid:/ || $0 !~ / state:(idle|stopped|paused|released)([ \t]|$)/) bad=1
+        }
+        END { if ($0!="__ds_probe_rc=0" || !done || bad) exit 1 }'
 }
 
 # ============================ 后台冻结 ========================================
@@ -874,76 +1198,107 @@ ds_doze_interval() {
     echo $((last * 60))
 }
 
-# 真正下命令。不动 ds_doze_sent，所以复查发现掉出来时也走这里。
+# 命令成功不等于系统生效。仅在明确未强制且不在维护窗口时尝试另一路。
 ds_doze_force() {
-    if timeout 2 cmd deviceidle force-idle deep >/dev/null 2>&1; then
-        log_ds "系统已接受一次深度休眠请求"
-        return 0
-    elif timeout 2 dumpsys deviceidle force-idle deep >/dev/null 2>&1; then
-        log_ds "系统已接受一次兼容休眠请求"
-        return 0
-    fi
-    log_ds "深度休眠命令未被接受，稍后重试"
+    local src force deep rc
+    for src in cmd dumpsys; do
+        timeout 2 "$src" deviceidle force-idle deep >/dev/null 2>&1
+        rc=$?
+        force=$(ds_force_state) || return 1
+        deep=$(ds_idle_get deep) || return 1
+        if [ "$force" = true ]; then
+            [ "$rc" = 0 ] && [ "$deep" = IDLE ] || return 1
+            log_ds "已确认深度空闲（$src）"
+            return 0
+        fi
+        case "$deep" in IDLE|*MAINTENANCE) return 1 ;; esac
+    done
     return 1
 }
 
 ds_doze_once() {
-    local t
+    local t deep
     [ "$DS_DOZE_ENABLED" = "1" ] || return 0
     [ "$ds_doze_sent" = "1" ] && return 0
-    t=$(now)
+    t=$(now) && ds_clock_valid "$t" && [ "$t" -ge "$ds_alarm_checked" ] || return 1
+    [ "$(ds_force_state)" = false ] || { ds_doze_checked=$t; return 1; }
+    deep=$(ds_idle_get deep) || { ds_doze_checked=$t; return 1; }
+    case "$deep" in IDLE|*MAINTENANCE) ds_doze_checked=$t; return 1 ;; esac
+    # 先记账再请求，避免命令执行中进程退出，系统却被留在强制休眠。
+    ds_doze_sent=1
+    ds_snap_write || { ds_doze_sent=0; ds_doze_checked=$t; return 1; }
     if ds_doze_force; then
-        ds_doze_sent=1
-        # 快照要在这里重写一次：进入时写的是 dozed=0，真正发过 force-idle 之后
-        # 不更新的话，被 kill -9 / 断电后启动会以为"没 force 过"，跳过 unforce，
-        # 亮屏期间系统仍在 forced Doze（后台被压、通知延迟）。
-        ds_snap_write
         ds_doze_step=0
-        ds_doze_next=$(( t + $(ds_doze_interval 0) ))
+        ds_doze_next=$(( ds_alarm_checked + $(ds_doze_interval 0) ))
     else
-        # 命令失败不能冒充已收口，否则退出时会 unforce 别人设置的 Doze。
+        # 超时和回读异常时请求仍可能已生效，不能清账后放任强制休眠。
+        if [ "$(ds_force_state)" != false ]; then
+            ds_exit "强制休眠回读异常"
+            return 1
+        fi
         ds_doze_sent=0
         ds_doze_checked=$t
         ds_doze_step=0
         ds_doze_next=0
         ds_snap_write
+        return 1
     fi
 }
 
-# 复查：还在 IDLE 就只排下一次；掉出来就重新收口。
-# 首次与重收口都必须让路临近闹钟；已经处于 IDLE 时先撤掉我们自己的 force。
+# 与亮屏退出走同一还原路径，不能只改标志位；退出后不复用之前的放行结果。
+ds_alarm_yield() {
+    local at="$1" why="$2"
+    ds_idle_clear
+    if [ "$ds_active" = 1 ]; then
+        ds_exit "$ds_alarm_reason"
+    elif [ -f "$DS_FREEZE_LEDGER" ]; then
+        ds_freeze_thaw_all
+    fi
+    ds_alarm_wait=1
+    ds_alarm_checked=$at
+    if [ $((at - ds_alarm_logged)) -ge 600 ]; then
+        ds_alarm_logged=$at
+        log_ds "$ds_alarm_reason，$why"
+    fi
+    ds_state_write
+}
+
+# 每个已强制的活动轮都核对闹钟、所有权与真实深层状态；仅在阶梯到期时补发。
 ds_doze_check() {
-    local st t
-    st="$(timeout 2 dumpsys deviceidle get deep 2>/dev/null | tr -d '\r\n')"
-    t=$(now)
-    if ds_alarm_soon; then
-        [ "$st" = "IDLE" ] && [ "$ds_doze_sent" = "1" ] \
-            && timeout 2 dumpsys deviceidle unforce >/dev/null 2>&1
+    local st t force
+    t=$(now) && ds_clock_valid "$t" || { ds_exit "时钟异常"; return 1; }
+    if ds_alarm_soon force; then
+        ds_alarm_yield "$t" "暂停系统 Doze 收口"
+        return 1
+    fi
+    if ! force=$(ds_force_state) || ! st=$(ds_idle_get deep); then
+        ds_exit "强制休眠状态未知"
+        return 1
+    fi
+    [ "$force:$st" = true:IDLE ] || ds_idle_clear
+    # 已经明确解除的请求不能继续算作自己的，否则后续外部 force 会被误认和撤销。
+    if [ "$force" = false ] && { [ "$t" -lt "$ds_doze_next" ] || [ "$st" = IDLE ] || [ "$st" = IDLE_MAINTENANCE ] || [ "$st" = MAINTENANCE ]; }; then
         ds_doze_sent=0
         ds_doze_checked=$t
-        ds_doze_step=0
-        ds_doze_next=0
-        ds_snap_write
-        if [ $((t - ds_alarm_logged)) -ge 600 ]; then
-            ds_alarm_logged=$t
-            log_ds "闹钟在 ${ALARM_GUARD_SEC} 秒内，暂停系统 Doze 收口"
-        fi
+        ds_snap_write || { ds_exit "更新解除快照失败"; return 1; }
+        return 0
+    fi
+    if [ "$t" -lt "$ds_doze_next" ]; then
+        [ "$force:$st" = true:IDLE ] && ds_verified=1
         return 0
     fi
     case "$st" in
-        IDLE) log_ds "Doze 复查：仍在深度空闲" ;;
-        *)    log_ds "Doze 复查：已退出（$st），重新收口"
-              if ds_doze_force; then
-                  ds_doze_sent=1
-                  ds_snap_write
-              else
-                  ds_doze_sent=0
-                  ds_doze_checked=$t
-                  ds_doze_step=0
-                  ds_doze_next=0
-                  ds_snap_write
-                  return 0
+        IDLE) if [ "$force" = true ]; then
+                  ds_verified=1
+                  log_ds "Doze 复查：仍在深度空闲"
               fi ;;
+        *MAINTENANCE) log_ds "Doze 复查：让出系统维护窗口" ;;
+        *)    log_ds "Doze 复查：已退出（$st），重新收口"
+              if ! ds_doze_force; then
+                  ds_exit "重新收口失败"
+                  return 1
+              fi
+              ds_verified=1 ;;
     esac
     ds_doze_step=$((ds_doze_step + 1))
     ds_doze_next=$(( t + $(ds_doze_interval "$ds_doze_step") ))
@@ -1263,19 +1618,20 @@ ds_enter() {
 
 ds_exit() {
     local pkg
+    ds_idle_clear
+    # 先解除自己的强制空闲，不等可能阻塞的 appops 和白名单操作。
+    [ "$ds_doze_sent" = 1 ] && ds_unforce
     # 先尝试恢复唤醒锁；冻结中的进程可能让 appops 写不进去，解冻后再按留下的账本重试。
     ds_ops_restore_all
     ds_freeze_thaw_all
     [ -f "$DS_OPS_LEDGER" ] && ds_ops_restore_all
     ds_appops_restore_if_any
-    # 只撤销我们自己发起的 Doze。没 force 过还去 unforce 的话，
-    # 会把系统正在进行的深度空闲打断，下一轮它又从头进，来回收口最耗电。
-    [ "$ds_doze_sent" = "1" ] && timeout 2 dumpsys deviceidle unforce >/dev/null 2>&1
     for pkg in $ds_added; do ds_white_del "$pkg"; done
     ds_wakes_update
     [ -n "$ds_run_list" ] && echo "$ds_run_list" | awk '{print "A "$1"="$2}' \
         | atomic_write "$DS_STATS" 0644
-    rm -f "$DS_SNAP" "$DS_FREEZE_QUEUE" 2>/dev/null
+    ds_snap_finish
+    rm -f "$DS_FREEZE_QUEUE" 2>/dev/null
     ds_active=0
     ds_added=""
     DS_THIRD=""
@@ -1305,6 +1661,8 @@ ds_state_write() {
           printf "%s%s:%d:%d", sep, $1, $2, flag }')"
     new="enable=$ds_enabled
 dsactive=$ds_active
+dsidle=$ds_idle
+dsalarm=$ds_alarm_status
 wcsince=$ds_wcsince
 dsw=$dsw
 dswc=$dswc"
@@ -1317,12 +1675,24 @@ dswc=$dswc"
 # ============================ 主循环 ==========================================
 
 ds_tick() {
-    local t media pkg charging
+    local t media pkg charging verify="" ds_verified=0 media_read=0 quiet=0
+    [ "$ds_active:$ds_doze_sent" = 1:1 ] || ds_idle_clear
     # 记下这一轮的起点：事件等待用它补读“上一轮巡检之后、监听开始之前”的亮屏。
     ds_tick_stamp=$(date '+%m-%d %H:%M:%S.000')
     ds_conf_load
-    t=$(now)
-    charging=0; ds_charging && charging=1
+    if [ "$ds_unforce_pending" = 1 ]; then
+        ds_unforce || { ds_state_write; return 0; }
+        ds_snap_finish
+    fi
+    if ! t=$(now) || ! ds_clock_valid "$t" || [ "$t" -lt "$ds_alarm_checked" ] || [ "$t" -lt "$ds_screen_off_ts" ]; then
+        [ "$ds_active" = 1 ] && ds_exit "时钟异常"
+        ds_alarm_status=unknown
+        ds_screen_off_ts=0; ds_alarm_checked=0; ds_alarm_wait=0; ds_scr_checked=0
+        ds_state_write
+        return 0
+    fi
+    ds_charging
+    case $? in 0) charging=1 ;; 1) charging=0 ;; *) charging=2 ;; esac
 
     # 拔电重置与是否深睡无关：充电时拔线也要重计累计榜。
     if [ "$ds_was_charging" = "1" ] && [ "$charging" = "0" ] && [ "$ds_enabled" = "1" ]; then
@@ -1332,6 +1702,7 @@ ds_tick() {
 
     if [ "$ds_enabled" != "1" ]; then
         [ "$ds_active" = "1" ] && ds_exit "关开关"
+        ds_alarm_status=unknown
         ds_screen_off_ts=0
         ds_alarm_checked=0
         ds_alarm_wait=0
@@ -1342,21 +1713,10 @@ ds_tick() {
         return 0
     fi
 
-    if ds_screen_on; then
-        if [ "$ds_active" = "1" ]; then
-            ds_exit "亮屏"
-        else
-            ds_screen_off_ts=0
-            ds_alarm_checked=0
-            ds_alarm_wait=0
-            ds_game_checked=0
-        fi
-        ds_state_write
-        return 0
-    fi
-
-    if [ "$charging" = "1" ]; then
-        if [ "$ds_active" = "1" ]; then ds_exit "充电"; fi
+    [ "$ds_doze_sent" = 1 ] && verify=verify
+    if [ "$charging" != 0 ] || ds_screen_on "$verify"; then
+        [ "$ds_active" = 1 ] && ds_exit "亮屏、充电或状态未知"
+        ds_alarm_status=unknown
         ds_screen_off_ts=0
         ds_alarm_checked=0
         ds_alarm_wait=0
@@ -1378,24 +1738,14 @@ ds_tick() {
                 ds_state_write
                 return 0
             fi
-            # 闹钟前半小时不进入；最多每分钟问一次 dumpsys，别每 2 秒拉一遍。
-            # 判到闹钟后必须停在等待态：否则下一轮“60 秒未到”会跳过检查直接
-            # 走 ds_enter，等于每 2 秒再查一次 dumpsys alarm。
-            if [ "$ds_alarm_wait" = "1" ] && [ $((t - ds_alarm_checked)) -lt 60 ]; then
+            # 只缓存“让路”，不缓存“安全”。每次重新进入都必须拿到新快照。
+            if [ "$ds_alarm_wait" = "1" ] && [ $((t - ds_alarm_checked)) -lt "$DS_DOZE_RETRY" ]; then
                 ds_state_write
                 return 0
             fi
-            if [ $((t - ds_alarm_checked)) -ge 60 ]; then
-                ds_alarm_checked=$t
-                if ds_alarm_soon; then
-                    ds_alarm_wait=1
-                    if [ $((t - ds_alarm_logged)) -ge 600 ]; then
-                        ds_alarm_logged=$t
-                        log_ds "闹钟在 ${ALARM_GUARD_SEC} 秒内，暂不进入深睡"
-                    fi
-                    ds_state_write
-                    return 0
-                fi
+            if ds_alarm_soon; then
+                ds_alarm_yield "$t" "暂不进入深睡"
+                return 0
             fi
             ds_alarm_wait=0
             ds_enter
@@ -1405,6 +1755,15 @@ ds_tick() {
     fi
 
     # ---- 已在深睡中 ----
+    # 闹钟复查独立于 Doze 的 1/5/30/60 分钟阶梯，先于批量名单操作。
+    if [ "$ds_doze_sent" = 1 ]; then
+        ds_doze_check || { ds_state_write; return 0; }
+        if [ "$ds_verified" = 1 ]; then
+            media_read=1
+            media=$(ds_media_playing) && quiet=1
+            if [ "$quiet" = 1 ]; then ds_idle_publish; else ds_idle_clear; fi
+        fi
+    fi
     # 深睡期间新加入的用户白名单立即生效，不用等下一次熄屏。
     # 白名单快照每轮只取一次：它是一次完整 dumpsys，按包名各取一次
     # 等于同一轮里把同一份清单 dump 了 N 遍。
@@ -1444,7 +1803,10 @@ ds_tick() {
 
     if [ $((t - ds_last_media)) -ge "$MEDIA_CHECK_INTERVAL" ]; then
         ds_last_media=$t
-        media="$(ds_media_playing)"
+        if [ "$media_read" != 1 ]; then
+            media_read=1
+            media=$(ds_media_playing) && quiet=1
+        fi
         for pkg in $media; do
             case " $ds_added " in *" $pkg "*) continue ;; esac
             # Doze 关着就不加白：加白是"整包豁免 Doze"，正是要能关掉的那部分。
@@ -1454,24 +1816,30 @@ ds_tick() {
         done
     fi
 
-    # 冻结（墓碑）已移除：这里不再扫描候选、不再入组、不再冻进程。
-    # 闹钟快响就先不收口：Doze 会把闹钟广播压到维护窗口，和“准点响”冲突。
-    if [ "$ds_doze_sent" != "1" ]; then
-        if [ $((t - ds_screen_off_ts)) -ge "$DS_DOZE_AT" ] \
-           && [ $((t - ds_doze_checked)) -ge "$DS_DOZE_RETRY" ]; then
-            ds_doze_checked=$t
-            if ds_alarm_soon; then
-                if [ $((t - ds_alarm_logged)) -ge 600 ]; then
-                    ds_alarm_logged=$t
-                    log_ds "闹钟在 ${ALARM_GUARD_SEC} 秒内，暂不进入系统 Doze"
-                fi
-            else
-                ds_doze_once
+    # 首次收口也要用新快照，不能信任进入时的结果。远期提醒仅保留白名单阶段。
+    if [ "$ds_doze_sent" != 1 ] && [ $((t - ds_screen_off_ts)) -ge "$DS_DOZE_AT" ] \
+       && [ $((t - ds_doze_checked)) -ge "$DS_DOZE_RETRY" ]; then
+        ds_doze_checked=$t
+        if ds_alarm_soon force; then
+            if [ "$ds_alarm_status" != future ] && [ "$ds_alarm_status" != ordinary ]; then
+                ds_alarm_yield "$t" "暂不进入系统 Doze"
+                return 0
             fi
+            if [ $((t - ds_alarm_logged)) -ge 600 ]; then
+                ds_alarm_logged=$t
+                log_ds "$ds_alarm_reason，暂不进入系统 Doze"
+            fi
+        elif [ "$t" -lt "$ds_doze_next" ]; then
+            # 系统已自行解除，仍按原阶梯等候，不借首次收口路径提前补发。
+            :
+        elif ds_screen_on verify || { ds_charging; [ $? != 1 ]; }; then
+            ds_exit "收口前亮屏、充电或状态未知"
+            ds_screen_off_ts=0
+            ds_alarm_status=unknown
+        elif ds_doze_once && [ "$ds_doze_sent" = 1 ]; then
+            if [ "$media_read" != 1 ]; then media=$(ds_media_playing) && quiet=1; fi
+            if [ "$quiet" = 1 ]; then ds_idle_publish; else ds_idle_clear; fi
         fi
-    elif [ "$t" -ge "$ds_doze_next" ]; then
-        # 已收口：按 1/5/30/60 分钟复查，掉出来就重新压回去。
-        ds_doze_check
     fi
 
     # 计数器是累计量：隔一分钟读一次和每 2 秒读一次入账的增量完全一样。
@@ -1525,7 +1893,9 @@ ds_screen_event() {
             ds_wait_pid=""
             return 0
         fi
-        if ds_charging; then
+        ds_charging
+        if [ $? != 1 ]; then
+            ds_idle_clear
             ds_kill_children "$wp"
             wait "$wp" 2>/dev/null
             rm -f "$DS_EVENT_FIFO"
@@ -1540,35 +1910,47 @@ ds_screen_event() {
             return 0
         fi
         # 立刻返回空 = logcat 不可用/-T 不支持，退化成定时唤醒。
-        if [ $((t1 - t0)) -lt 5 ]; then
+        if ! ds_clock_valid "$t0" || ! ds_clock_valid "$t1" || { [ "$ds_wait_sec" -ge 5 ] && [ $((t1 - t0)) -lt 5 ]; }; then
             ds_event_ok=0
             log_ds "logcat 事件不可用，深睡维护改为 ${DS_ACTIVE_FALLBACK} 秒巡检"
         fi
         return 1
     fi
-    sleep "$DS_ACTIVE_FALLBACK" &
+    [ "$ds_wait_sec" -gt "$DS_ACTIVE_FALLBACK" ] && ds_wait_sec=$DS_ACTIVE_FALLBACK
+    sleep "$ds_wait_sec" &
     ds_wait_pid=$!
     wait $!
     ds_wait_pid=""
     return 1
 }
 
-# 已在深睡中的主循环：冻结窗口内 2 秒一步，之后只等事件/维护轮。
+# 等待首收口、重试、闹钟或 Doze 复查中最早的一项。挂起会延迟执行，不能当唤醒源。
 ds_active_wait() {
     local t left
     while [ "$ds_active" = "1" ] && [ "$ds_quit" != "1" ]; do
-        t=$(now)
-        # Doze 复查点可能比维护轮密（1 分钟、5 分钟），到点前就少睡一会儿；
-        # 否则 300 秒的维护轮会把 1 分钟那次直接睡过去。
-        ds_wait_sec=$DS_ACTIVE_TICK
-        if [ "$ds_doze_sent" = "1" ] && [ "$ds_doze_next" -gt 0 ]; then
-            left=$((ds_doze_next - t))
-            [ "$left" -lt "$ds_wait_sec" ] && ds_wait_sec="$left"
+        if ! t=$(now) || ! ds_clock_valid "$t" || [ "$t" -lt "$ds_alarm_checked" ]; then
+            ds_exit "时钟异常"
+            ds_alarm_status=unknown
+            ds_state_write
+            return 0
         fi
-        [ "$ds_wait_sec" -lt 5 ] && ds_wait_sec=5
+        if [ "$ds_doze_sent" = 1 ]; then
+            ds_wait_sec=$((ds_doze_next - t))
+            left=$((ds_alarm_checked + DS_DOZE_RETRY - t))
+            [ "$left" -lt "$ds_wait_sec" ] && ds_wait_sec=$left
+        elif [ "$ds_doze_checked" -gt 0 ]; then
+            ds_wait_sec=$((ds_doze_checked + DS_DOZE_RETRY - t))
+        else
+            ds_wait_sec=$((ds_screen_off_ts + DS_DOZE_AT - t))
+        fi
+        [ "$ds_wait_sec" -gt "$DS_ACTIVE_TICK" ] && ds_wait_sec=$DS_ACTIVE_TICK
+        [ "$ds_wait_sec" -lt 1 ] && ds_wait_sec=1
         ds_screen_event
         if [ "$ds_event_on" = "1" ]; then
             ds_exit "亮屏"
+            ds_alarm_status=unknown
+            ds_screen_off_ts=0; ds_alarm_checked=0; ds_scr_checked=0
+            ds_state_write
             return 0
         fi
         ds_tick
@@ -1637,6 +2019,8 @@ ds_kill_children() {
 ds_shutdown() {
     [ "$ds_shut" = "1" ] && exit 0
     ds_shut=1
+    ds_idle_clear
+    ds_alarm_status=unknown
     [ -n "$ds_wait_pid" ] && ds_kill_children "$ds_wait_pid"
     [ "$ds_active" = "1" ] && ds_exit "停止"
     # 入口失败/账本残留时也兜底还原；先解冻，再恢复冻结期间写不进去的 appops。
@@ -1681,6 +2065,7 @@ ds_main() {
     ds_alive_pid && exit 0
     ds_shut=0
     ds_lock_acquire || exit 0
+    ds_idle_clear
     echo $$ > "$PIDFILE" 2>/dev/null
     trap 'ds_shutdown' 0 1 2 3 15
     ds_conf_load
@@ -1697,16 +2082,17 @@ ds_main() {
         log_ds "深睡开关关闭，跳过 Doze 策略迁移"
         exit 0
     fi
+    # 旧冻结与上次的强制空闲先还原，不让策略迁移或 appops 查询拖住。
+    ds_freeze_restore_if_any
+    ds_snap_restore_if_any
     ds_policy_migrate
     ds_conf_load
     ds_policy_migrate_v3
     ds_conf_load
     ds_freeze_probe
-    ds_freeze_restore_if_any
     ds_ops_restore_if_any
     ds_appops_restore_if_any
     ds_wakes_load
-    ds_snap_restore_if_any
     # 启动时先量一次大小。光靠 log_ds 里那个"每 64 条"不够：_ds_logn 是
     # 每进程计数器，而守护会因为「退出（停止）」、看门狗重拉而重启，重启就
     # 从 0 数起。文件一旦在重启前就已经超标，可能永远凑不满 64 条 ，

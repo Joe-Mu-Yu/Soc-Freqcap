@@ -4,11 +4,12 @@ const path = require('node:path');
 const {JSDOM, ResourceLoader, VirtualConsole} = require('jsdom');
 const fs=require('node:fs');
 const root = path.join(__dirname, '../webroot/index.html');
-const q = n => ({day:'2026-12-09', limit:3, used:n, remaining:3-n});
+const q = n => ({day:new Date(Date.now()+8*3600000).toISOString().slice(0,10), limit:3, used:n, remaining:3-n});
 const sent=[], commands=[], errors=[];
 const pk='com.example.video', another='com.example.other', stamp='a'.repeat(64), protectedPkg='com.example.protected';
 let conf = {STRATEGY:'smart', FSM_ALPHA:'0', FSM_LEARN_RATE:'100', FSM_TICK_S:'2', CPU_PCT_BIG:'68', CPU_PCT_LITTLE:'62', GPU_PCT:'55'};
-let session=false, fault='', writes=0, measured=0, pendingCaps='0:0:0', fixedBig='68';
+Object.assign(conf,{FSM_LEARN:'1',FSM_BOUNDS:'1',FSM_BATTERY_BIAS:'0',FSM_LEARN_PROGRESS:'-1'});
+let fault='', writes=0, measured=0, pendingCaps='0:0:0', fixedBig='68';
 const vc=new VirtualConsole(); vc.on('jsdomError', e=>errors.push(e.message));
 const wait=(ms=85)=>new Promise(r=>setTimeout(r,ms));
 const respond=(w,id,data)=>setTimeout(()=>{if(w['__sfcb_'+id])w['__sfcb_'+id](JSON.stringify(data));},0);
@@ -49,12 +50,13 @@ async function reenter(){document().dispatchEvent(new d.window.Event('visibility
       'cpu_0=6,384000,3628800,2208000,384000:2208000:3628800\ncpu_6=2,768000,4608000,1862400,768000:1862400:4608000\n'+
       'gpu_kind=kgsl\ngpu_tunable=1\ngpu_model=Adreno840v2\ngpu_max_mhz=1200\ngpu_cap_mhz=600\ngpu_opps_mhz=160:600:1200\nno_serial=private\n';
      if(conf.STRATEGY==='cap') stdout+='active_CPU_PCT_BIG='+fixedBig+'\nactive_CPU_PCT_LITTLE=62\nactive_GPU_PCT=55\n';
+     if(conf.STRATEGY==='smart'&&!a[2])stdout+=`smart_tuning_protocol=2\nfsm_bounds=1\nfsm_learn=1\nsmart_token=${stamp}\nbattery_bias=${fault==='waiting'?1:conf.FSM_BATTERY_BIAS}\nlearn_progress=${conf.FSM_LEARN_PROGRESS}\nlearn_rate=${conf.FSM_LEARN_RATE}\nlearning_weight=250\n`;
      if(a[2]) stdout+='app_package='+a[2]+'\napp_category='+(a[2]===protectedPkg?'game':'video')+'\napp_mode=default\napp_caps='+pendingCaps+'\napp_state_token='+stamp+'\n';
     }
     if(op==='ai_snapshot')stdout='telemetry_version=1\ncpuLoadPct=36\ntemperatureC=39\npackageName=com.never.send\ngpuLoadPct=-1\n';
     if(op==='ai_apply'){
-     assert.equal(conf.STRATEGY,'smart');assert.deepEqual(a.slice(2),['FSM_ALPHA=0:302','FSM_LEARN_RATE=100:120']);
-     writes++;Object.assign(conf,{FSM_ALPHA:'302',FSM_LEARN_RATE:'120'});stdout='OK 2';
+     assert.equal(conf.STRATEGY,'smart');assert.deepEqual(a.slice(2),[stamp,'FSM_BATTERY_BIAS=0:302','FSM_LEARN_PROGRESS=-1:200','FSM_LEARN_RATE=100:120']);
+     writes++;Object.assign(conf,{FSM_BATTERY_BIAS:'302',FSM_LEARN_PROGRESS:'200',FSM_LEARN_RATE:'120'});stdout='OK 3';
     }
     if(op==='ai_cap_apply'){
      assert.equal(conf.STRATEGY,'cap');assert.deepEqual(a.slice(2),['CPU_PCT_BIG=68:65']);
@@ -68,13 +70,8 @@ async function reenter(){document().dispatchEvent(new d.window.Event('visibility
    },
    cloudAsync(op,raw,id){
     const p=JSON.parse(raw);
-    if(op==='me')return respond(w,id,session?{ok:true,user:{username:'tester'},quota:q(0)}:{ok:false,error:'UNAUTHORIZED'});
-    if(op==='register'||op==='login'){
-     assert.deepEqual(p,{username:'tester',password:'not-a-real-password'});session=true;
-     return respond(w,id,{ok:true,user:{username:'tester'},quota:q(0)});
-    }
-    if(op==='logout'){session=false;return respond(w,id,{ok:true});}
-    assert.equal(op,'tune');assert.ok(session);assert.equal(typeof p.goal,'string');sent.push(p);
+    if(op==='guestQuota') {assert.deepEqual(p,{});return respond(w,id,{ok:true,quota:q(0)});}
+    assert.equal(op,'guestTune');assert.equal(typeof p.goal,'string');sent.push(p);
     assert.ok(!raw.includes('private')&&!raw.includes(another)&&!raw.includes('com.never.send')&&!raw.includes(stamp));
     const m=p.context.config.strategy;
     assert.equal(p.context.device.model,'PLK110');assert.equal(p.context.device.soc,'SM8850');
@@ -86,7 +83,7 @@ async function reenter(){document().dispatchEvent(new d.window.Event('visibility
     if(p.context.app){
      assert.equal(p.context.app.package,pk);assert.equal(p.context.app.category,'video');assert.equal(p.telemetry.appCpuPct,5.7);
      out.target=fault==='wrong-target'?another:pk;out.changes={APP_CPU_BIG_PCT:62,APP_GPU_PCT:50};
-    }else if (m==='smart')out.changes=fault==='wrong-mode'?{CPU_PCT_BIG:42}:{FSM_ALPHA:302,FSM_LEARN_RATE:120};
+    }else if (m==='smart')out.changes=fault==='wrong-mode'?{CPU_PCT_BIG:42}:{FSM_BATTERY_BIAS:302,FSM_LEARN_PROGRESS:500,FSM_LEARN_RATE:120};
     else{assert.ok(!('current' in p.telemetry));out.changes=fault==='wrong-mode'?{FSM_ALPHA:90}:{CPU_PCT_BIG:65};}
     respond(w,id,{ok:true,recommendation:out,quota:q(1)});
    },
@@ -97,17 +94,28 @@ async function reenter(){document().dispatchEvent(new d.window.Event('visibility
  }});
  await new Promise(r=>d.window.addEventListener('load',r,{once:true}));await wait(140);
  d.window.__sfTab('me');await wait();const me=document().getElementById('sfAccount');
- const inputs=me.querySelectorAll('input');inputs[0].value='tester';inputs[1].value='not-a-real-password';textBtn(me,'注册').click();await wait();
- assert.match(me.textContent,/已登录 · tester/);assert.equal(inputs[1].value,'');
+ assert.equal(me.querySelector('input'),null);assert.match(me.textContent,/今日剩余 3 \/ 3 次 · 免登录/);
+ assert.doesNotMatch(me.textContent,/去登录|注册|密码/);
  tile('智能设置');await wait();assert.equal(body(),null,'AI is not embedded in smart settings');
  tile('智能监控');await wait();const fr=document().getElementById('sfFrameMount');fr.querySelector('input').value=pk;textBtn(fr,'开始采样').click();await wait();assert.match(fr.textContent,/eBPF/);
  tile('AI 调节');await wait();let panel=body();assert.match(panel.textContent,/智能模式/);
  const goal=panel.querySelector('#sfAiGoal');
  assert.deepEqual([...panel.querySelectorAll('h3')].map(n=>n.textContent).slice(0,2),['当前配置参数','预设推荐提示词']);
  assert.equal(panel.querySelector('select'),null);assert.ok(!panel.textContent.includes('调节范围'));
- assert.match(panel.querySelector('.sf-ai-values').textContent,/学习强度100/);
+ assert.match(panel.querySelector('.sf-ai-values').textContent,/学习速度100/);
+ assert.match(panel.querySelector('.sf-ai-values').textContent,/学习进度自动（当前 250/);
+ fault='waiting';textBtn(panel,'刷新').click();await wait();assert.equal(textBtn(panel,'AI 调节').disabled,true);
+ fault='';textBtn(panel,'刷新').click();await wait();
+ textBtn(panel,'少量').click();textBtn(panel,'仅预览问答').click();
+ assert.match(panel.querySelector('.sf-preview').textContent,/自动 → 200/);assert.equal(writes,0);assert.equal(sent.length,0);
+ textBtn(panel,'关闭建议').click();
  assert.equal(sent.length,0);textBtn(panel,'省电优先').click();const smartPreset=goal.value;
  assert.match(smartPreset,/轻载/);
+ for(const preset of d.window.SocAiPrompts.builtins) {
+   const P=d.window.SocAiPrompts;
+   for(const goal of [P.text(preset,'smart'),P.text(preset,'cap'),P.text(preset,'cap',true)]) assert.ok(P.inspect(goal)?.valid);
+   assert.notEqual(P.text(preset,'cap'),P.text(preset,'cap',true));
+ }
  edit(goal,'日常阅读优先降温');textBtn(panel,'保存为预设').click();panel.querySelector('#sfAiPresetName').value='我的阅读方案';
  textBtn(panel,'保存预设').click();assert.equal(sent.length,0);
  const store=d.window.localStorage.getItem('sf_ai_prompt_presets_v1');
@@ -121,12 +129,16 @@ async function reenter(){document().dispatchEvent(new d.window.Event('visibility
  edit(goal,'主要刷视频，希望降温。');fault='network';textBtn(panel,'AI 调节').click();await wait();assert.equal(sent.length,1);
  assert.equal(sent[0].goal,'主要刷视频，希望降温。');assert.equal(sent[0].context.app,undefined);assert.equal(goal.disabled,true);
  fault='';textBtn(panel,'重试同一请求').click();await wait();assert.deepEqual(sent[0],sent[1]);
+ assert.deepEqual(sent[0].telemetry.current,{FSM_BATTERY_BIAS:0,FSM_LEARN_PROGRESS:-1,FSM_LEARN_RATE:100});
+ assert.match(panel.querySelector('.sf-preview').textContent,/自动 → 500/);
+ textBtn(panel,'结合 AI 建议').click();assert.match(panel.querySelector('.sf-preview').textContent,/自动 → 200/);
  assert.equal(writes,0);assert.equal(panel.querySelector('.sf-preview img'),null);textBtn(panel,'确认应用').click();await wait();assert.equal(writes,1);
- assert.match(panel.querySelector('.sf-ai-values').textContent,/省电偏向302/);
+ assert.match(panel.querySelector('.sf-ai-values').textContent,/省电倾向偏移302/);
  fault='wrong-mode';textBtn(panel,'AI 调节').click();await wait();assert.match(panel.textContent,/不符/);
  fault='inactive';await reenter();assert.match(panel.querySelector('.sf-ai-mode').textContent,/未确认/);
  assert.equal(textBtn(panel,'AI 调节').disabled,true);
  fault='';conf.STRATEGY='cap';await reenter();assert.match(panel.querySelector('.sf-ai-mode').textContent,/限频模式/);
+ assert.doesNotMatch(panel.textContent,/去登录|请先.*登录/);assert.equal(textBtn(panel,'AI 调节').disabled,false);
  textBtn(panel,'省电优先').click();assert.notEqual(goal.value,smartPreset);assert.match(goal.value,/频点/);
  assert.match(panel.querySelector('.sf-ai-values').textContent,/大核上限68%/);
  fault='wrong-mode';textBtn(panel,'AI 调节').click();await wait();assert.equal(writes,1);assert.match(panel.textContent,/不符/);
@@ -135,13 +147,17 @@ async function reenter(){document().dispatchEvent(new d.window.Event('visibility
  await enterApp(protectedPkg);panel=body();
  assert.equal(textBtn(panel,'AI 调节').disabled,true);assert.equal(measured,0);assert.match(panel.textContent,/不会覆盖/);
  await enterApp(pk);panel=body();fault='wrong-focus';const before=sent.length;
+ assert.match(goal.value,/这个应用/);assert.doesNotMatch(goal.value,/省电倾向/);
  textBtn(panel,'AI 调节').click();await wait();assert.equal(sent.length,before);
  fault='wrong-target';textBtn(panel,'AI 调节').click();await wait();assert.equal(writes,2);assert.match(panel.textContent,/不符/);
  fault='';textBtn(panel,'AI 调节').click();await wait();assert.match(panel.textContent,/示例视频（com.example.video）/);
  assert.equal(sent.at(-1).telemetry.frameSubmitHz,30);assert.equal(sent.at(-1).preference,'battery');
+ assert.match(sent.at(-1).goal,/这个应用/);
  textBtn(panel,'确认应用').click();await wait();assert.equal(writes,3);assert.match(panel.textContent,/限频模式.*前台/);
  fault='budget';textBtn(panel,'AI 调节').click();await wait();assert.match(panel.textContent,/100 万 Token/);
  fault='limit';textBtn(panel,'AI 调节').click();await wait();assert.match(panel.textContent,/今天已用完 3 次/);
- d.window.__sfTab('me');await wait();textBtn(me,'退出登录').click();await wait();assert.equal(session,false);
+ assert.equal(textBtn(panel,'AI 调节').disabled,true);
+ d.window.__sfTab('me');await wait();assert.equal(me.querySelector('form'),null);
+ assert.equal(writes,3);
  assert.deepEqual(errors,[]);console.log('PASS: config first; no scope select; editable preset/save/rename/delete; stable goal on retry; app routing and quota');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{if(d)d.window.close();});

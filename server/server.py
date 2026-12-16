@@ -18,6 +18,8 @@ ROUTES = {PREFIX + path: (method, name) for path, method, name in (
     ("/auth/logout", "POST", "logout"), ("/auth/me", "GET", "me"),
     ("/ai/tune", "POST", "tune"), ("/health", "GET", "health"))}
 ROUTES["/health"] = ("GET", "health")
+ROUTES[PREFIX + '/ai/guest/quota'] = ('POST', 'guest_quota')
+ROUTES[PREFIX + '/ai/guest/tune'] = ('POST', 'guest')
 MAX_BODY = 4096
 USERNAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{2,31}")
 BEARER = re.compile(r"Bearer ([A-Za-z0-9_-]{43})", re.IGNORECASE | re.ASCII)
@@ -50,7 +52,11 @@ class Application:
         return {"token": token, "user": {"username": name}, "quota": quota}
 
     def tune(self, account, body):
-        request_id, payload, fingerprint = tune_input(body)
+        parsed = tune_input(body)
+        return self.tune_validated(account, parsed)
+
+    def tune_validated(self, account, parsed):
+        request_id, payload, fingerprint = parsed
         provider = self.provider
         lease, saved, quota = self.store.reserve(account, request_id, fingerprint,
                                                   TOKEN_RESERVATION if provider is not None else None)
@@ -208,6 +214,33 @@ class Handler(BaseHTTPRequestHandler):
         if action in ("register", "login"):
             self.reply(201 if action == "register" else 200,
                        app.auth(action, self.peer(), self.json_body(length)))
+            return
+        if action in ('guest', 'guest_quota'):
+            body = self.json_body(length)
+            installation = body.pop('installation', None) if isinstance(body, dict) else None
+            if not isinstance(installation, str) or not re.fullmatch('[a-f0-9]{32}', installation) or installation == '0' * 32:
+                raise ApiError(400, 'INVALID_TUNE_REQUEST', 'Invalid installation identifier.')
+            app.store.throttle(action, self.peer(), '')
+            if action == 'guest_quota':
+                if body:
+                    raise ApiError(400, 'INVALID_TUNE_REQUEST', 'Unexpected quota fields.')
+                # 未调节过的安装无需创建账号记录。
+                account = app.store.guest(installation)
+                self.reply(200, {'quota': app.store.current_quota(account)})
+                return
+            # 三种入口共用同一安装额度。仍要求真实设备上下文，拒绝旧版无上下文的自由参数。
+            parsed = tune_input(body)
+            payload = parsed[1]
+            context = payload.get('context')
+            if not context:
+                raise ApiError(400, 'INVALID_TUNE_REQUEST', 'Device context is required.')
+            current = payload['telemetry'].get('current', {})
+            if 'app' in context:
+                if current:
+                    raise ApiError(400, 'INVALID_TUNE_REQUEST', 'App tuning cannot set device preferences.')
+            elif context['config']['strategy'] == 'smart' and 'FSM_BATTERY_BIAS' not in current:
+                raise ApiError(400, 'INVALID_TUNE_REQUEST', 'Smart preferences are required.')
+            self.reply(200, app.tune_validated(app.store.guest(installation, create=True), parsed))
             return
         values = self.headers.get_all("Authorization", [])
         match = BEARER.fullmatch(values[0]) if len(values) == 1 else None

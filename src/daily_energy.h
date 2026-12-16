@@ -41,6 +41,56 @@ static long energy_relief_target(long soft, long hard, int safe) {
   return safe && soft > 0 && hard > soft ? hard : soft;
 }
 
+/* 压力只放宽有证据的频率域。PSI 是全机信号，不能单独证明某簇忙。 */
+static int energy_policy_pressure(int peak, int psi, int threshold) {
+  return peak >= 90 || (peak >= 65 && threshold > 0 && psi >= threshold);
+}
+
+/* 短窗口用 PSI 累计等待量而非 avg10；计数回退、暂停或采样过密时不外推。 */
+static int energy_wait_pct(long long before_us, long long after_us, long elapsed_ms) {
+  if (before_us < 0 || after_us < before_us || elapsed_ms < 100 || elapsed_ms > 2500) return -1;
+  long long delta = after_us - before_us;
+  if (delta > elapsed_ms * 1100LL) return -1;
+  return delta >= elapsed_ms * 1000LL ? 100 : (int)(delta * 100 / (elapsed_ms * 1000LL));
+}
+
+/* 只给连续、低压力且实际触顶的样本一次尝试机会。限时结束后回到基础帽
+ * 重新观测，不能以「调低之后频率变低了」作为下一次收紧的依据。 */
+struct lim_trial {
+  long deadline, retry_at;
+  int high_samples, baseline, setbacks;
+};
+
+static void lim_trial_begin(struct lim_trial *t, long now, int peak) {
+  t->deadline = now + 6000;
+  t->high_samples = 0;
+  t->baseline = peak;
+}
+
+static int lim_trial_expired(const struct lim_trial *t, long now, int peak, int wait) {
+  return !t->deadline || now >= t->deadline || wait < 0 || wait >= 5 || peak < 0 || peak >= 55 ||
+         (peak >= 35 && peak >= t->baseline + 15);
+}
+
+static void lim_trial_stop(struct lim_trial *t, long now, int pressure) {
+  if (pressure) {
+    if (t->setbacks < 4) t->setbacks++;
+  } else if (t->setbacks > 0) t->setbacks--;
+  t->deadline = 0;
+  t->high_samples = 0;
+  t->retry_at = now + (3000L << t->setbacks);
+}
+
+static int lim_trial_candidate(struct lim_trial *t, long now, long cap, long live, int peak) {
+  if (now < t->retry_at || cap <= 0 || live <= 0 || live > cap || live * 100LL < cap * 84LL ||
+      peak < 0 || peak >= 35) {
+    t->high_samples = 0;
+    return 0;
+  }
+  if (t->high_samples < 2) t->high_samples++;
+  return t->high_samples >= 2;
+}
+
 /* Integral of sampled battery discharge. mW * ms / 1000 = mJ.
  * Invalid samples break the integral; never fill gaps with zero or stale data. */
 struct energy_window {
@@ -58,4 +108,52 @@ static void energy_window_update(struct energy_window *w, long now, long mw) {
   w->stamp = now;
   w->power = mw;
 }
+
+/* 电量计是累计量，待机时用包含挂起的 BOOTTIME，不能拿最后一次瞬时功率外推。 */
+enum { DRAIN_NONE, DRAIN_OFF, DRAIN_IDLE };
+struct standby_meter {
+  long stamp, remaining, elapsed[3], used[3];
+  int phase;
+};
+
+static int meter_sane(long uah, long full) {
+  return full >= 300000 && full <= 30000000 && uah > 0 && uah <= full * 11 / 10;
+}
+
+static void standby_sample(struct standby_meter *m, long now, int phase, long uah) {
+  if (now <= 0 || uah <= 0 || phase < DRAIN_OFF || phase > DRAIN_IDLE) {
+    m->phase = DRAIN_NONE;
+    return;
+  }
+  long dt = now - m->stamp, delta = m->remaining - uah;
+  /* 跳变、回充、换阶段和跨超长缺口均只重置基线。电量计取整不动的区间也要计时。 */
+  if (phase == m->phase && dt > 0 && dt <= 12L*3600000 && delta >= 0 &&
+      delta <= 2000 + dt * 3000LL / 3600) {
+    m->elapsed[phase] += dt;
+    m->used[phase] += delta;
+  }
+  m->stamp = now; m->remaining = uah; m->phase = phase;
+}
+
+/* 降频才平滑，突发需求不等均值。周期采样看 8 次，系统统计看 5 次。 */
+struct lim_history { long demand[8]; int n, next, width; };
+static long lim_smoothed(struct lim_history *h, long demand, int perf) {
+  int width = perf ? 8 : 5;
+  if (h->width != width || demand <= 0) *h = (struct lim_history){.width=width};
+  if (demand <= 0) return demand;
+  h->demand[h->next] = demand;
+  h->next = (h->next + 1) % width;
+  if (h->n < width) h->n++;
+  long sum = 0;
+  for (int i=0; i<h->n; i++) sum += h->demand[i];
+  long mean = sum / h->n;
+  return mean > demand ? mean : demand;
+}
+
+static int sleep_opp_safe(long base, long opp, long floor, long hw_max) {
+  /* 留足通知突发余量：只允许相邻档且降幅不超过 12% 和 250MHz。 */
+  return base > 0 && hw_max >= base && floor > 0 && opp > floor && opp < base &&
+         opp * 100LL >= base * 88LL && base - opp <= 250000 && opp * 100LL >= hw_max * 40LL;
+}
+
 #endif

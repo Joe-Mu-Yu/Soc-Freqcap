@@ -30,7 +30,8 @@ internal object SocCloud {
     private val errorPattern = Regex("[A-Z_]{1,64}")
     private val dates = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
     private val tuning = mapOf("FSM_ALPHA" to 0..1000, "FSM_TICK_S" to 1..10, "FSM_LEARN_RATE" to 10..500)
-    private val smartTuning = mapOf("FSM_ALPHA" to 0..1000, "FSM_LEARN_RATE" to 10..500)
+    private val smartTuning = mapOf("FSM_BATTERY_BIAS" to 0..1000, "FSM_LEARN_PROGRESS" to -1..1000,
+        "FSM_LEARN_RATE" to 0..1000)
     private val fixedTuning = mapOf("CPU_PCT_BIG" to 35..100, "CPU_PCT_MID2" to 35..100,
         "CPU_PCT_MID" to 35..100, "CPU_PCT_LITTLE" to 35..100, "GPU_PCT" to 30..100)
     private val appTuning = mapOf("APP_CPU_BIG_PCT" to 35..100, "APP_CPU_OTHER_PCT" to 35..100, "APP_GPU_PCT" to 30..100)
@@ -42,6 +43,8 @@ internal object SocCloud {
     private enum class Op(val path: String, val post: Boolean, val auth: Boolean, val body: Boolean) {
         REGISTER("/auth/register", true, false, true), LOGIN("/auth/login", true, false, true),
         ME("/auth/me", false, true, false), LOGOUT("/auth/logout", true, true, false),
+        GUEST_QUOTA("/ai/guest/quota", true, false, true),
+        GUEST_TUNE("/ai/guest/tune", true, false, true),
         TUNE("/ai/tune", true, true, true)
     }
 
@@ -51,6 +54,8 @@ internal object SocCloud {
             "login" -> Op.LOGIN
             "me" -> Op.ME
             "logout" -> Op.LOGOUT
+            "guestQuota" -> Op.GUEST_QUOTA
+            "guestTune" -> Op.GUEST_TUNE
             "tune" -> Op.TUNE
             else -> null
         }
@@ -132,7 +137,16 @@ internal object SocCloud {
             } else {
                 require(result.getString("scope") == "device" && !result.has("target"))
                 clean.put("scope", "device")
-                if (strategy == "smart") smartTuning else fixedTuning
+                if (strategy != "smart") fixedTuning else smartTuning
+                    .also {
+                        val current = input.getJSONObject("telemetry").getJSONObject("current")
+                        for ((key, range) in smartTuning) {
+                            val old = integer(current, key, range)
+                            if (!changeSet.has(key)) continue
+                            val next = integer(changeSet, key, range)
+                            require(next != old && (key != "FSM_BATTERY_BIAS" || kotlin.math.abs(next - old) <= 500))
+                        }
+                    }
             }
         }
         require(changeSet.length() in 1..minOf(keys.size, 3))
@@ -140,19 +154,29 @@ internal object SocCloud {
         return clean.put("changes", counters)
     }
 
+    // 只在原生层附上安装随机数。无需硬件标识，不向网页或模型暴露。
+    private fun guestBody(context: Context, raw: String): String {
+        val prefs = context.getSharedPreferences("soc_ai_guest", Context.MODE_PRIVATE)
+        val id = prefs.getString("installation", null) ?: java.util.UUID.randomUUID().toString().replace("-", "").also {
+            check(prefs.edit().putString("installation", it).commit())
+        }
+        return JSONObject(raw).put("installation", id).toString()
+    }
+
     private fun operate(context: Context, op: Op, raw: String): JSONObject {
         var token = if (op.auth) Vault.read(context) else null
         if (op.auth && token == null) {
             return if (op == Op.LOGOUT) JSONObject().put("ok", true) else failure("UNAUTHORIZED")
         }
-        val body = if (op.body) raw.toByteArray(Charsets.UTF_8) else null
+        val guest = op == Op.GUEST_TUNE || op == Op.GUEST_QUOTA
+        val body = if (op.body) (if (guest) guestBody(context, raw) else raw).toByteArray(Charsets.UTF_8) else null
         if (body != null && body.size !in 2..4096) return failure("BAD_REQUEST")
         val connection = URL(BASE + op.path).openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
             connection.connectTimeout = 7000
-            connection.readTimeout = if (op == Op.TUNE) 42000 else 10000
+            connection.readTimeout = if (op == Op.TUNE || op == Op.GUEST_TUNE) 42000 else 10000
             connection.requestMethod = if (op.post) "POST" else "GET"
             connection.setRequestProperty("Accept", "application/json")
             if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
@@ -163,6 +187,7 @@ internal object SocCloud {
                 connection.outputStream.use { it.write(body) }
             }
             val status = connection.responseCode
+            if (guest && status == 404) return failure("GUEST_UNAVAILABLE")
             if (status == 401 && op.auth) {
                 Vault.clear(context)
                 return if (op == Op.LOGOUT) JSONObject().put("ok", true) else failure("UNAUTHORIZED")
@@ -191,12 +216,13 @@ internal object SocCloud {
                     payload.put("ok", true)
                 }
                 Op.ME -> identity(data).put("ok", true)
+                Op.GUEST_QUOTA -> JSONObject().put("ok", true).put("quota", quota(data.getJSONObject("quota")))
                 Op.LOGOUT -> {
                     require(data.getBoolean("ok"))
                     Vault.clear(context)
                     JSONObject().put("ok", true)
                 }
-                Op.TUNE -> JSONObject().put("ok", true).put("recommendation", suggestion(data, JSONObject(raw)))
+                Op.TUNE, Op.GUEST_TUNE -> JSONObject().put("ok", true).put("recommendation", suggestion(data, JSONObject(raw)))
                     .put("quota", quota(data.getJSONObject("quota")))
             }
         } finally {

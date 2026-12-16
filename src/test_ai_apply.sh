@@ -16,19 +16,29 @@ expect_fail_unchanged() {
   printf '%s\n' "$out" | rg -q -F "E/$expected"
   [ "$(sha256sum "$CONF")" = "$before" ]
 }
-expect_fail_unchanged AI_MODE ai_apply FSM_ALPHA=0:500
+expect_fail_unchanged AI_MODE ai_apply invalid FSM_BATTERY_BIAS=0:500
 A conf_set STRATEGY smart >/dev/null
-expect_fail_unchanged BAD_KEY ai_apply FSM_TEMP_IN=75:80
-expect_fail_unchanged RANGE ai_apply FSM_ALPHA=0:1001
-expect_fail_unchanged BAD_ARGS ai_apply FSM_ALPHA=0:100 FSM_ALPHA=0:300
-expect_fail_unchanged AI_STALE ai_apply FSM_ALPHA=0:300 FSM_LEARN_RATE=50:200
-expect_fail_unchanged RANGE ai_apply FSM_ALPHA=0:300 FSM_LEARN_RATE=100:501
-A ai_apply FSM_ALPHA=0:350 FSM_LEARN_RATE=100:180 | rg -x 'OK 2'
-for v in FSM_ALPHA=350 FSM_LEARN_RATE=180; do rg -qxF "$v" "$CONF"; done
-expect_fail_unchanged AI_STALE ai_apply FSM_ALPHA=0:300
-# Normal writes and AI apply serialize on the same lock.
-(A ai_apply FSM_ALPHA=350:700 >"$TMP/a" 2>&1; echo ok >>"$TMP/a") & p1=$!
-(A ai_apply FSM_ALPHA=350:800 >"$TMP/b" 2>&1; echo ok >>"$TMP/b") & p2=$!
+mkdir -p "$SOCFREQ_DATA_DIR/run"
+frame() {
+  token=$(sha256sum "$CONF" | cut -d ' ' -f1)
+  printf 'smart_tuning_protocol=2\nstrat=1\nscreen=on\nstate=normal\npid=12\nhandoff_pending=0\nfsm_bounds=1\nfsm_learn=1\nbattery_bias=%s\nlearn_progress=%s\nlearn_rate=%s\nlearning_weight=250\n' "$@" > "$SOCFREQ_DATA_DIR/run/status"
+}
+frame 0 -1 80
+expect_fail_unchanged BAD_KEY ai_apply "$token" FSM_ALPHA=0:300
+expect_fail_unchanged BAD_KEY ai_apply "$token" FSM_TICK_S=2:3
+expect_fail_unchanged RANGE ai_apply "$token" FSM_BATTERY_BIAS=0:501
+expect_fail_unchanged BAD_ARGS ai_apply "$token" FSM_BATTERY_BIAS=0:100 FSM_BATTERY_BIAS=0:300
+expect_fail_unchanged AI_STALE ai_apply "$token" FSM_BATTERY_BIAS=0:300 FSM_LEARN_RATE=50:200
+expect_fail_unchanged RANGE ai_apply "$token" FSM_LEARN_PROGRESS=-1:-2
+expect_fail_unchanged RANGE ai_apply "$token" FSM_LEARN_RATE=80:1001
+A ai_apply "$token" FSM_BATTERY_BIAS=0:350 FSM_LEARN_PROGRESS=-1:200 FSM_LEARN_RATE=80:0 | rg -x 'OK 3'
+for v in FSM_BATTERY_BIAS=350 FSM_LEARN_PROGRESS=200 FSM_LEARN_RATE=0; do rg -qxF "$v" "$CONF"; done
+expect_fail_unchanged AI_STALE ai_apply "$token" FSM_LEARN_PROGRESS=200:-1
+frame 350 200 0
+A ai_apply "$token" FSM_LEARN_PROGRESS=200:-1 | rg -x 'OK 1'
+frame 350 -1 0
+(A ai_apply "$token" FSM_BATTERY_BIAS=350:700 >"$TMP/a" 2>&1; echo ok >>"$TMP/a") & p1=$!
+(A ai_apply "$token" FSM_BATTERY_BIAS=350:800 >"$TMP/b" 2>&1; echo ok >>"$TMP/b") & p2=$!
 wait "$p1" || :; wait "$p2" || :
 [ "$(rg -l -x 'ok' "$TMP/a" "$TMP/b" | wc -l)" -eq 1 ]
 [ "$(rg -l -x 'E/AI_STALE' "$TMP/a" "$TMP/b" | wc -l)" -eq 1 ]
