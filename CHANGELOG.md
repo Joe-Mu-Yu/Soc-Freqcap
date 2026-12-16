@@ -2,6 +2,12 @@
 
 **V2.6 Beta3 下载：[夸克网盘](https://pan.quark.cn/s/de5805a9b272) · [GitHub 模块 ZIP](https://github.com/Mess1on/Soc-Freqcap/raw/main/releases/Soc-Freqcap_V2.6_Beta3.zip)**
 
+## 未发布 · 许可证改为 PolyForm 非商业许可 1.0.0
+
+- 项目整体许可由 GPL-3.0 改为 **PolyForm Noncommercial License 1.0.0**（SPDX：`PolyForm-Noncommercial-1.0.0`），仅允许非商业用途、**禁止商用**；商业使用须事先取得版权人书面授权。
+- 此前发布的历史版本仍按其发布时附带的 GPL-3.0 分发；`native/ktufps/` 等第三方组件保留各自原许可。
+- 同步更新 `LICENSE`、`NOTICE.md`、`README.md` 及本项目自写文件的 SPDX 标识。
+
 ## V2.6 Beta3 ｜ versionCode 26003
 
 - 恢复管理器云更新。未带更新入口的本地测试包请先手动安装一次 GitHub 发布 ZIP。

@@ -4,7 +4,7 @@
 
 **按百分比给 CPU / GPU 封顶，进游戏自动交还系统**
 
-[![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-PolyForm--Noncommercial--1.0.0-orange.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/Version-V2.6%20Beta3-2f6bff.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%C2%B7%20arm64--v8a-3ddc84.svg)](#安装)
 [![Root](https://img.shields.io/badge/Root-KernelSU%20%7C%20Magisk%20%7C%20APatch-orange.svg)](#安装)
@@ -185,6 +185,6 @@ $D/socfreqd cores                     # 各簇当前频点与封顶
 
 ## 许可
 
-本项目以 **GNU General Public License v3.0（GPL-3.0）** 发布。完整条款见 [LICENSE](LICENSE)，版权与许可声明见 [NOTICE.md](NOTICE.md)。
+本项目以 **PolyForm Noncommercial License 1.0.0（PolyForm 非商业许可 1.0.0）** 发布，仅允许非商业用途，**禁止商用**。完整条款见 [LICENSE](LICENSE)，版权与许可声明见 [NOTICE.md](NOTICE.md)。
 
-再分发时请保留版权与许可证声明、提供完整对应源码，并让修改版继续以 GPL-3.0 授权。本软件不提供任何担保。
+再分发时请保留版权与许可证声明并注明修改；商业使用须事先取得版权人书面授权。本软件不提供任何担保。

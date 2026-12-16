@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-only */
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {JSDOM, ResourceLoader, VirtualConsole} = require('jsdom');
