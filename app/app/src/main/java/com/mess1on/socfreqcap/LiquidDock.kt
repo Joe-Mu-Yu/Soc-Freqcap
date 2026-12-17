@@ -35,6 +35,12 @@ private class Refraction(val ui:MainActivity) {
             image.eraseColor(ui.bg)
             val count=capture.save()
             capture.scale(ratio,ratio)
+            // Sample the stationary scene in container space before translating the scrolled content.
+            if(ui.pagePaper!=null){
+                val behind=capture.save()
+                capture.translate((extra-host.left).toFloat(),(extra-host.top).toFloat())
+                try{ui.container.background?.draw(capture)}finally{capture.restoreToCount(behind)}
+            }
             val x=ui.scroll.left+ui.page.left-host.left+extra
             val y=ui.scroll.top+ui.page.top-ui.scroll.scrollY-host.top+extra
             capture.translate(x.toFloat(),y.toFloat())

@@ -53,6 +53,7 @@ internal class MainActivity:Activity(){
     var conf:Fields=emptyMap();var status:Fields=emptyMap()
     var installed:List<Pair<String,String>> = emptyList()
     val appsState=AppBook();var logs="";var source="all"
+    lateinit var paper:BackgroundEditor
     var cores:Fields=emptyMap()
     val historyHz=ArrayDeque<Float>()
     var refreshReadings:(()->Unit)?=null
@@ -61,13 +62,34 @@ internal class MainActivity:Activity(){
     val main=Handler(Looper.getMainLooper())
     val tick=object:Runnable{override fun run(){if(started&&!isFinishing&&!isDestroyed){poll();main.postDelayed(this,3000)}}}
 
-    override fun onCreate(state:Bundle?){super.onCreate(state);prepareTheme();chrome();demo=BuildConfig.SOC_PREVIEW&&!prefs.getBoolean("connect",false);if(demo)demoSample();setContentView(layout());render(false);if(!demo)connect()}
+    override fun onCreate(state:Bundle?){
+        super.onCreate(state)
+        paper=BackgroundEditor(this)
+        prepareTheme();chrome()
+        demo=BuildConfig.SOC_PREVIEW && !prefs.getBoolean("connect",false)
+        if(demo)demoSample()
+        setContentView(layout());render(false)
+        paper.restore(state)
+        if(!demo)connect()
+    }
     override fun onConfigurationChanged(c:Configuration){super.onConfigurationChanged(c);redress()}
+    override fun onSaveInstanceState(out:Bundle){paper.saveInstance(out);super.onSaveInstanceState(out)}
+    override fun onActivityResult(request:Int,result:Int,data:Intent?){super.onActivityResult(request,result,data);if(request==BackgroundEditor.PICK)paper.receive(result,data)}
     override fun onResume(){super.onResume();started=true;if(route=="access")render();GameWatchService.syncPanelRecents(this);main.removeCallbacks(tick);main.postDelayed(tick,900)}
     override fun onPause(){started=false;main.removeCallbacks(tick);super.onPause()}
     override fun onDestroy(){epoch++;started=false;main.removeCallbacksAndMessages(null);modal?.dismiss();io.shutdownNow();super.onDestroy()}
     override fun onBackPressed(){back()}
     fun toast(s:String){if(!isFinishing&&!isDestroyed)Toast.makeText(this,s,Toast.LENGTH_SHORT).show()}
+    fun applyPaper(){
+        container.background=pagePaper?.let{PaperSurface(it,bg)} ?: android.graphics.drawable.ColorDrawable(bg)
+        protectBars()
+        render()
+    }
+    private fun protectBars(){
+        val scrim=if(pagePaper==null)Color.TRANSPARENT else alphaOf(bg,.82f)
+        window.statusBarColor=scrim
+        window.navigationBarColor=if(Build.VERSION.SDK_INT<26 && pagePaper!=null)Color.BLACK else scrim
+    }
 
     private fun prepareTheme(){
         dark=when(prefs.getString("scheme","auto")){"light"->false;"dark"->true;else->resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES}
@@ -76,7 +98,7 @@ internal class MainActivity:Activity(){
     }
     fun isLowRam()=(getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice==true
     private fun chrome(){
-        window.statusBarColor=Color.TRANSPARENT;window.navigationBarColor=Color.TRANSPARENT
+        protectBars()
         if(Build.VERSION.SDK_INT>=29)window.isNavigationBarContrastEnforced=false
         var flags=View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         if(!dark)flags=flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or if(Build.VERSION.SDK_INT>=26)View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
@@ -85,9 +107,9 @@ internal class MainActivity:Activity(){
     fun redress(){val y=if(::scroll.isInitialized)scroll.scrollY else 0;modal?.dismiss();prepareTheme();chrome();setContentView(layout());render(false,y)}
 
     private fun layout():View{
-        container=FrameLayout(this).apply{setBackgroundColor(bg)}
+        container=FrameLayout(this).apply{background=pagePaper?.let{PaperSurface(it,bg)} ?: android.graphics.drawable.ColorDrawable(bg)}
         scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;isFillViewport=true;clipToPadding=false;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
-        page=column().apply{setBackgroundColor(bg);isFocusableInTouchMode=true}
+        page=column().apply{setBackgroundColor(Color.TRANSPARENT);isFocusableInTouchMode=true}
         val width=resources.displayMetrics.widthPixels;val pad=max(dp(if(resources.configuration.screenWidthDp<360)14 else 18),(width-dp(620))/2)
         page.setPadding(pad,dp(12),pad,dp(128));scroll.addView(page,FrameLayout.LayoutParams(-1,-2));container.addView(scroll,FrameLayout.LayoutParams(-1,-1))
         dock=LiquidDock(this)
@@ -101,13 +123,13 @@ internal class MainActivity:Activity(){
     private val offsets=IntArray(4)
     fun tab(i:Int){if(i !in roots.indices)return;if(history.size==1&&index==i){dock.select(i,true);if(motion)scroll.smoothScrollTo(0,0) else scroll.scrollTo(0,0);return};if(history.size==1)offsets[index]=scroll.scrollY;index=i;history=mutableListOf(roots[i].copy());move(offsets[i])}
     fun go(name:String,title:String,arg:String=""){val root=roots.indexOfFirst{it.name==name};if(root>=0){tab(root);return};history.last().y=scroll.scrollY;history.add(Screen(name,title,arg));move(0)}
-    fun back(){when{history.size>1->{history.removeAt(history.lastIndex);move(history.last().y)};index!=0->tab(0);else->finish()}}
+    fun back(){if(paper.interceptBack())return;when{history.size>1->{history.removeAt(history.lastIndex);move(history.last().y)};index!=0->tab(0);else->finish()}}
     private fun move(y:Int){epoch++;modal?.dismiss();render(false,y,true);when(route){"apps","sleep","white"->if(ready)readBook();"logs"->if(ready)readLogs();"home","monitor"->poll();"quota","ai"->if(ready)queryGuestQuota()}}
 
     fun render(keep:Boolean=true,position:Int=0,animate:Boolean=false){
         if(isFinishing||isDestroyed)return;val pass=++paintId;val y=if(keep)scroll.scrollY else position;refreshReadings=null;page.removeAllViews();page.requestFocus();val primary=history.size==1;dock.visibility=if(primary)View.VISIBLE else View.GONE;dock.select(index,animate);heading(history.last().title,primary)
-        if(route!="home"&&!ready)card{row(this,when{demo->"只读预览";connected->"模块已停用";else->"模块未连接"},if(demo)"示例数据，不写入设备" else currentError.take(72),if(!connected)"连接" else "",icon="info",action=if(!connected)({requestConnection()}) else null)}
-        when(route){"home"->drawHome();"apps","sleep","white"->drawBook();"settings","access","theme","logs","about","manage","features","support"->drawSettings();"monitor","energy","readback"->drawMonitor();"ai","quota","fps"->drawStudio();else->if(route.startsWith("ai_"))drawStudio() else drawPolicy()}
+        if(route !in listOf("home","wallpaper","theme") && !ready)card{row(this,when{demo->"只读预览";connected->"模块已停用";else->"模块未连接"},if(demo)"示例数据，不写入设备" else currentError.take(72),if(!connected)"连接" else "",icon="info",action=if(!connected)({requestConnection()}) else null)}
+        when(route){"home"->drawHome();"apps","sleep","white"->drawBook();"settings","access","theme","wallpaper","logs","about","manage","features","support"->drawSettings();"monitor","energy","readback"->drawMonitor();"ai","quota","fps"->drawStudio();else->if(route.startsWith("ai_"))drawStudio() else drawPolicy()}
         if(animate&&motion){page.alpha=.45f;page.translationY=dp(8).toFloat();page.animate().alpha(1f).translationY(0f).setDuration(190).start()};page.post{if(pass==paintId&&!isDestroyed){scroll.scrollTo(0,y);dock.changed()}}
     }
     private fun heading(title:String,primary:Boolean){
@@ -115,6 +137,11 @@ internal class MainActivity:Activity(){
         if(!primary)bar.addView(iconButton("back","返回"){back()},lp(dp(48),dp(48)))
         val t=label(title,if(primary)32f else 26f,ink,true);if(Build.VERSION.SDK_INT>=28)t.isAccessibilityHeading=true;t.letterSpacing=-.02f;bar.addView(t,lp(0,-2,1f))
         if(primary)t.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD)
+        if(pagePaper!=null){
+            t.background=round(alphaOf(bg,.88f),18)
+            t.setPadding(dp(12),dp(5),dp(12),dp(6))
+            (t.layoutParams as LinearLayout.LayoutParams).marginEnd=dp(5)
+        }
         if(route=="home")bar.addView(iconButton("spark","AI 调节"){go("ai","AI 调节")},lp(dp(48),dp(48)))
         when(route){"settings"->bar.addView(iconButton("sun","外观"){go("theme","外观")},lp(dp(48),dp(48)));"apps","white"->bar.addView(iconButton("search","搜索应用"){searchBook()},lp(dp(48),dp(48)));"home","monitor","energy","logs","policy","readback"->bar.addView(iconButton("refresh",if(demo)"刷新：确认连接本机模块" else "刷新"){refreshPage()},lp(dp(48),dp(48)))};page.addView(bar,lp())
     }

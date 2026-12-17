@@ -39,16 +39,25 @@ internal fun MainActivity.iconButton(name:String,description:String,action:()->U
 }
 internal fun MainActivity.section(title:String,note:String=""){
     val r=horizontal().apply{setPadding(dp(6),dp(11),dp(6),dp(9))}
-    page.addView(r,lp())
-    r.addView(label(title,15,muted,true).apply{if(Build.VERSION.SDK_INT>=28)isAccessibilityHeading=true},lp(0,-2,1f))
-    if(note.isNotEmpty())r.addView(label(note,12,muted).apply{maxWidth=resources.displayMetrics.widthPixels*2/5;gravity=Gravity.END})
+    if(pagePaper!=null){
+        r.background=round(alphaOf(bg,.87f),14)
+        r.setPadding(dp(12),dp(8),dp(12),dp(8))
+    }
+    page.addView(r,lp().apply{if(pagePaper!=null)bottomMargin=dp(8)})
+    r.addView(label(title,15,readableInk,true).apply{if(Build.VERSION.SDK_INT>=28)isAccessibilityHeading=true},lp(0,-2,1f))
+    if(note.isNotEmpty())r.addView(label(note,12,readableInk).apply{maxWidth=resources.displayMetrics.widthPixels*2/5;gravity=Gravity.END})
 }
 internal fun MainActivity.card(block:LinearLayout.()->Unit){
-    val box=column().apply {background=round(surface,24);clipToOutline=true;setPadding(0,dp(3),0,dp(3));block()}
+    val box=column().apply {background=round(cardTint,24);clipToOutline=true;setPadding(0,dp(3),0,dp(3));block()}
     page.addView(box,lp().apply{bottomMargin=dp(12)})
 }
 internal fun MainActivity.note(text:String){
-    page.addView(label(text,13,muted).apply{setPadding(dp(7),0,dp(7),dp(13));setLineSpacing(dp(3).toFloat(),1f)},lp())
+    val covered=pagePaper!=null
+    page.addView(label(text,13,readableInk).apply{
+        if(covered){background=round(alphaOf(bg,.88f),16);setPadding(dp(12),dp(9),dp(12),dp(9))}
+        else setPadding(dp(7),0,dp(7),dp(13))
+        setLineSpacing(dp(3).toFloat(),1f)
+    },lp().apply{if(covered)bottomMargin=dp(12)})
 }
 internal fun MainActivity.bodyText(box:LinearLayout,text:String,size:Int=15,color:Int=muted){
     box.addView(label(text,size,color).apply{setLineSpacing(dp(3).toFloat(),1f);setPadding(dp(18),dp(12),dp(18),dp(12))},lp())

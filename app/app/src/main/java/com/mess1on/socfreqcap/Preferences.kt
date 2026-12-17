@@ -49,6 +49,10 @@ private fun MainActivity.appearance(){
             choose("强调色",accents,idx){prefs.edit().putInt("color",it).apply();redress()}
         }
     }
+    section("背景")
+    card {
+        row(this,"自定义背景","本机图片 · 取景与模糊",paper.state?.style?.target?.title?:"默认","photo"){paper.open()}
+    }
     section("材质与动效")
     card {
         toggle(this,"液态玻璃",if(isLowRam())"低内存设备已使用实色底栏" else "滚动时折射底栏下方的内容",glass,!isLowRam()){
@@ -125,6 +129,7 @@ private fun MainActivity.manage(){
 internal fun MainActivity.drawSettings(){
     when(route){
         "theme"->appearance()
+        "wallpaper"->drawWallpaper()
         "logs"->logsPage()
         "access"->accessPage()
         "manage"->manage()
@@ -155,6 +160,7 @@ internal fun MainActivity.drawSettings(){
             section("偏好设置")
             card{
                 row(this,"外观",value=if(dark)"深色" else "浅色",icon="sun"){go("theme","外观")}
+                row(this,"自定义背景",if(paper.state==null)"未设置" else "已设置",icon="photo"){paper.open()}
                 row(this,"游戏识别",icon="shield"){go("access","游戏识别")}
                 row(this,"后台与休眠",icon="moon"){go("sleep","后台与休眠")}
             }

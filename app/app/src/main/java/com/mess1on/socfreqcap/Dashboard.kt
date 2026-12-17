@@ -73,7 +73,8 @@ internal fun MainActivity.drawHome(){
                 MeasureSpec.makeMeasureSpec(measuredHeight,MeasureSpec.EXACTLY))
         }
     }.apply{background=round(accent,30);clipToOutline=true}
-    frame.addView(Tide(this),FrameLayout.LayoutParams(-1,0))
+    val artwork=heroPaper?.let{ selected -> PaperView(this,true).apply{show(selected)} } ?: Tide(this)
+    frame.addView(artwork,FrameLayout.LayoutParams(-1,0))
     val content=column().apply{setPadding(dp(21),dp(18),dp(18),dp(20))}
     val white=Color.WHITE
     val top=horizontal()

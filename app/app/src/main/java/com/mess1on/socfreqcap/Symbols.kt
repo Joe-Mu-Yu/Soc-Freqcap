@@ -45,6 +45,7 @@ internal class SymbolView(context:Context,val glyph:String,color:Int,private val
             "close"->{line(6,6,18,18);line(6,18,18,6)}
             "check"->line(4,12,10,18,20,6)
             "search"->{ring(10f,10f,7f);line(15,15,21,21)}
+            "photo" -> {box(3,3,18,18,4f);ring(8.5f,8.5f,1.5f);line(4,18,9,13,12,16,17,10,21,14)}
             "refresh" -> RefreshMark.trace(this)
             "bolt"->{line(14,2,4,14,11,14,10,22,20,10,13,10);close()}
             "cpu"->{box(5,5,14,14,3.5f);box(9,9,6,6);for(i in 9..15 step 6){line(i,2,i,5);line(i,19,i,22);line(2,i,5,i);line(19,i,22,i)}}
