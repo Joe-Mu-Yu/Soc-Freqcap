@@ -65,10 +65,10 @@ ui_print ""
 ui_print "  配置：/data/adb/soc_freqcap/socfreq.conf"
 ui_print "  名单：/data/adb/soc_freqcap/games.txt"
 ui_print "  日志：/data/adb/soc_freqcap/socfreqd.log"
-ui_print "  深度睡眠新装默认开启，可在 WebUI 的「睡眠」页关闭"
+ui_print "  深度睡眠新装默认开启，可在独立 App 的「睡眠」页关闭"
 ui_print "  （都在模块目录之外，升级模块不会覆盖你的改动）"
 ui_print ""
-ui_print "  安装完成后按最后一行提示操作（重启 / 直接打开 WebUI）"
+ui_print "  安装完成后按最后一行提示操作（重启 / 直接打开独立 App）"
 ui_print "━━━━━━━━━━━━━━━━━━━━"
 ui_print " "
 
@@ -377,7 +377,7 @@ if [ -f "$DATA/socfreq.conf" ] && [ -f "$MODPATH/socfreq.conf" ]; then
     _k=${_line%%=*}
     # 熄屏策略是行为开关：通用补键循环不碰它，下面按旧值单独迁移。
     [ "$_k" = SCREEN_POLICY ] && continue
-    grep -q "^${_k}=" "$DATA/socfreq.conf" 2>/dev/null && continue
+    grep -q "^[[:space:]]*${_k}=" "$DATA/socfreq.conf" 2>/dev/null && continue
     printf '%s\n' "$_line" >> "$DATA/socfreq.conf" 2>/dev/null && _added=$((_added + 1))
   done < "$MODPATH/socfreq.conf"
   # 熄屏轻巡检改为常开：存量用户不管原来选的是交还系统还是 keep，覆盖

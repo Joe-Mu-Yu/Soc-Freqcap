@@ -7,7 +7,7 @@ enum cap_result { CAP_REJECTED = -2, CAP_ERROR = -1, CAP_READY = 0, CAP_SETTLING
 struct cap_record {
   char path[320];
   long before, previous, wanted;
-  int cpu;
+  int cpu, preparing; /* 写前意图不是已提交的 CPU 请求。 */
   long settle_until;
   unsigned long long dev, ino;  /* 启动期内识别同路径下重建的驱动节点 */
 };
@@ -16,6 +16,7 @@ static int g_cap_records_n, g_cap_records_bad;
 
 static int cap_record_parse(const char *line, struct cap_record *r) {
   int end = 0;
+  r->preparing = 0;
   r->settle_until = 0;
   r->dev = r->ino = 0;
   if (sscanf(line, "%319s %ld %ld %ld %d%n", r->path, &r->before, &r->previous,
@@ -27,6 +28,11 @@ static int cap_record_parse(const char *line, struct cap_record *r) {
     if (line[end] == ' ') {
       if (sscanf(line + end, " %llu %llu%n", &r->dev, &r->ino, &extra) != 2 || (!r->ino && r->dev)) return 0;
       end += extra;
+      if (!strcmp(line+end," P\n")) {
+        if (r->cpu!=1 || !r->ino || !r->settle_until) return 0;
+        r->preparing=1;
+        end+=2;
+      }
     }
   }
   return line[end] == '\n' && !line[end + 1] &&
@@ -41,9 +47,9 @@ static int cap_records_save(const struct cap_record *rows, int n) {
   if (!f) return -1;
   int failed = 0;
   for (int i = 0; i < n; i++)
-    if (fprintf(f, "%s %ld %ld %ld %d %ld %llu %llu\n", rows[i].path, rows[i].before,
+    if (fprintf(f, "%s %ld %ld %ld %d %ld %llu %llu%s\n", rows[i].path, rows[i].before,
                 rows[i].previous, rows[i].wanted, rows[i].cpu, rows[i].settle_until,
-                rows[i].dev, rows[i].ino) < 0) failed = 1;
+                rows[i].dev, rows[i].ino, rows[i].preparing ? " P" : "") < 0) failed = 1;
   if (fclose(f)) failed = 1;
   if (failed || rename(CAPS_JOURNAL ".tmp", CAPS_JOURNAL)) {
     unlink(CAPS_JOURNAL ".tmp");
@@ -107,6 +113,10 @@ static int cap_identity(const struct cap_record *r) {
   return r->ino == st.st_ino && r->dev == st.st_dev;
 }
 
+#ifdef SF_TEST
+/* 隔离夹具模拟写入被拒的同时，另一写手刚好提交了相同值。 */
+static int (*cap_test_write)(const char *, long);
+#endif
 /* 先打开写描述符再核对节点和值。换设备时绝不把旧授权带到新节点。 */
 static int cap_write_checked(const struct cap_record *r, long current, long want) {
   int fd = open(r->path, O_WRONLY | O_CLOEXEC);
@@ -118,6 +128,7 @@ static int cap_write_checked(const struct cap_record *r, long current, long want
     close(fd); return CAP_ERROR;
   }
 #ifdef SF_TEST
+  if (cap_test_write) { close(fd); return cap_test_write(r->path, want); }
   if (!strncmp(r->path, TMP_RUN "/", sizeof(TMP_RUN "/") - 1) && ftruncate(fd, 0)) {
     close(fd); return CAP_ERROR;
   }
@@ -174,7 +185,9 @@ static int cap_observe_record(const char *path, long got) {
   return cap_record_set(path, keep) ? CAP_ERROR : CAP_READY;
 }
 
-static int cap_apply_tracked(const char *path, long before, long current, long want, int cpu) {
+/* 可选 expected 是控制器建立基线时的节点；防止同路径重新挂载后误写新域。 */
+static int cap_apply_checked(const char *path, long before, long current, long want, int cpu,
+                             const struct stat *expected) {
   if (strlen(path) >= sizeof g_cap_records[0].path || strpbrk(path, " \r\n\t")) return CAP_ERROR;
   if (read_num(path) != current || (cpu && !cpu_floor_allows(path, want))) return CAP_ERROR;
   int had_record = cap_record_find(path) != NULL;
@@ -187,27 +200,36 @@ static int cap_apply_tracked(const char *path, long before, long current, long w
   if (r) { prior = *r; before = r->before; }
   struct stat st;
   if (stat(path, &st) || !st.st_ino || (r && r->ino && (st.st_dev != r->dev || st.st_ino != r->ino))) return CAP_ERROR;
-  struct cap_record next = {.before = before, .previous = current, .wanted = want, .cpu = cpu,
+  if (expected && (expected->st_dev != st.st_dev || expected->st_ino != st.st_ino)) return CAP_ERROR;
+  struct cap_record next = {.before = before, .previous = current, .wanted = want, .cpu = cpu, .preparing = cpu,
                             .settle_until = mono_ms() + CAP_SETTLE_MS, .dev = st.st_dev, .ino = st.st_ino};
   snprintf(next.path, sizeof next.path, "%s", path);
   if (cap_record_set(path, &next)) { log("WARN 封顶账本写入失败：%s", path); return CAP_ERROR; }
   int rc = cap_write_checked(&next, current, want);
-  if (rc == CAP_ERROR) {
-    cap_record_set(path, r ? &prior : NULL);
-    return CAP_ERROR;
+  if (rc != CAP_READY) {
+    /* 未完整提交就不能认领回读，即使厂商刚好写了相同目标。已有归属原样保留。 */
+    if (cap_record_set(path, r ? &prior : NULL)) { g_cap_records_bad = 1; return CAP_ERROR; }
+    return rc;
+  }
+  /* 完整 write 才能把意图升级为请求。常见的同步回读直接合并到确认记录，
+   * 只有异步回读才需要单独持久化提交状态。 */
+  if (cpu) {
+    for (int i=0;i<g_cap_records_n;i++)
+      if (!strcmp(g_cap_records[i].path,path)) g_cap_records[i].preparing=0;
   }
   long got = read_num(path);
   /* 异步 QoS 回执只短暂补读，绝不补写；不同的有效上限立即让位。 */
-  if (!rc && cpu) for (int i = 0; i < 2 && (got < 0 || got == current); i++) {
+  if (cpu) for (int i = 0; i < 2 && (got < 0 || got == current); i++) {
     usleep(1000);
     got = read_num(path);
   }
-  if (rc && got == current) {
-    /* No accepted write, so do not block a genuinely unsupported backend. */
-    return cap_record_set(path, r ? &prior : NULL) ? CAP_ERROR : CAP_REJECTED;
-  }
   observed = cap_observe_record(path, got);
+  if (cpu && observed!=CAP_READY && cap_records_save(g_cap_records,g_cap_records_n)) return CAP_ERROR;
   return observed == CAP_READY && got != want ? CAP_ERROR : observed;
+}
+
+static int cap_apply_tracked(const char *path, long before, long current, long want, int cpu) {
+  return cap_apply_checked(path, before, current, want, cpu, NULL);
 }
 
 static int cap_record_is_floor(const struct cap_record *r) {
@@ -225,6 +247,7 @@ static int cap_restore_stage(const struct cap_record *r) {
 }
 
 static int cap_restore_one(const struct cap_record *r) {
+  if (r->preparing) return -1;
   long cur = read_num(r->path);
   if (cur < 0) return -1;
   int same = cap_identity(r);
@@ -265,6 +288,14 @@ static void cap_restore_saved(void) {
   int n = 0;
   while (fgets(line, sizeof line, f)) {
     if (n == CAP_TRACK_MAX || !cap_record_parse(line, &rows[n])) { g_cap_records_bad = 1; break; }
+    /* 写前崩溃或拒写后撤账失败：只可能延续此前已确认的旧请求。
+     * 首写没有旧归属；即使当前读数等于新目标也不写回原值。 */
+    if (rows[n].preparing) {
+      if (rows[n].previous==rows[n].before) continue;
+      rows[n].wanted=rows[n].previous;
+      rows[n].settle_until=0;
+      rows[n].preparing=0;
+    }
     n++;
   }
   if (ferror(f)) g_cap_records_bad = 1;

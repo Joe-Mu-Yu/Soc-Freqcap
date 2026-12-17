@@ -397,6 +397,7 @@ _rem=0
 for _j in "$DATA/run/nodes.saved" "$DATA/run/perms.saved" "$DATA/run/govs.saved" \
           "$DATA/run/cpuset.saved" "$DATA/run/uclamp.saved" "$DATA/run/bgcgroup.saved" \
           "$DATA/run/idle_uclamp.saved" "$DATA/run/gov_owned.saved" \
+          /dev/soc_freqcap/threads.saved \
           "$DATA/run/wifi_ps.saved" /dev/soc_freqcap/sys_tune.saved \
           "$DATA/run/bigoffline.saved" "$DATA/run/ppm.saved" "$DATA/run/msm.saved" "$GSNAP" "$SNAP" "$BOOST" /dev/soc_freqcap/caps.saved /dev/soc_freqcap/msm.owned.saved \
           "$MODDIR/run/nodes.saved" "$MODDIR/run/perms.saved" "$MODDIR/run/govs.saved" \
@@ -410,6 +411,8 @@ if [ "$_rem" = 1 ]; then
   mkdir -p /data/local/tmp/soc_freqcap_restore 2>/dev/null
   cp -f "$DATA/run"/*.saved /data/local/tmp/soc_freqcap_restore/ 2>/dev/null
   cp -f "$MODDIR/run"/*.saved /data/local/tmp/soc_freqcap_restore/ 2>/dev/null
+  # 线程身份只能由守护按同次启动的账本核实，不能在 Shell 中对旧 TID 强设全核。
+  [ ! -f /dev/soc_freqcap/threads.saved ] || cp -f /dev/soc_freqcap/threads.saved /data/local/tmp/soc_freqcap_restore/ 2>/dev/null
   for _file in "$SNAP" "$BOOST" /dev/soc_freqcap/caps.saved /dev/soc_freqcap/msm.owned.saved /dev/soc_freqcap/msm.last /dev/soc_freqcap/sys_tune.saved; do
     [ ! -f "$_file" ] || cp -f "$_file" /data/local/tmp/soc_freqcap_restore/ 2>/dev/null
   done

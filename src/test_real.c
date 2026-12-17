@@ -1454,19 +1454,78 @@ static int sf_beta9_checks(const char *dir) {
         write_text_file(live, "600000\n")) return 2;
     int policy = cfg.screen_policy, was_off = g_screen_off, was_keep = g_soff_keep;
     g_screen_off = g_soff_keep = 1; cfg.screen_policy = SCREEN_CAP; g_pol[0].be = CAP_BE_SYSFS;
+    /* 即使测试版编译时忘记覆写数据根目录，也只监听传入的夹具目录。 */
+    int saved_watch=g_daily_watch, saved_sleep_watch=g_sleep_watch, saved_acc_watch=g_acc_watch;
+    g_daily_watch=inotify_init1(IN_CLOEXEC|IN_NONBLOCK);
+    if (g_daily_watch<0 || (g_sleep_watch=inotify_add_watch(g_daily_watch,dir,IN_DELETE))<0) return 2;
+    g_acc_watch=-1;
     for (int smart = 0; smart <= 1; smart++) {
       cfg.strategy = smart;
       g_sleep_trim = 1; caps_patrol(1); caps_patrol(0);
       sf_check(read_num(extmax) == 1800000 && g_pol[0].cap == 2000000 && read_num(check_min) == 600000,
                "深睡只试相邻一档，重复巡检不叠降、不动最低频", NULL);
+      /* 不动真机屏幕。用匿名管道在 300 秒等待中注入系统格式的亮屏信号。 */
+      int stream[2];
+      if (pipe2(stream,O_CLOEXEC|O_NONBLOCK)) return 2;
+      off_event.fd=stream[0]; off_event.verified=1; off_event.start_ms=off_wall_ms()-10;
+      long start=mono_ms();
+      pid_t writer=fork();
+      if (writer<0) return 2;
+      if (!writer) {
+        usleep(40000);
+        long now=off_wall_ms();
+        dprintf(stream[1],"%ld.%03ld 3836 4700 I %s\n", now/1000, now%1000,
+                smart ? "power_screen_state: [1,0,0,0,318]" : "screen_toggled: 1");
+        _exit(0);
+      }
+      off_event.expiry=timerfd_create(CLOCK_BOOTTIME,TFD_NONBLOCK|TFD_CLOEXEC);
+      if (!off_expiry_arm(sleep_elapsed_ms()/1000+3)) return 2;
+      set_timer_slack(5000000000UL);
+      int interrupted=daily_wait(300000);
+      set_timer_slack(50000UL);
+      long waited=mono_ms()-start;
+      waitpid(writer,NULL,0); close(stream[1]);
+      printf("模拟亮屏 strategy=%d 等待含40ms注入=%ldms\n",smart,waited);
+      sf_check(interrupted && off_event.lit && waited<1000 && read_num(extmax)==2000000 &&
+               !g_pol[0].sleep_opp && g_pol[0].max_before==2800000 && read_num(check_min)==600000,
+               "亮屏打断夜间等待，前台识别前撤回附加帽，保持账本与最低频",NULL);
+      off_events_close();
+      sf_check(!off_fast_ready(),"无可靠事件源不允许附加深睡档",NULL);
+      g_sleep_trim=1; caps_patrol(1);
+      sf_check(read_num(extmax)==1800000,"下一次空闲仍从基础帽下降",NULL);
       if (write_num(extmax, 1401600)) return 2;
-      g_sleep_trim = 0; caps_patrol(0);
+      off_event_dispatch(OFF_CHECK); caps_patrol(0);
       sf_check(read_num(extmax) == 1401600 && cap_only_masked(), "闹钟让位遇厂商低帽不抬高", NULL);
       if (write_num(extmax, 1800000)) return 2;
       caps_patrol(0);
       sf_check(read_num(extmax) == 2000000 && g_pol[0].max_before == 2800000,
                "深睡结束等待外部限制解除，仅回基础帽且不遗失原值", NULL);
+      if (smart) {
+        g_pol[0].wake_cap=2400000;
+        if (write_text_file(table,"600000 1600000 1800000 2000000 2400000 2800000 3500000\n")) return 2;
+        g_sleep_trim=1; caps_patrol(1);
+        sleep_release_now(0);
+        sf_check(read_num(extmax)==2000000,"维护窗口只恢复基础档，不套用亮屏预热",NULL);
+        sleep_release_now(1);
+        sf_check(read_num(extmax)==2400000 && g_pol[0].max_before==2800000,
+                 "智能亮屏无需等待前台查询，直接撤回自持空闲帽到中载",NULL);
+        g_pol[0].wake_cap=0; caps_patrol(1);
+      }
     }
+    /* 运行目录内的真实 inotify 删除与非唤醒定时器都能中断长等待。 */
+    g_sleep_trim=1; caps_patrol(1);
+    char test_signal[320];
+    snprintf(test_signal,sizeof test_signal,"%s/ds_idle",dir);
+    if (write_text_file(test_signal,"test\n") || unlink(test_signal)) return 2;
+    sf_check(daily_wait(500) && read_num(extmax)==2000000 && !g_sleep_trim,
+             "深睡守护撤销许可无需等待巡检",NULL);
+    g_sleep_trim=1; caps_patrol(1);
+    off_event.expiry=timerfd_create(CLOCK_BOOTTIME,TFD_NONBLOCK|TFD_CLOEXEC);
+    if (!off_expiry_arm(sleep_elapsed_ms()/1000)) return 2;
+    sf_check(daily_wait(500) && read_num(extmax)==2000000 && !g_sleep_trim,
+             "开机时钟期限到达先恢复附加档，不要求唤醒设备",NULL);
+    off_events_close();
+    close(g_daily_watch); g_daily_watch=saved_watch; g_sleep_watch=saved_sleep_watch; g_acc_watch=saved_acc_watch;
     g_sleep_trim = 1; cfg.screen_policy = SCREEN_UNCAP;
     sf_check(sleep_target(&g_pol[0],2000000,2000000) == 2000000, "熄屏交权禁止深睡附加帽", NULL);
     g_sleep_trim = 0; cfg.strategy = 0; cfg.screen_policy = policy;
@@ -1589,9 +1648,19 @@ static int sf_beta9_checks(const char *dir) {
   sf_check(sleep_stamp_valid("123 99", 100, 123, 123) && !sleep_stamp_valid("123 99", 190, 123, 123) &&
            !sleep_stamp_valid("123 99", 98, 123, 123) && !sleep_stamp_valid("123 99", 100, 123, 222) &&
            !sleep_stamp_valid("123 99 bad", 100, 123, 123), "深睡凭据需同进程、未过期、无多余字段", NULL);
-  sf_check(sleep_opp_safe(1996800,1785600,556800,3532800) && !sleep_opp_safe(1958400,1689600,1017600,4320000) &&
-           !sleep_opp_safe(2000000,960000,500000,3500000) && !sleep_opp_safe(2000000,1800000,1800000,3500000),
+  sf_check(sleep_opp_safe(1996800,1785600,556800,3532800) && sleep_opp_safe(1958400,1689600,1017600,4320000),
+           "不同簇按本机相邻 OPP 计算，不排除间隔略宽的大核",NULL);
+  sf_check(!sleep_opp_safe(2000000,960000,500000,3500000) && !sleep_opp_safe(2000000,1800000,1800000,3500000) &&
+           !sleep_opp_safe(2000000,1800000,1799999,3500000) && !sleep_opp_safe(2600000,2250000,600000,4100000),
            "过疏频点、地板过高或跨度过大不压深睡上限", NULL);
+  sf_check(off_event_parse("  1797422975.412 3836 4700 I screen_toggled: 0",1797422979000L,1797422980000L)==OFF_DARK &&
+           off_event_parse("1797422975.412 3836 4700 I screen_toggled: 1",1797422979000L,1797422980000L)==0 &&
+           off_event_parse("1797422979.555 5462 5462 I screen_toggled: 2",1797422979000L,1797422980000L)==0 &&
+           off_event_parse("1797422979.555 3836 4700 I power_screen_state: [0,2,0,0,389]",1797422979000L,1797422980000L)==OFF_DARK,
+           "屏蔽历史亮屏与解锁提示，识别真实灭屏格式",NULL);
+  sf_check(off_event_parse("1797422979.555 3836 4700 I battery_status: [2,2,1,2,Li-ion]",1797422979000L,1797422980000L)==OFF_CHECK &&
+           off_event_parse("1797422979.555 3836 4700 I device_idle: [6,alarm]",1797422979000L,1797422980000L)==OFF_CHECK,
+           "插电和系统空闲切换只触发撤回与复核",NULL);
   struct standby_meter meter = {0};
   standby_sample(&meter, 1000, DRAIN_OFF, 5000000);
   standby_sample(&meter, 601000, DRAIN_OFF, 4996000);
@@ -3615,6 +3684,8 @@ sf_algo_tests:
 
 #ifdef SF_TEST
 #include "test_ktune.h"
+#include "test_thread_alloc.h"
+#include "test_fas.h"
 static int sf_pmu_probe(void) {
   g_npol = detect_policies(g_pol);
   lim_build_map();
@@ -3635,6 +3706,8 @@ static int sf_pmu_probe(void) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "fas")) return sf_fas_checks();
+  if (argc == 2 && !strcmp(argv[1], "threads")) return sf_thread_checks();
   if (argc == 2 && !strcmp(argv[1], "perf")) return sf_pmu_probe();
   if (argc == 3 && !strcmp(argv[1], "ktune")) return sf_ktune_checks(argv[2]);
   if (argc == 3 && (!strcmp(argv[1], "v25") || !strcmp(argv[1], "beta9")))

@@ -21,7 +21,7 @@ head='Next alarm clock information:'
 clock='nowRTC=1800000000000=2027-01-15 08:00:00.000 nowELAPSED=12345678'
 near='user:10 pendingSend:false time:1800000600000 = 2027-01-15 08:10:00 = +10m0s0ms'
 far='user:0 pendingSend:false time:1800072000000'
-rc=0; undo=0; echo ACTIVE > "$tmp/deep"
+rc=0; undo=0; echo INACTIVE > "$tmp/deep"; echo false > "$tmp/force"
 power=mWakefulness=Asleep; battery='status: 3'; display=''; sessions='Media Sessions Stack - 0 sessions:'
 # 代替所有外部系统调用。只写临时目录；不能真的解冻进程或调用 appops。
 timeout() {
@@ -39,9 +39,14 @@ timeout() {
         'dumpsys deviceidle') [ "${full:-0}" = 1 ] || return 1
             printf '  mForceIdle = %s\r\n  mState=%s mLightState=IDLE\r\n' "$(cat "$tmp/force")" "$(cat "$tmp/deep")" ;;
         *'deviceidle unforce') [ "$undo" = 0 ] || return "$undo"; [ "${stuck:-0}" = 1 ] || echo false > "$tmp/force"; return 0 ;;
-        *'deviceidle force-idle deep')
-            if [ "${noop:-0}" = 1 ] && [ "$1" = cmd ]; then return 0; fi
-            echo true > "$tmp/force"; echo "${after-IDLE}" > "$tmp/deep"; return 0 ;;
+        *'deviceidle enabled deep') echo "${system_enabled:-1}" ;;
+        *'deviceidle step deep')
+            [ "${unsupported:-0}:$1" != 1:cmd ] || { echo 'Unknown command: step'; return 1; }
+            [ "${noop:-0}" = 0 ] || return 0
+            [ "${race:-0}" = 0 ] || echo 0 > "$DS_FB_BLANK"
+            if [ "$(cat "$tmp/deep")" = INACTIVE ]; then echo IDLE_PENDING > "$tmp/deep"
+            else echo "${after-IDLE}" > "$tmp/deep"; fi ;;
+        *'deviceidle force-idle'*) echo 1 > "$tmp/forbidden"; return 1 ;;
     esac
 }
 cmd() { return 1; }; pm() { return 1; }; settings() { return 1; }
@@ -173,8 +178,60 @@ $head
     0 user wakeups scheduled:
   Alarm Stats:"
 scan clear "$proof" '完整标志、逐条序号、正常尾段和零用户唤醒共同确认'
-scan soon "${proof/0 user/1 user}" '其他用户唤醒不被空标题掩盖'
-scan soon "${proof/0x8/0xb}" '陌生包的唤醒标记仍让路'
+stock=${proof/ uid 10001/}
+scan clear "$stock" '原生 Alarm 行没有厂商 uid 后缀'
+stock=${stock%Scheduled user*}$'Pending alarms per uid: [u0a1:1]\n  App Alarm history:\n  Alarm Stats:'
+scan clear "$stock" '无跨用户启动服务的完整原生列表'
+scan ordinary "${stock/App Alarm history:/Unknown Store:/}" '未知用户唤醒布局不推断无闹钟'
+scan ordinary "${stock/type 3/type 0}" '时基与记录类型矛盾不放行'
+scan future "${stock/0x8/0xb}" '无厂商扩展字段的远期唤醒'
+scan unknown "${proof/0 user/1 user}" '非零用户计划没有明细不能按远期放行'
+userproof=${proof/0 user/1 user}
+userproof=${userproof/Alarm Stats:/UserId: 10, userStartTime: +2h30m0s0ms$'\n'  Alarm Stats:}
+scan future "$userproof" '其他用户远期计划也支持原生 Doze'
+scan soon "${userproof/+2h30m/+30m}" '其他用户计划刚好临近'
+scan unknown "${userproof/+2h30m/+2m30h}" '用户相对时间单位错乱不放行'
+scan future "${proof/0x8/0xb}" '陌生包远期唤醒标记按开机时基判断'
+wakeproof=${proof/0x8/0xb}
+scan soon "${wakeproof/88888888/12345688}" '陌生包临近唤醒标记不漏判'
+scan ordinary "${wakeproof/Alarm Stats:/}" '远期唤醒标记不能掩盖截断'
+scan soon "$none
+RTC_WAKEUP #1: Alarm{abc type 0 origWhen 1800000010000 com.test} flags=2" '十进制唤醒标志'
+scan future "$none
+RTC_WAKEUP #1: Alarm{abc type 0 origWhen 1800072000000 com.test} flags=0xb" '远期 RTC 的唤醒能力不等于临近'
+rawclock="$clock
+$head
+  $far
+  1 pending alarms:
+    RTC_WAKEUP #1: Alarm{abc type 0 origWhen 1800072000000 whenElapsed 84345678 com.android.deskclock}
+      type=RTC_WAKEUP origWhen=2027-01-16 04:00:00.000 window=0 flags=0x3
+      Alarm clock:
+        triggerTime=2027-01-16 04:00:00.000
+        showIntent=PendingIntent{abc}
+  LazyAlarmStore stats:
+  Pending user blocked background alarms:
+    none
+  Pending alarms per uid: [u0a1:1]
+  App Alarm history:
+  Next wake from idle: Alarm{abc type 0 origWhen 1800072000000 whenElapsed 84345678 com.android.deskclock}
+    type=RTC_WAKEUP origWhen=2027-01-16 04:00:00.000 window=0 flags=0x3
+    Alarm clock:
+      triggerTime=2027-01-16 04:00:00.000
+  Past-due non-wakeup alarms: none
+  Alarm Stats:"
+scan future "$rawclock" '完整原生系统闹钟日期不能将年份当成异常时间戳'
+scan soon "${rawclock/origWhen 1800072000000/origWhen 1800000030000}" '可读日期不覆盖真实临近 origWhen'
+scan soon "${rawclock/triggerTime=2027-/triggerTime=20-}" '截断的日期不放行'
+scan soon "$none
+RTC_WAKEUP #1: Alarm{abc type 0 com.example} flags=0x3
+  Alarm clock: triggerTime=2027-01-16 04:00:00.000" '只有显示日期不猜测触发时间'
+scan reminder "$none
+RTC_WAKEUP #1: Alarm{abc type 0 origWhen 1800072000000 com.test.reminder} flags=0x1" '普通精确提醒无 Doze 豁免'
+scan soon "$none
+Next wake from idle: Alarm{abc type 0 origWhen 1800000100000 com.test}" '独立下一唤醒字段优先'
+scan soon "$none
+RTC_WAKEUP #1: Alarm{abc type 0 origWhen 1800072000000 com.test} flags=0xb
+ alarmClock=AlarmClockInfo{triggerTime=1800000100000}" '记录内部时间冲突以临近为先'
 scan ordinary "${proof/flags=0x8/flags=?}" '标志不可读不强制'
 scan ordinary "${proof/ELAPSED #1:/ELAPSED #2:}" '编号有缺口不强制'
 scan ordinary "${proof/Alarm Stats:/}" '缺少完整尾段不强制'
@@ -200,9 +257,10 @@ check "$ds_active:$ds_doze_sent" 1:0 '即使完整空段也不强制'
 fixture="$head
   $far"; wall=$((wall+60)); ds_tick
 check "$ds_active:$ds_doze_sent" 1:0 '不能指望挂起期间准时醒来解除 force'
-check "$(grep -c '^dsalarm=future' "$STATE_FILE"):$ds_idle" 1:0 '远期只维护名单'
+check "$(grep -c '^dsalarm=future' "$STATE_FILE"):$ds_idle" 1:1 '远期系统闹钟允许原生 Doze'
+check "$(grep -c 'deviceidle step deep' "$tmp/calls"):$(cat "$tmp/force")" 2:false '只缩短两个等待状态，不持有 force'
 fixture=$none; wall=$((wall+60)); ds_tick
-check "$ds_active:$ds_doze_sent" 1:1 '确认没有闹钟才收口'
+check "$ds_active:$ds_doze_sent:$ds_idle" 1:0:1 '原生 IDLE 可确认，无强制所有权'
 signal() { [ -e "$DS_IDLE_FILE" ] && echo 1 || echo 0; }
 check "$(awk -v p="$$" 'NF==2 && $1==p && $2~/^[0-9]+$/ {ok++} END{print (NR==1 && ok==1)?1:0}' "$DS_IDLE_FILE")" 1 '单行守护 PID 和整数开机秒'
 read -r up rest < /proc/uptime; read -r pid stamp < "$DS_IDLE_FILE"
@@ -222,6 +280,9 @@ sessions="$stack"; ds_tick; check "$(signal)" 0 '两条媒体会话只拿到一�
 sessions="$stack"$'\n      state=null'; ds_tick; check "$(signal)" 0 '暂停和 null 混合不能发信号'
 audio=$'  players:\n(not logged)  AudioPlaybackConfiguration piid:1 state:idle uid:123\n  AudioPlaybackConfiguration piid:2 state:paused uid:123\n  ducked players piids:\n  player piid:3 event:started'
 ds_tick; check "$(signal)" 1 '空会话由完整的播放器清单交叉核对，排除历史记录'
+saved_audio=$audio; audio="- Actual mode = MODE_IN_COMMUNICATION
+$saved_audio"; ds_tick; check "$(signal)" 0 '活动通话不因媒体暂停而压频'
+audio=$saved_audio
 audio_rc=124; ds_tick; check "$(signal)" 0 '音频复核超时不发信号'
 audio_rc=0; audio=${audio/paused/started}; ds_tick; check "$(signal)" 0 '真实有声播放器撤回信号'
 audio=''
@@ -232,6 +293,14 @@ sessions="$stack"$'\n      state=PlaybackState {state=STOPPED(1), position=1}'
 check "$(signal):$(grep -c '^dumpsys media_session' "$tmp/calls")" 1:1 '一加双会话均已停止或暂停，名单与信号共用本轮媒体快照'
 sessions=''; ds_tick; check "$ds_idle:$(signal)" 0:0 '空媒体输出未知'
 sessions='Media Sessions Stack - 0 sessions:'; ds_tick
+for lock in Telecom Navigation GnssLocationProvider Tethering MediaProjection; do
+    power="mWakefulness=Dozing
+  PARTIAL_WAKE_LOCK '$lock' ACQ=-15s"; ds_tick
+    check "$(signal):$ds_phase" 0:busy "当前 $lock 任务不压频"
+done
+power='mWakefulness=Dozing'; : > "$tmp/calls"; wall=$((wall+61)); ds_tick
+check "$(signal):$(grep -c '^dumpsys power' "$tmp/calls")" 1:1 '稳态只采一次大体积 power 快照'
+wall=$((wall-61)); ds_alarm_checked=$wall; ds_doze_checked=$wall; ds_scr_checked=$wall
 ds_doze_next=$((wall+3600)); ds_doze_step=3
 check "$(wait_for)" 60 '长阶梯仍每分钟检查提醒'
 wall=$((wall+59)); check "$(wait_for)" 1 '只剩一秒不再延后'
@@ -247,7 +316,7 @@ check "$ds_active:$ds_doze_sent:$ds_alarm_wait" 0:0:1 '阶梯尚未到期也立�
 check "$(grep -c '^dsalarm=soon' "$STATE_FILE"):$(signal)" 1:0 '临近闹钟写状态并撤信号'
 check "$(cat "$tmp/fake/app/cgroup.freeze")" 0 '恢复旧冻结记录'
 check "$(grep -c 'deviceidle get deep' "$tmp/calls")" 0 '命中闹钟后先撤请求，不等深层回读'
-check "$(grep -c 'deviceidle unforce' "$tmp/calls")" 1 '立即撤销自己的 force'
+check "$(grep -c 'deviceidle unforce' "$tmp/calls")" 0 '仅撤回附加策略，不撤系统原生 Doze'
 check "$(grep -c '^dsactive=0' "$STATE_FILE")" 1 '退出写回状态'
 ds_tick; check "$(grep -c '^dumpsys alarm' "$tmp/calls")" 1 '等待期间不频繁重复采集'
 for deep in ACTIVE IDLE ''; do
@@ -271,36 +340,49 @@ ds_active=1; ds_doze_sent=1; wall=$((wall-2)); ds_tick
 check "$ds_active:$ds_doze_sent" 0:0 '时钟回拨也退出'
 # 覆盖系统只有完整 dump、命令假成功、系统维护、回读失败和状态源消失。
 fixture=$none; ds_alarm_checked=0; ds_alarm_wait=0; ds_screen_off_ts=$((wall-90)); wall=$((wall+300))
-full=1; echo 0 > "$tmp/force"; echo IDLE_MAINTENANCE > "$tmp/deep"; : > "$tmp/calls"
+full=1; echo false > "$tmp/force"; echo IDLE_MAINTENANCE > "$tmp/deep"; : > "$tmp/calls"
 ds_tick; ds_tick
-check "$(grep -c 'deviceidle force-idle' "$tmp/calls"):$(signal)" 0:0 '首次遇到维护窗口不压，轻层 IDLE 不算'
-echo ACTIVE > "$tmp/deep"; noop=1; wall=$((wall+60)); ds_tick
-check "$(grep -c '^dumpsys deviceidle force-idle' "$tmp/calls"):$(signal)" 1:1 'cmd 假成功且明确未强制，兼容路径及完整回读生效'
-noop=0; after=ACTIVE; echo ACTIVE > "$tmp/deep"; ds_doze_next=0; ds_tick
-check "$(cat "$tmp/force"):$ds_active:$(signal)" false:0:0 '补发后仍 ACTIVE 及时解除'
-ds_tick; ds_tick
-check "$(cat "$tmp/force"):$ds_active:$(signal)" false:0:0 '首次强制仅 force=true 也撤销'
-unset after; ds_tick; ds_tick; check "$(signal)" 1 '完整 dump 恢复后重新确认'
+check "$(grep -c 'deviceidle step' "$tmp/calls"):$(signal)" 0:0 '首次遇到维护窗口不压，轻层 IDLE 不算'
+echo INACTIVE > "$tmp/deep"; noop=1; wall=$((wall+60)); ds_doze_next=0; ds_tick
+check "$(grep -c 'deviceidle step' "$tmp/calls"):$(signal)" 1:0 '假成功或系统拒绝后不循环、不跨入口重压'
+noop=0; unsupported=1; echo IDLE_PENDING > "$tmp/deep"; ds_doze_next=0; ds_tick
+check "$(grep -c '^dumpsys deviceidle step' "$tmp/calls"):$(signal)" 1:1 'cmd 不支持时用兼容入口及完整回读'
+unsupported=0
+for state in ACTIVE SENSING LOCATING QUICK_DOZE_DELAY IDLE_MAINTENANCE; do
+    echo "$state" > "$tmp/deep"; : > "$tmp/calls"; ds_doze_next=0; ds_tick
+    check "$(grep -c 'deviceidle step' "$tmp/calls"):$(signal)" 0:0 "系统 $state 不强推、不降频"
+done
+system_enabled=0; echo INACTIVE > "$tmp/deep"; ds_doze_next=0; ds_tick
+check "$(grep -c 'deviceidle step' "$tmp/calls"):$(signal)" 0:0 '用户关闭系统深层空闲时不启用'
+system_enabled=1; echo IDLE > "$tmp/deep"; ds_tick; check "$(signal)" 1 '完整 dump 恢复后重新确认'
 echo UNKNOWN > "$tmp/deep"; ds_tick
 check "$(cat "$tmp/force"):$(signal)" false:0 '深层状态未知，轻层 IDLE 不能冒充'
-full=0; echo ACTIVE > "$tmp/deep"; ds_tick; ds_tick
+full=0; echo IDLE > "$tmp/deep"; ds_tick; ds_tick
+echo INACTIVE > "$tmp/deep"; ds_doze_next=0; race=1; : > "$tmp/calls"; ds_tick
+check "$(signal):$(grep -c 'deviceidle step deep' "$tmp/calls")" 0:1 '两次推进之间亮屏立即停止'
+race=0; echo 1 > "$DS_FB_BLANK"; echo IDLE > "$tmp/deep"
 power=''; display='mScreenState=OFF'; ds_tick
 check "$(signal)" 1 '缺 power 时用 display 复核'
 display=''; ds_tick
 check "$(cat "$tmp/force"):$(signal)" false:0 '屏幕未知撤回'
-power=$'mInteractive=false\nmIsPowered=false'; battery=''; echo ACTIVE > "$tmp/deep"
+power=$'mInteractive=false\nmIsPowered=false'; battery=''; echo IDLE > "$tmp/deep"
 ds_screen_off_ts=$((wall-90)); ds_tick; ds_tick
 check "$(signal)" 1 '电源服务同时提供互动和供电信息'
 power='mInteractive=false'; ds_tick
 check "$(cat "$tmp/force"):$(signal)" false:0 '供电未知撤回'
-battery='status: 3'; echo ACTIVE > "$tmp/deep"; ds_screen_off_ts=$((wall-90)); ds_tick; ds_tick
+battery='status: 3'; echo IDLE > "$tmp/deep"; ds_screen_off_ts=$((wall-90)); ds_tick; ds_tick
 fixture="$head
   $far"; ds_tick
-check "$(cat "$tmp/force"):$(signal):$ds_alarm_status" false:0:future '已强制期间新增远期闹钟也立即让路'
-fixture=$none; wall=$((wall+61)); echo ACTIVE > "$tmp/deep"; ds_tick; ds_tick
+check "$(cat "$tmp/force"):$(signal):$ds_alarm_status" false:1:future '原生空闲时新增远期系统闹钟无需退出'
+fixture="$none
+RTC_WAKEUP #1: Alarm{abc type 0 origWhen 1800072000000 com.test.reminder} flags=0x1"; ds_tick
+check "$ds_alarm_status:$(signal)" reminder:0 '无豁免提醒不附加降频'
+fixture=$none; wall=$((wall+61)); echo IDLE > "$tmp/deep"; ds_tick
 check "$(signal)" 1 '让路结束后正常重新验证'
-echo false > "$tmp/force"; ds_tick
-check "$ds_doze_sent:$(signal)" 0:0 '系统自行解除了强制，放弃所有权'
+echo true > "$tmp/force"; ds_tick
+check "$ds_doze_sent:$(signal)" 0:0 '外部接管不复用之前的空闲信号'
+ds_doze_next=$((wall+3600)); check "$(wait_for)" 300 '外部接管时不做每分钟全量扫描'
+check "$([ -e "$tmp/forbidden" ] && echo bad || echo ok)" ok '全流程不发强制请求'
 echo true > "$tmp/force"; power='mInteractive=true'; ds_tick
 check "$(cat "$tmp/force"):$(signal)" true:0 '随后其他来源的强制不误撤'
 echo "闹钟守卫：$pass 项通过，$fail 项失败"
