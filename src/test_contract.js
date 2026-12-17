@@ -419,7 +419,7 @@ console.log('\n== P0b 深度空闲 / 分应用 keep ==');
      '亮屏时 keep / soff 不改变全局分档（只影响熄屏）');
   ok(/if \(g_soff_keep\) \{[\s\S]{0,120}?caps_patrol\(0\);[\s\S]{0,80}?gpu_patrol\(\)/.test(csrc),
      'keep 熄屏只巡检频率节点，不跑 dumpsys/PSI/学习');
-  ok(/soff_keep=%d/.test(csrc) && /screen=deep|g_deep \? "deep"/.test(csrc),
+  ok(/soff_keep=%d/.test(csrc) && /g_sleep_idle \? "deep"/.test(csrc) && !/g_deep \? "deep"/.test(csrc),
      '状态发布三态与 keep 标记');
   ok(/screen === 'deep'/.test(html) && /熄屏 \? 保持封顶|熄屏 · 保持封顶/.test(html),
      '页面显示深度空闲/熄屏保持封顶');
@@ -880,7 +880,7 @@ ok(/panel0-backlight\/brightness/.test(csrc) &&
   const mainAt = deepSrc.indexOf('ds_main()');
   const guardAt = deepSrc.indexOf('NoActive', mainAt);
   const disAt = deepSrc.indexOf('"$ds_enabled" != "1"', mainAt);
-  const migAt = deepSrc.indexOf('    ds_policy_migrate\n', mainAt);
+  const migAt = deepSrc.indexOf('    ds_builtin_white_once ', mainAt);
   ok(mainAt > 0 && guardAt > mainAt && disAt > mainAt && migAt > mainAt &&
      guardAt < migAt && disAt < migAt &&
      /NoActive[\s\S]{0,120}exit 0/.test(deepSrc) &&
@@ -4321,13 +4321,13 @@ console.log('\n== restart 不吊住调用者 ==');
      '息屏 60 秒收口，之后按 1/5/30/60 分钟复查');
   ok(/ds_doze_interval\(\)/.test(ds) && /ds_doze_check\(\)/.test(ds),
      '复查阶梯与复查函数都在');
-  const forceBody = (ds.match(/^ds_doze_force\(\) \{[\s\S]*?^\}/m) || [''])[0];
-  ok(/for src in cmd dumpsys; do/.test(forceBody) && /timeout 2 "\$src" deviceidle force-idle deep/.test(forceBody)
-     && /ds_force_state/.test(forceBody) && /ds_idle_get deep/.test(forceBody),
-     '收口命令 cmd 优先、dumpsys 兜底');
+  const stepBody = (ds.match(/^ds_doze_once\(\) \{[\s\S]*?^\}/m) || [''])[0];
+  ok(/INACTIVE\|IDLE_PENDING/.test(stepBody) && /\$n" -lt 2/.test(stepBody) && /deviceidle step deep/.test(stepBody)
+     && /ds_force_state/.test(stepBody) && /ds_idle_get deep/.test(stepBody) && /src=dumpsys/.test(stepBody),
+     '只推进原生等待态，每轮最多两步，兼容入口仍须核实状态');
   const checkIdle = (ds.match(/^ds_doze_check\(\) \{[\s\S]*?^\}/m) || [''])[0];
-  ok(/ds_alarm_soon force/.test(checkIdle) && /ds_idle_get deep/.test(checkIdle) && /MAINTENANCE/.test(checkIdle)
-     && /ds_doze_force/.test(checkIdle) && /ds_exit/.test(checkIdle),
+  ok(/ds_alarm_soon advance/.test(checkIdle) && /ds_idle_get deep/.test(checkIdle) && /MAINTENANCE/.test(checkIdle)
+     && /ds_doze_once/.test(checkIdle) && /ds_exit/.test(checkIdle),
      '仅在闹钟放行且不处于系统维护窗口时考虑重新收口');
   ok(/ds_wait_sec/.test(ds) && /ds_doze_next/.test(ds),
      '维护轮跟着复查点缩短，1 分钟那次不会被 5 分钟的 tick 睡过去');
@@ -4353,7 +4353,7 @@ console.log('\n== restart 不吊住调用者 ==');
      '配置仍支持 nice=/push= 列表');
   ok(/ds_push_pkg_list/.test(ds) && /push= 的包要进 Doze 白名单/.test(ds),
      'push= 的包进 Doze 白名单（不再冻结，只能靠 Doze 保住消息）');
-  ok(/DS_DOZE_RETRY[\s\S]{0,800}ds_alarm_soon[\s\S]{0,200}暂不进入系统 Doze/.test(ds),
+  ok(/ds_alarm_soon advance[\s\S]{0,300}暂不进入系统 Doze/.test(checkIdle) && /clear\|future\) return 1/.test(ds),
      'Doze 收口同样让路闹钟');
   /* 深睡：冻结 + 唤醒锁；nice=/push= 是进程级策略，深睡不碰 CPU 频率/调度。 */
   ok(/DS_NICE=\$\(ds_conf_list nice\)/.test(ds) && /DS_PUSH=\$\(ds_conf_list push\)/.test(ds)
@@ -4373,16 +4373,14 @@ console.log('\n== restart 不吊住调用者 ==');
   ok(/DS_LOCK_DIR/.test(ds) && /ds_lock_acquire/.test(ds) && /ds_lock_release/.test(ds)
      && /已有深睡实例在跑/.test(ds) && /运行锁刚被创建/.test(ds),
      'mkdir 运行锁：并发启动只留一个实例，刚创建的锁不抢');
-  ok(/ds_policy_migrate/.test(ds) && /push=com\.tencent\.mm:push/.test(ds)
-     && /bak-policy2/.test(ds) && /nice=%s/.test(ds),
-     '一次性策略迁移：内置 IM 从 white= 移到 nice=/push=');
+  ok(!/ds_policy_migrate|bak-policy2/.test(ds) && /ds_builtin_white_once/.test(ds) && /builtin_white\.base/.test(ds),
+     '保留用户 IM 与推送名单，不再按包名批量删除');
   ok(/for pkg in \$\(ds_push_pkg_list/.test(ds),
      'push 包进 Doze 白名单（冻结已移除，Doze 是唯一会压后台的机制）');
   ok(!/ds_freeze_backend="sigstop"/.test(ds) && /ds_freeze_backend="none"/.test(ds),
      '没有 cgroup 冻结时跳过，不再退到 SIGSTOP（SIGSTOP 停住被系统依赖的进程会触发 watchdog 重启）');
-  ok(/ds_policy_migrate_v3/.test(ds) && /policy_v3/.test(ds)
-     && /doze\.before-policy3/.test(ds) && /音乐\/健康\/耗电统计工具/.test(ds),
-     '音乐/健康/耗电统计工具一次迁移出 Doze 白名单（不再整包常驻放行）');
+  ok(!/ds_appops_boost|ds_appops_allow|bak-policy3/.test(ds) && /ds_appops_restore_if_any/.test(ds),
+     '不逐包覆盖后台权限，仍可还原旧账本');
   ok(/媒体应用 \$pkg 已临时加白/.test(ds)
      && /ds_enter\(\)[\s\S]{0,3200}ds_media_playing/.test(ds),
      '正在播放的媒体进入深睡时临时加 Doze 白名单');
@@ -4411,12 +4409,13 @@ console.log('\n== restart 不吊住调用者 ==');
      '深睡中唤醒数 15 分钟、媒体 5 分钟才读一次 dumpsys（维护轮才读）');
   /* 深睡激活后必须离开 2 秒轮询：阻塞等 screen_toggled，亮屏立刻醒；
      事件源不可用才退回 30 秒定时。 */
+  const offEvents = fs.readFileSync(MOD0 + '/src/screen_events.h','utf8');
   ok(/DS_ACTIVE_TICK=300/.test(ds) && /DS_ACTIVE_FALLBACK=30/.test(ds)
-     && /logcat -b events -s screen_toggled/.test(ds)
-     && /grep -m1 'screen_toggled'/.test(ds)
+     && /screen_toggled/.test(offEvents) && /power_screen_state/.test(offEvents) && /POLLPRI/.test(csrc)
+     && /read -r -t "\$ds_wait_sec"/.test(ds) && /off_event_dispatch/.test(csrc)
      && /ds_active_wait\(\)/.test(ds)
      && /if \[ "\$ds_active" = "1" \]; then[\s\S]{0,220}ds_active_wait/.test(ds),
-     '深睡激活后阻塞等 screen_toggled，不再 2 秒轮询；事件源不可用退 30 秒');
+     '主守护监听屏幕与节点，深睡脚本复用事件，管道不可用退回定时等待');
   ok(/ds_alarm_wait/.test(ds)
      && /if \[ "\$ds_alarm_wait" = "1" \][\s\S]{0,180}return 0/.test(ds),
      '闹钟等待态不会每轮掉进 ds_enter 重复 dumpsys alarm');
@@ -4424,8 +4423,8 @@ console.log('\n== restart 不吊住调用者 ==');
      && /ds_game_active\(\)[\s\S]{0,700}game_pkg[\s\S]{0,300}fg/.test(ds)
      && /if ds_game_active; then[\s\S]{0,400}暂不进入深睡/.test(ds),
      '游戏还在前台（熄屏挂机）时不 force-idle：Doze 会挂住游戏，系统也会把这段记成待机');
-  ok(/deviceidle force-idle deep/.test(forceBody) && /dumpsys deviceidle unforce/.test(ds) && /cmd deviceidle unforce/.test(ds),
-     '强制深睡与解除强制成对出现');
+  ok(!/deviceidle force-idle/.test(ds) && /dumpsys deviceidle unforce/.test(ds) && /cmd deviceidle unforce/.test(ds),
+     '不发强制请求，只为旧账本保留两路解除命令');
   {
     const enter = (ds.match(/ds_enter\(\) \{[\s\S]*?\n\}/) || [''])[0];
     ok(enter.indexOf('ds_snap_write') > 0 && enter.indexOf('force-idle deep') < 0,
@@ -4498,8 +4497,8 @@ console.log('\n== restart 不吊住调用者 ==');
      /新装默认开启/.test(DOC),
      '深睡模板与文档都写清新装默认开、升级保留原值');
   ok(/满 (\*\*)?20 秒(\*\*)?[^\n]{0,45}进入白名单阶段/.test(DOC) &&
-     /熄屏满 (\*\*)?60 秒[^\n]*force-idle deep/.test(DOC) && !/再满 (\*\*)?60 秒/.test(DOC),
-     '深睡文档时序与代码一致：20 秒进流程、熄屏起 60 秒 force-idle');
+     /熄屏满 (\*\*)?60 秒[^\n]*step deep/.test(DOC) && !/再满 (\*\*)?60 秒/.test(DOC),
+     '深睡文档时序与代码一致：20 秒进流程、熄屏起 60 秒尝试原生推进');
   ok(/ds_get\)\s+cmd_ds_get/.test(apiSrc) && /ds_state\)\s+cmd_ds_state/.test(apiSrc)
      && /ds_set\)\s+cmd_ds_set/.test(apiSrc)
      && /ds_white_add\)\s+cmd_ds_white_add/.test(apiSrc)
@@ -4697,6 +4696,21 @@ console.log('\n== restart 不吊住调用者 ==');
     if (!localBeta) ok(!/github\.com/i.test(up.zipUrl || '') && ch.includes(up.zipUrl),
        '正式版 zipUrl 指向网盘，真实地址写在 CHANGELOG');
   }
+}
+
+{
+  const threads = fs.readFileSync(MOD0 + '/src/thread_alloc.h', 'utf8');
+  const owner = fs.readFileSync(MOD0 + '/src/thread_owner.h', 'utf8');
+  ok(/^THREAD_ALLOC=0$/m.test(conf) && /cfg\.thread_alloc = !strcmp\(v, "1"\)/.test(csrc) &&
+    /THREAD_ALLOC\)\s+is_switch/.test(apiSrc) && /THREAD_ALLOC/.test(html), '自动线程分配默认关闭，仅明确开启时启用');
+  ok(threads.includes('ta_primary(g_fg, &g_fast_key)') && threads.includes('TA_SCAN_MAX') &&
+    !/pthread_create|popen\(|opendir\("\/proc"/.test(threads + owner), '按前台进程限量巡检，不创建额外守护');
+  ok(/hand_back_full\(const char \*why\) \{\s*ta_release/.test(csrc) &&
+    /enter_screen_off\(void\) \{[^}]*ta_release/.test(csrc) &&
+    /if \(!g_have_lock\) return;\s*ta_recover\(\);/.test(csrc), '交权、熄屏和持锁退出接入线程恢复');
+  ok(owner.includes('sched_getaffinity(') && owner.includes('sched_setaffinity(') &&
+    owner.includes('ta_identity(') && owner.includes('ta_boot_id()') &&
+    threads.indexOf('if (!ta_save())') < threads.indexOf('if (!ta_set('), '线程身份、写前归属与原掩码保护');
 }
 
 console.log('\n' + (fail === 0 ? `全部通过 (${pass})` : `${fail} 项失败 / ${pass} 项通过`));

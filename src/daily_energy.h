@@ -151,9 +151,10 @@ static long lim_smoothed(struct lim_history *h, long demand, int perf) {
 }
 
 static int sleep_opp_safe(long base, long opp, long floor, long hw_max) {
-  /* 留足通知突发余量：只允许相邻档且降幅不超过 12% 和 250MHz。 */
+  /* 相邻档间隔较宽的平台也按比例保留余量。不得贴着下限运行，或压到峰值三分之一以下。 */
   return base > 0 && hw_max >= base && floor > 0 && opp > floor && opp < base &&
-         opp * 100LL >= base * 88LL && base - opp <= 250000 && opp * 100LL >= hw_max * 40LL;
+         opp * 100LL >= base * 85LL && base - opp <= 300000 && opp * 3LL >= hw_max &&
+         (opp-floor) * 2LL >= base-opp;
 }
 
 #endif

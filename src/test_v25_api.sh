@@ -10,6 +10,24 @@ cp "$ROOT/api.sh" "$T/module/api.sh"
 cp "$ROOT/socfreq.conf" "$SOCFREQ_DATA_DIR/socfreq.conf"
 A() { sh "$T/module/api.sh" "$@"; }
 chk() { grep -Fxq -- "$2" <<< "$1" || { printf 'FAIL: expected %s\n' "$2" >&2; exit 1; }; }
+printf 'enable=0\nwhite=com.test.keep\n' > "$SOCFREQ_DATA_DIR/dsleep.conf"
+printf 'enable=1\ndsactive=1\ndsidle=1\ndsphase=idle\ndsalarm=future\nwcsince=123\n' > "$SOCFREQ_DATA_DIR/ds_state"
+c=$(A ds_get); chk "$c" enable=0; chk "$c" alive=0; chk "$c" dsactive=0; chk "$c" dsidle=0
+chk "$c" dsphase=waiting; chk "$c" wcsince=123; chk "$c" white=com.test.keep
+printf 'enable=1\n' > "$SOCFREQ_DATA_DIR/dsleep.conf"
+c=$(A ds_state); chk "$c" enable=1; chk "$c" alive=0; chk "$c" dsidle=0
+rm -f "$SOCFREQ_DATA_DIR/dsleep.conf" "$SOCFREQ_DATA_DIR/ds_state"
+chk "$(A conf_get)" THREAD_ALLOC=0
+chk "$(A conf_get)" THREAD_ALLOC_GAME=0
+chk "$(A conf_set THREAD_ALLOC_GAME 1)" 'OK THREAD_ALLOC_GAME=1'
+chk "$(A conf_export)" THREAD_ALLOC_GAME=1
+if A conf_set_many THREAD_ALLOC=1 THREAD_ALLOC_GAME=2 >/dev/null 2>&1; then exit 1; fi
+c=$(A conf_sync); chk "$c" THREAD_ALLOC=0; chk "$c" THREAD_ALLOC_GAME=1
+A conf_set_many THREAD_ALLOC_GAME=0 >/dev/null
+chk "$(A conf_set THREAD_ALLOC 1)" 'OK THREAD_ALLOC=1'
+chk "$(A conf_get)" THREAD_ALLOC_GAME=0
+if A conf_set_many THREAD_ALLOC=2 LIMITER=1 >/dev/null 2>&1; then exit 1; fi
+c=$(A conf_get); chk "$c" THREAD_ALLOC=1; chk "$c" LIMITER=0
 A conf_set_many PERF_STRENGTH=76 CPU_PCT_BIG=45 GPU_PCT=42 >/dev/null
 c=$(A conf_get); chk "$c" PERF_STRENGTH=76; chk "$c" CPU_PCT_BIG=45; chk "$c" GPU_PCT=42
 if A conf_set_many PERF_STRENGTH=77 GPU_PCT=101 >/dev/null 2>&1; then exit 1; fi
@@ -19,6 +37,8 @@ chk "$(A conf_get)" PERF_STRENGTH=0
 A conf_set_many STRATEGY=smart KERNEL_TUNE=3 KT_HISPEED=-1 KT_UP0=950 KT_DN2=0 KT_CPUSET=0 >/dev/null
 c=$(A conf_get)
 for v in STRATEGY=smart KERNEL_TUNE=3 KT_HISPEED=-1 KT_UP0=950 KT_DN2=0 KT_CPUSET=0; do chk "$c" "$v"; done
+chk "$c" THREAD_ALLOC=1
+A conf_set_many THREAD_ALLOC=0 >/dev/null; chk "$(A conf_get)" THREAD_ALLOC=0
 for n in 1 2 3; do A conf_set LIMITER_SAMPLE "$n" >/dev/null; chk "$(A conf_get)" "LIMITER_SAMPLE=$n"; done
 A conf_set STRATEGY cap >/dev/null; chk "$(A conf_get)" STRATEGY=cap
 catf="$SOCFREQ_DATA_DIR/app_categories.conf"
@@ -35,6 +55,7 @@ s=$(printf 'strat=1\nstate=normal\nlmwant=3\nlmsrc=off\nlmwhy=smart\ngbo=ineffec
 s=$(printf '%s\ncpu_cap0=3,1801728,1785600,1785600,base,0\ngpu_cap=396000000,389000000,389000000,1,0' "$s")
 s=$(printf '%s\ngbo_detail=dcvs,active,0,0,bool,0;level,external,12,13,opp,15' "$s")
 s=$(printf '%s\nstat_power=idle\nstat_meter=1\nstat_on_ms=5050\nstat_off_ms=601000\nstat_off_uah=6000\nstat_idle_ms=600000\nstat_idle_uah=5000\nstat_trials=4\nstat_releases=2\nstat_sleep_caps=1\nstat_gpu_yields=2\nstat_cpu_ms=333' "$s")
+s=$(printf '%s\nta_state=partial\nta_why=yield\nta_scene=game\nta_active=3\nta_pending=0\nta_maint=0\nta_io=0\nta_render=1\nta_work=2\nta_candidates=4' "$s")
 printf '%s\n' "$s" > "$SOCFREQ_DATA_DIR/run/status"
 c=$(A status)
 while IFS= read -r v; do chk "$c" "$v"; done <<< "$s"

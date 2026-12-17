@@ -61,7 +61,9 @@ case "$1" in
               sed 's/^/user,/; s/$/,10000/' "$d/whitelist" 2>/dev/null
             fi ;;
         esac ;;
-      force-idle) echo 1 > "$d/forced"; echo IDLE > "$d/deep" ;;
+      enabled) echo 1 ;;
+      step) case "$(cat "$d/deep")" in INACTIVE) echo IDLE_PENDING > "$d/deep" ;; IDLE_PENDING) echo IDLE > "$d/deep" ;; esac ;;
+      force-idle) echo 1 > "$d/forced" ;;
       unforce)    echo 0 > "$d/forced" ;;
       get) case "$3" in
              deep) cat "$d/deep" 2>/dev/null ;;
@@ -84,7 +86,8 @@ cat > "$STUB/cmd" <<'EOS'
 echo "$*" >> "$STUB_STATE/calls"
 case "$*" in
   *android.app.role.SMS*) echo "com.test.sms" ;;
-  *deviceidle*force-idle*) echo 1 > "$STUB_STATE/forced"; echo IDLE > "$STUB_STATE/deep" ;;
+  *deviceidle*step*) echo 'Unknown command: step'; exit 1 ;;
+  *deviceidle*force-idle*) echo 1 > "$STUB_STATE/forced" ;;
 esac
 exit 0
 EOS
@@ -312,6 +315,8 @@ echo 0 > "$STATE/forced"
 ds_tick
 ok "$(cat "$STATE/forced")" "0" "游戏在前台：不 force-idle"
 ok "$(grep -c '游戏在前台' "$LOG" 2>/dev/null)" "1" "日志里写明是因为游戏没进"
+printf 'state=full\nscreen=off\nsoff_game=1\ngame_pkg=-\nfg=-\n' > "$DS_STATUS"
+ds_tick; ok "$ds_active" 0 "核心隐藏游戏包名时仍保护熄屏挂机"
 printf 'state=normal\ngame_pkg=com.tencent.tmgp.sgame\nfg=com.android.launcher\n' > "$DS_STATUS"
 ds_screen_off_ts=0; ds_game_checked=0
 ds_tick
@@ -321,9 +326,9 @@ echo "== Doze 时序：息屏 60 秒收口 =="
 : > "$STATE/alarm"; : > "$STATE/calls"
 echo 'Media Sessions Stack - 0 sessions:' > "$STATE/media"
 echo 0 > "$STATE/forced"
-printf 'ACTIVE\n' > "$STATE/deep"
+printf 'INACTIVE\n' > "$STATE/deep"
 ok "$([ "$(awk -F= '$1=="dsactive"{print $2}' "$STATE_FILE")" = "1" ] && echo y || echo n)" "y" \
-   "此时仍在深睡"
+   "此时在白名单准备阶段"
 ok "$(grep -c '^deviceidle force-idle' "$STATE/calls" 2>/dev/null)" "0" \
    "进入阶段没有发出 force-idle"
 # 留 10 秒余量：两次 date 之间可能跨秒，59 会变成 60。
@@ -334,9 +339,9 @@ ds_tick
 ok "$(cat "$STATE/forced")" "0" "还不满 60 秒，不收口"
 ds_screen_off_ts=$(( $(date +%s) - 70 ))
 ds_tick
-ok "$(cat "$STATE/forced")" "1" "息屏满 60 秒收口一次"
-ok "$(grep -c '^deviceidle force-idle deep$' "$STATE/calls")" "1" "force-idle 只发一次"
-ok "$ds_doze_sent" "1" "记下已收口"
+ok "$(cat "$STATE/forced")" "0" "息屏满 60 秒不持有强制请求"
+ok "$(grep -c '^deviceidle step deep$' "$STATE/calls")" "2" "只推进原生两个等待状态"
+ok "$ds_doze_sent:$ds_phase" "0:idle" "无强制所有权也能确认 IDLE"
 ok "$ds_doze_step" "0" "复查阶梯从第 0 步开始"
 ok "$([ "$ds_doze_next" -gt "$(date +%s)" ] && echo y || echo n)" "y" "排好了下一次复查"
 ok "$ds_idle:$(has "$STATE_FILE" dsidle=1)" 1:yes "读回真 IDLE 才发布"
@@ -346,25 +351,24 @@ printf 'IDLE\n' > "$STATE/deep"
 ds_doze_next=$(( $(date +%s) - 1 ))
 : > "$STATE/calls"
 ds_tick
-ok "$(grep -c '^deviceidle force-idle' "$STATE/calls")" "0" "仍在 IDLE：不重发命令"
+ok "$(grep -c '^deviceidle step' "$STATE/calls")" "0" "仍在 IDLE：不重发命令"
 ok "$ds_doze_step" "1" "阶梯前进到第 1 步"
 ok "$([ "$(grep -c 'Doze 复查：仍在深度空闲' "$LOG" 2>/dev/null)" -ge 1 ] && echo y || echo n)" "y" \
    "日志写明仍在深睡"
 
 echo "== 阶梯到期后，已退出且闹钟放行才重新收口 =="
-printf 'ACTIVE\n' > "$STATE/deep"
+printf 'IDLE_PENDING\n' > "$STATE/deep"
 echo 0 > "$STATE/forced"
 ds_doze_next=$(( $(date +%s) - 1 ))
 : > "$STATE/calls"
 ds_tick
-ok "$(cat "$STATE/forced")" "1" "掉出来了就重新收口"
-ok "$(grep -c '^deviceidle force-idle deep$' "$STATE/calls")" "1" "只补发一次"
-ok "$([ "$(grep -c 'Doze 复查：已退出' "$LOG" 2>/dev/null)" -ge 1 ] && echo y || echo n)" "y" \
-   "日志写明是退出后重进"
+ok "$(cat "$STATE/forced")" "0" "退出后重新进入也不强制"
+ok "$(grep -c '^deviceidle step deep$' "$STATE/calls")" "1" "从 IDLE_PENDING 只推进一步"
+ok "$ds_phase" idle "以实际系统状态为准"
 ok "$ds_doze_step" "2" "阶梯继续前进"
 ok "$ds_idle:$(has "$STATE_FILE" dsalarm=clear)" 1:yes "重新收口也验证状态"
 printf 'IDLE_MAINTENANCE\n' > "$STATE/deep"; ds_doze_next=0; : > "$STATE/calls"; ds_tick
-ok "$(grep -c '^deviceidle force-idle' "$STATE/calls"):$ds_idle" 0:0 "系统维护窗口不补压、不发信号"
+ok "$(grep -c '^deviceidle step' "$STATE/calls"):$ds_idle:$ds_phase" 0:0:maintenance "系统维护窗口不补压、不发信号"
 ok "$([ -e "$DS_IDLE_FILE" ] && echo yes || echo no)" no "维护期间无残留信号"
 
 echo "== 复查间隔按 1/5/30/60 分钟 =="
@@ -376,7 +380,7 @@ ok "$(ds_doze_interval 9)" "3600" "之后每 60 分钟一次"
 
 echo "== 收口让路闹钟 =="
 echo 0 > "$STATE/forced"
-printf 'ACTIVE\n' > "$STATE/deep"
+printf 'INACTIVE\n' > "$STATE/deep"
 # 前面的用例已验证过 10 分钟闹钟日志节流；这里复位节流时间，专测 active 分支文案。
 ds_alarm_logged=0
 ds_screen_off_ts=$(( $(date +%s) - 61 )); ds_doze_sent=0; ds_doze_checked=0; ds_doze_next=0
@@ -394,7 +398,7 @@ ds_alarm_checked=$(( $(date +%s) - 61 ))
 ds_tick
 ok "$ds_active" "1" "明确无闹钟后才重新进入"
 ds_tick
-ok "$(cat "$STATE/forced")" "1" "闹钟消失后的下一轮补收口"
+ok "$(cat "$STATE/forced"):$ds_idle" "0:1" "闹钟消失后的下一轮恢复原生推进"
 printf 'enable=0\n' > "$DSLEEP_CONF"; ds_tick
 ok "$ds_idle:$([ -e "$DS_IDLE_FILE" ] && echo yes || echo no)" 0:no "关开关清除空闲信号"
 
@@ -413,6 +417,10 @@ unset STUB_WL_RAW
 : > "$STATE/calls"
 ds_white_add com.a "$(ds_white_snapshot)"
 ok "$(grep -c 'whitelist +com.a' "$STATE/calls")" "0" "已在白名单的包不再重复加"
+timeout() { echo 'user,com.a,1000'; return 124; }
+partial=$(ds_white_snapshot); ds_added=""; ds_white_add com.b "$partial"
+ok "$partial:$ds_added" '?:' '白名单超时不认领已有条目'
+unset -f timeout
 
 # 没 force 过的 Doze 不能去 unforce：那会把系统自己的深度空闲打断
 : > "$STATE/calls"
@@ -433,14 +441,15 @@ ds_snap_restore_if_any >/dev/null 2>&1
 ok "$(grep -c 'deviceidle unforce' "$STATE/calls")" "0" "快照 dozed=0 时崩溃还原也不 unforce"
 rm -f "$DS_SNAP"
 
-echo "== force 失败不能冒充已收口 =="
+echo "== 命令失败不能冒充已收口 =="
 : > "$STATE/calls"
 ds_active=1; ds_added=""; ds_doze_sent=0; ds_doze_checked=0; ds_doze_next=0
 DS_DOZE_ENABLED=1
-timeout() { case "$*" in *'deviceidle get force') echo false ;; *'deviceidle get deep') echo ACTIVE ;; *) return 1 ;; esac; }
-ds_doze_once
+ds_alarm_status=clear; ds_snap_write
+timeout() { case "$*" in *'deviceidle enabled deep') echo 1 ;; *'deviceidle get force') echo false ;; *'deviceidle get deep') echo INACTIVE ;; *) return 1 ;; esac; }
+ds_doze_once INACTIVE; ok "$?" 1 "推进命令失败不算空闲"
 unset -f timeout
-ok "$ds_doze_sent" "0" "两条 force 命令都失败时不标记所有权"
+ok "$ds_doze_sent" "0" "推进失败不标记所有权"
 ok "$(awk -F= '$1=="dozed"{print $2}' "$DS_SNAP" 2>/dev/null)" "0" "失败快照保持 dozed=0"
 : > "$STATE/calls"
 ds_exit "台架-force失败" >/dev/null 2>&1
@@ -477,6 +486,7 @@ ok "$DS_FREEZE_ENABLED" "0" "freeze 恒为 0"
 ds_active=0; ds_added=""; ds_white_seen=""; ds_doze_sent=0; ds_screen_off_ts=0
 ds_enter
 ok "$(grep -c 'whitelist +com.test.sms' "$STATE/calls")" "2" "开着深睡就照常加白（dumpsys + cmd 双写）"
+ok "$(grep -c '^appops ' "$STATE/calls")" 0 "新会话不逐包查询或覆盖后台权限"
 ds_active=1; ds_doze_sent=1
 : > "$STATE/calls"
 ds_exit "台架-开" >/dev/null 2>&1

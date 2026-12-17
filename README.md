@@ -5,13 +5,13 @@
 **按百分比给 CPU / GPU 封顶，进游戏自动交还系统**
 
 [![License](https://img.shields.io/badge/License-PolyForm--Noncommercial--1.0.0-orange.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-V2.6%20Beta3-2f6bff.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-V2.6%20Beta4-2f6bff.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%C2%B7%20arm64--v8a-3ddc84.svg)](#安装)
 [![Root](https://img.shields.io/badge/Root-KernelSU%20%7C%20Magisk%20%7C%20APatch-orange.svg)](#安装)
 
 适用于 KernelSU / Magisk / APatch 的调频模块，附带深度睡眠与独立 Android 控制端。
 
-版本：V2.6 Beta3（26003）｜[夸克网盘](https://pan.quark.cn/s/de5805a9b272) · [GitHub 下载](releases/Soc-Freqcap_V2.6_Beta3.zip)
+最新测试版：[V2.6 Beta4（26004）](https://github.com/Mess1on/Soc-Freqcap/releases/tag/v2.6-beta4) · [夸克网盘](https://pan.quark.cn/s/d5b3b91c03e2)
 
 作者：梦笙Mess1on & Ktwo　·　[文档](#文档)　·　[配置](#配置)　·　[许可](#许可)
 
@@ -24,8 +24,8 @@
 ## 它做什么
 
 - **平时限频**：按百分比封顶 CPU 各簇与 GPU，封顶值向下吸附到真实频点，绝不超过设定比例。
-- **游戏放开**：识别到游戏、满血应用或请求开机满血时撤掉模块自己的上限，把节点交还系统调度。
-- **什么 SoC 都能用**：按 `policy*` 频率表自动分档，不写死核心编号；内置主流骁龙 / 天玑平台的省电、均衡落档参数。
+- **游戏默认放开**：识别到游戏、满血应用或开机满血时先撤掉日用限制。只有打开 [FAS](docs/fas.md) 且没有排除该游戏，才会在交权后自动识别帧档、评估是否试降一档 CPU 上限。
+- **按设备能力适配**：按 `policy*` 和实际频率表分档，不写死核心编号；内置主流骁龙 / 天玑平台的省电、均衡落档参数。帧源、内核接口或保护信号不足时，FAS 不控制频率。
 - **两种策略**：固定百分比封顶，或按六态负载自动给目标的智能调度。
 
 ## 核心特性
@@ -40,9 +40,11 @@
 | 智能调度 | 按六态负载、热样本和学习结果实时调整上限；可查看实际状态与采样 |
 | 游戏与分应用放开 | `games.txt` 识别游戏，归还模块持有的上限与调优参数，保留厂商限制；`app_modes.conf` 支持 `full` / `keep` / 单独数值 |
 | 日用内核调优 | 可选关闭、均衡、省电和自定义；只写当前系统支持的参数 |
+| 自动线程分配 | 调控 → 限频模式 → 线程分配二级页分别启用日常 / 游戏，均默认关闭。根据实时拓扑和任务负载分配算力，为交互留出峰值核心，不绑单核，不接管主线程或音视频。智能模式保留设置但暂停运行 |
+| [FAS 帧感调频](docs/fas.md) | 调控 → 限频模式 → FAS。默认关闭，打开总开关即可自动识别帧档，也可按游戏排除。高级调节默认收起：按帧档缩放的余量、千分位微调、短窗实时修正、1% Low 目标和仅观察。控制条件不足不调频，不改最低频、GPU 或刷新率 |
 | 辅助调速器 | 亮屏日用固定封顶可选整簇平均、最忙单核或 perf 事件。默认关闭，低载稳定后才浅收一个频点 |
 | GPU 多后端 | 高通 KGSL、MTK Mali devfreq、天玑 `gpufreqv2 limit_table`，以及老 MTK 的 `gpufreq_opp_dump` + GED `custom_upbound_gpu_freq` |
-| 深度睡眠 | 使用 Beta5 深睡实现，保留 Doze、白名单、唤醒统计与恢复路径 |
+| 深度睡眠 | 熄屏放电时有限推进原生 Doze，区分临近提醒与远期闹钟；确认空闲后按实际频表降一档，亮屏事件优先撤回 |
 | 参数导入 / 导出 | 一键导出 `socfreq.conf`，粘贴导入；逐项校验、原子替换，失败不留半份配置 |
 
 ## 模块与 App
@@ -81,7 +83,7 @@
 
 ## 更新
 
-**V2.6 Beta3（26003）**：[模块 ZIP](releases/Soc-Freqcap_V2.6_Beta3.zip) · [控制端 APK](https://github.com/Mess1on/Soc-Freqcap/releases/download/v2.6-beta3/Soc._V2.6_Beta3.apk) · [夸克网盘](https://pan.quark.cn/s/de5805a9b272) · [全部历史版本](https://github.com/Mess1on/Soc-Freqcap/releases)。
+**V2.6 Beta4（26004）**：[模块 ZIP](releases/Soc-Freqcap_V2.6_Beta4.zip) · [控制端 APK](https://github.com/Mess1on/Soc-Freqcap/releases/download/v2.6-beta4/Soc._V2.6_Beta4.apk) · [夸克网盘](https://pan.quark.cn/s/d5b3b91c03e2) · [全部历史版本](https://github.com/Mess1on/Soc-Freqcap/releases)。
 
 GitHub 发布包已接入管理器[云更新](update.json)。没有 `updateJson` 的本地测试包需手动刷一次 GitHub 发布 ZIP；仅安装 APK 不会启用模块更新。
 
@@ -117,6 +119,8 @@ $D/socfreqd cores                     # 各簇当前频点与封顶
 | `CPU_FLOOR_M` | 0 | M 簇封顶下限（Hz，0 = 不设）；智能 / 温控 / 电量偏移都不会压到该值以下 |
 | `GPU_PCT` | 45 | GPU 封顶百分比 |
 | `STRATEGY` | cap | `cap` 固定百分比封顶；`smart` 六态智能调度，百分比只当天花板 |
+| `THREAD_ALLOC` | 0 | 「限频模式 → 线程分配 → 日常应用」，`1` 开启；只处理固定封顶下的轻量维护/读写线程。详见[适配与撤回规则](docs/daily-profiles.md#自动线程分配) |
+| `THREAD_ALLOC_GAME` | 0 | 「限频模式 → 线程分配 → 游戏应用」，`1` 开启；只处理游戏名单内经负载确认的图形/工作线程，频率仍交还系统 |
 | `APP_SWITCH_TIER` | 0 | 智能模式切前台首拍预热档：0 = 关、1 = 轻载、2 = 中载、3 = 重载 |
 | `SCREEN_POLICY` | cap | 熄屏保持封顶；`uncap` 熄屏交还系统；高级用户可手工写 `keep` |
 | `CAP_BACKEND` | auto | CPU 封顶第二道锁：自动叠加 MTK PPM；`sysfs` 退回只写 sysfs。隐藏项，无页面开关 |

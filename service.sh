@@ -62,7 +62,7 @@ if [ -n "$_bid" ] && [ -n "$_now" ]; then
   printf '%s %s %s\n' "$_bid" "$_now" "$_cnt" > "$BOOT_GUARD" 2>/dev/null
   if [ "$_cnt" -ge 3 ]; then
     : > "$DATA/safemode" 2>/dev/null
-    echo "连续 $_cnt 次快速重启，已进入安全模式；在 WebUI「维护」或 action.sh 里可一键退出" \
+    echo "连续 $_cnt 次快速重启，已进入安全模式；在独立 App「维护」或 action.sh 里可一键退出" \
       >> "$DATA/service.log" 2>/dev/null
     exit 0
   fi

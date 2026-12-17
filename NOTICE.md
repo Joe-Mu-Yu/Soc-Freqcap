@@ -29,6 +29,7 @@ PolyForm Noncommercial 1.0.0 分发，各上游项目的版权归其原作者所
 | 来源 | 许可 | 与本项目的关系 |
 |---|---|---|
 | [Kin](https://github.com/kktwo2923-creator/Kin) | GPL-3.0 | 智能调度控制端。本项目的调度交互、应用画像与前台检测思路对齐其实现。 |
+| [Smart-FAS](https://github.com/kktwo2923-creator/Smart-FAS/tree/6821eebdd6b2d045f42f71419245b9a68da3397d) | GPL-3.0 | FAS 的主要设计参考：呈现帧间隔、帧档核验、线程驻留选域和尾帧保护。本模块在 `socfreqd` 内实现，不打包上游守护或控制页面。 |
 | 「动态智能限频」分支<br>（自适配动态限频 / `powerd_freqcap`） | GPL-3.0 | 同一作者的限频模块分支。本项目的限频策略、六态调度与前台检测调整来自该分支。 |
 | [Mess1on/Soc-Freqcap](https://github.com/Mess1on/Soc-Freqcap) | 见各版本附带许可 | 模块外壳、WebUI 与守护的原始实现，由 梦笙Mess1on & Ktwo 维护；后续修复与双端对齐在此继续。 |
 

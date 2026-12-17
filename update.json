@@ -1,9 +1,9 @@
 {
-  "version": "V2.6 Beta3",
-  "versionCode": 26003,
+  "version": "V2.6 Beta4",
+  "versionCode": 26004,
   "channel": "beta",
-  "zipUrl": "https://gh-proxy.com/https://raw.githubusercontent.com/Mess1on/Soc-Freqcap/main/releases/Soc-Freqcap_V2.6_Beta3.zip",
+  "zipUrl": "https://gh-proxy.com/https://raw.githubusercontent.com/Mess1on/Soc-Freqcap/main/releases/Soc-Freqcap_V2.6_Beta4.zip",
   "changelog": "https://gh-proxy.com/https://raw.githubusercontent.com/Mess1on/Soc-Freqcap/main/CHANGELOG.md",
-  "quarkUrl": "https://pan.quark.cn/s/de5805a9b272",
+  "quarkUrl": "https://pan.quark.cn/s/d5b3b91c03e2",
   "homepage": "https://github.com/Mess1on/Soc-Freqcap"
 }
