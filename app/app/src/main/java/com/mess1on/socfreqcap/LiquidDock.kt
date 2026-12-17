@@ -79,8 +79,11 @@ private class Refraction(val ui:MainActivity) {
 
 internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
     private val blur=Refraction(ui)
-    private var selection=0f
     private val items=listOf("概览" to "home","策略" to "sliders","应用" to "app","设置" to "gear")
+    private val blend=DockBlend(items.size)
+    private val fadeCurve=PathInterpolator(.22f,.05f,.25f,1f)
+    private val slop=ViewConfiguration.get(context).scaledTouchSlop
+    private var highlighted=-1
     private val icons=mutableListOf<SymbolView>()
     private val labels=mutableListOf<TextView>()
     private val edge=ui.dp(5)
@@ -89,7 +92,7 @@ internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
     private var shine:Shader?=null
     private var tint:Shader?=null
     private var anim:ValueAnimator?=null
-    private var start=0f;private var startY=0f;private var sliding=false;private var dragged=false
+    private var start=0f;private var startY=0f;private var dragged=false
     private var blurOk=true
     init {
         setWillNotDraw(false);orientation=HORIZONTAL;setPadding(edge,edge,edge,edge)
@@ -130,16 +133,32 @@ internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
         if(changed)blur.changed()
     }
     fun changed(){blur.changed();invalidate()}
-    fun select(i:Int,smooth:Boolean){
-        anim?.cancel()
+    private fun updateLabels(index:Int){
+        if(highlighted==index)return
+        highlighted=index
         icons.indices.forEach { k ->
-            val c=if(i==k)ui.accent else ui.muted
-            getChildAt(k).isSelected=k==i;icons[k].tone=c;labels[k].setTextColor(c)
+            val c=if(index==k)ui.accent else ui.muted
+            getChildAt(k).isSelected=k==index;icons[k].tone=c;labels[k].setTextColor(c)
         }
-        if(!smooth || !ui.motion || width==0){selection=i.toFloat();invalidate();return}
-        anim=ValueAnimator.ofFloat(selection,i.toFloat()).apply {
-            duration=280;interpolator=PathInterpolator(.2f,.82f,.25f,1f)
-            addUpdateListener{selection=it.animatedValue as Float;invalidate()};start()
+    }
+    private fun stopFade(){
+        anim?.removeAllUpdateListeners();anim?.cancel();anim=null
+    }
+    fun settle(i:Int){
+        stopFade();dragged=false
+        blend.snap(i);updateLabels(i);invalidate()
+    }
+    fun select(i:Int,smooth:Boolean){
+        // A data refresh must not restart or snap an in-flight gesture or tab fade.
+        if(!smooth && (dragged || highlighted==i))return
+        if(!ui.motion || width==0 || !smooth){settle(i);return}
+        if(!blend.tracking && highlighted==i && blend.target==i)return
+        stopFade();updateLabels(i)
+        if(!blend.begin(i,true)){invalidate();return}
+        anim=ValueAnimator.ofFloat(0f,1f).apply {
+            duration=CalmMotion.DOCK_MS;interpolator=fadeCurve
+            addUpdateListener{blend.frame(it.animatedValue as Float);invalidate()}
+            start()
         }
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
@@ -157,29 +176,41 @@ internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
         p.style=Paint.Style.FILL;p.color=ui.surface
         if(ui.glass && blurOk)p.shader=tint
         c.drawRect(rect,p);p.shader=null
-        // The selected lens shares its bounds with the actual weighted child, even in RTL.
-        val u=selection.coerceIn(0f,items.lastIndex.toFloat())
-        val n=u.toInt();val a=getChildAt(n);val b=getChildAt((n+1).coerceAtMost(items.lastIndex))
-        val fraction=u-n;val extra=if(sliding)ui.dp(2).toFloat() else 0f
-        lens.set(a.left+(b.left-a.left)*fraction-extra,edge-extra,
-            a.right+(b.right-a.right)*fraction+extra,height-edge+extra)
-        p.color=mix(ui.surface,ui.accent,if(ui.dark).18f else .125f)
-        if(ui.glass)p.alpha=216
-        c.drawRoundRect(lens,lens.height()/2,lens.height()/2,p)
+        // Never slide through intermediate destinations. Only mix the source and target slots.
         if(ui.glass){
             p.style=Paint.Style.STROKE;p.strokeWidth=resources.displayMetrics.density*.85f
             p.color=Color.WHITE;p.shader=shine;p.alpha=if(ui.dark)92 else 255
             c.drawRoundRect(rect,height*.5f,height*.5f,p)
-            p.alpha=if(ui.dark)48 else 200;c.drawRoundRect(lens,lens.height()/2,lens.height()/2,p)
             p.shader=null
         }
+        val selectedTint=mix(ui.surface,ui.accent,if(ui.dark).18f else .125f)
+        for(i in items.indices){
+            val weight=blend[i]
+            if(weight<=0f)continue
+            val slot=getChildAt(i)
+            lens.set(slot.left.toFloat(),edge.toFloat(),slot.right.toFloat(),(height-edge).toFloat())
+            val radius=lens.height()*.5f
+            p.style=Paint.Style.FILL;p.color=selectedTint
+            p.alpha=((if(ui.glass)216 else 255)*weight).roundToInt()
+            c.drawRoundRect(lens,radius,radius,p)
+            if(ui.glass){
+                p.style=Paint.Style.STROKE;p.color=Color.WHITE;p.shader=shine
+                p.alpha=((if(ui.dark)48 else 200)*weight).roundToInt()
+                c.drawRoundRect(lens,radius,radius,p);p.shader=null
+            }
+        }
         c.restoreToCount(count)
+    }
+    private fun trackFinger(x:Float){
+        val slot=dockPosition(x,centres)
+        blend.track(if(ui.motion)slot else slot.roundToInt().toFloat())
+        invalidate()
     }
     override fun onInterceptTouchEvent(ev:MotionEvent):Boolean {
         when(ev.actionMasked){
             MotionEvent.ACTION_DOWN->{start=ev.x;startY=ev.y;dragged=false}
-            MotionEvent.ACTION_MOVE->if(abs(ev.x-start)>ViewConfiguration.get(context).scaledTouchSlop && abs(ev.x-start)>abs(ev.y-startY) && width>0){
-                anim?.cancel();sliding=true;dragged=true;selection=dockPosition(ev.x,centres);invalidate();return true
+            MotionEvent.ACTION_MOVE->if(width>0 && ev.pointerCount==1 && CalmMotion.dragStarts(ev.x-start,ev.y-startY,slop)){
+                stopFade();dragged=true;trackFinger(ev.x);return true
             }
         }
         return false
@@ -187,11 +218,16 @@ internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
     override fun onTouchEvent(e:MotionEvent):Boolean {
         if(!dragged)return super.onTouchEvent(e)
         when(e.actionMasked){
-            MotionEvent.ACTION_MOVE->{selection=dockPosition(e.x,centres);invalidate()}
-            MotionEvent.ACTION_UP->{sliding=false;dragged=false;selection=dockPosition(e.x,centres);ui.tab(selection.roundToInt())}
-            MotionEvent.ACTION_CANCEL->{sliding=false;dragged=false;select(ui.index,true)}
+            MotionEvent.ACTION_MOVE->trackFinger(e.x)
+            MotionEvent.ACTION_UP->{
+                dragged=false
+                val next=dockPosition(e.x,centres).roundToInt()
+                // Returning to the starting slot is not a re-tap; do not jump to the top.
+                if(next==ui.index)select(next,true) else ui.tab(next)
+            }
+            MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN->{dragged=false;select(ui.index,true)}
         }
         return true
     }
-    override fun onDetachedFromWindow(){anim?.cancel();super.onDetachedFromWindow()}
+    override fun onDetachedFromWindow(){stopFade();super.onDetachedFromWindow()}
 }

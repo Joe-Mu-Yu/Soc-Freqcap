@@ -30,8 +30,10 @@ internal fun MainActivity.iconButton(name:String,description:String,action:()->U
     addView(ic,FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER))
     setOnClickListener {
         if(name=="refresh" && motion && !busy){
-            ic.animate().cancel(); ic.rotation=0f
-            ic.animate().rotation(360f).setDuration(410L).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            ic.animate().cancel()
+            ic.alpha=CalmMotion.TAP_ALPHA
+            ic.animate().alpha(1f).setDuration(CalmMotion.REFRESH_MS)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         action()
     }

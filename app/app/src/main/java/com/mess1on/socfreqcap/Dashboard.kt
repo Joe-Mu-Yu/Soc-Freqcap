@@ -86,7 +86,12 @@ internal fun MainActivity.drawHome(){
     top.addView(jump);content.addView(top,lp())
     val track=label("CPU 实时最高频率",13,alphaOf(white,.93f))
     content.addView(track,lp().apply{topMargin=dp(23)})
-    val ghz=horizontal();val peak=label("—",if(resources.configuration.fontScale>1.25f)43 else 57,white,true).apply {letterSpacing=-.045f;isSingleLine=true}
+    val ghz=horizontal()
+    val peak=label("—",if(resources.configuration.fontScale>1.25f)43 else 57,white,true).apply {
+        letterSpacing=-.045f;isSingleLine=true
+        // Reserve a complete reading even before the first poll or if a reading is missing.
+        minimumWidth=kotlin.math.ceil(paint.measureText("8.88")).toInt()+dp(1)
+    }
     ghz.addView(peak,lp(-2,-2));ghz.addView(label("GHz",17,white,true),lp(-2,-2).apply{marginStart=dp(8);gravity=Gravity.BOTTOM;bottomMargin=dp(9)})
     content.addView(ghz,lp().apply{topMargin=dp(4)})
     val detail=label("",14,white,true).apply{setLineSpacing(dp(3).toFloat(),1f)}

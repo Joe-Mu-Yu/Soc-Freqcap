@@ -21,8 +21,8 @@ android {
         applicationId 'com.mess1on.socfreqcap'
         minSdk 23
         targetSdk 34
-        versionCode 26009
-        versionName '2.6 Prism 5'
+        versionCode 26010
+        versionName '2.6 Prism 6'
         if (preview) applicationIdSuffix '.prism'
         manifestPlaceholders = [watchEnabled: preview ? 'false' : 'true', launcherLabel: preview ? 'Soc · Prism' : '@string/app_name']
         buildConfigField 'boolean', 'SOC_PREVIEW', preview ? 'true' : 'false'

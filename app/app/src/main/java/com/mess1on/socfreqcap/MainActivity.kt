@@ -30,7 +30,21 @@ internal val roots=listOf(Screen("home","概览"),Screen("policy","策略"),Scre
 
 internal class MainActivity:Activity(){
     val prefs:SharedPreferences by lazy { getSharedPreferences("prism",MODE_PRIVATE) }
-    var dark=false;var glass=true;var motion=true;var accent=0xff0065d8.toInt()
+    var dark=false;var glass=true;var accent=0xff0065d8.toInt()
+    private var animationsEnabled=true
+    val motion get()=CalmMotion.allowed(prefs.getBoolean("motion",true),animationsEnabled)
+    private fun syncMotion(){
+        animationsEnabled=if(Build.VERSION.SDK_INT>=26)android.animation.ValueAnimator.areAnimatorsEnabled()
+            else runCatching { Settings.Global.getFloat(contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f }.getOrDefault(true)
+        if(!motion && ::page.isInitialized){
+            page.animate().cancel();page.alpha=1f
+            if(::dock.isInitialized)dock.settle(index)
+        }
+    }
+    fun applyMotion(enabled:Boolean){
+        prefs.edit().putBoolean("motion",enabled).apply()
+        syncMotion()
+    }
     val ink get()=if(dark)0xfff3f6fd.toInt() else 0xff121a2a.toInt()
     val muted get()=if(dark)0xffabb7c8.toInt() else 0xff58667a.toInt()
     val danger get()=if(dark)0xffffa69b.toInt() else 0xffb43b32.toInt()
@@ -40,10 +54,10 @@ internal class MainActivity:Activity(){
     var history=mutableListOf(roots[0].copy())
     val route get()=history.last().name
     val args get()=history.last().param
-    lateinit var container:FrameLayout;lateinit var scroll:ScrollView;lateinit var page:LinearLayout
+    lateinit var container:FrameLayout;lateinit var scroll:StableScroll;lateinit var page:LinearLayout
     lateinit var dock:LiquidDock;lateinit var busyView:TextView
     var modal:Dialog?=null;var insetTop=0;var insetBottom=0
-    var paintId=0;var currentError="";var demo=false;var connected=false;var started=false
+    var currentError="";var demo=false;var connected=false;var started=false
     var epoch=0L;var pending=false;var polling=false
     var link=ModuleBackend.Connection()
     val rootDir get()=link.module
@@ -75,8 +89,12 @@ internal class MainActivity:Activity(){
     override fun onConfigurationChanged(c:Configuration){super.onConfigurationChanged(c);redress()}
     override fun onSaveInstanceState(out:Bundle){paper.saveInstance(out);super.onSaveInstanceState(out)}
     override fun onActivityResult(request:Int,result:Int,data:Intent?){super.onActivityResult(request,result,data);if(request==BackgroundEditor.PICK)paper.receive(result,data)}
-    override fun onResume(){super.onResume();started=true;if(route=="access")render();GameWatchService.syncPanelRecents(this);main.removeCallbacks(tick);main.postDelayed(tick,900)}
-    override fun onPause(){started=false;main.removeCallbacks(tick);super.onPause()}
+    override fun onResume(){super.onResume();syncMotion();started=true;if(route=="access")render();GameWatchService.syncPanelRecents(this);main.removeCallbacks(tick);main.postDelayed(tick,900)}
+    override fun onPause(){
+        started=false;main.removeCallbacks(tick)
+        page.animate().cancel();page.alpha=1f;dock.settle(index)
+        super.onPause()
+    }
     override fun onDestroy(){epoch++;started=false;main.removeCallbacksAndMessages(null);modal?.dismiss();io.shutdownNow();super.onDestroy()}
     override fun onBackPressed(){back()}
     fun toast(s:String){if(!isFinishing&&!isDestroyed)Toast.makeText(this,s,Toast.LENGTH_SHORT).show()}
@@ -93,7 +111,7 @@ internal class MainActivity:Activity(){
 
     private fun prepareTheme(){
         dark=when(prefs.getString("scheme","auto")){"light"->false;"dark"->true;else->resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES}
-        glass=prefs.getBoolean("glass",true)&&!isLowRam();motion=prefs.getBoolean("motion",true) && (Build.VERSION.SDK_INT<26 || android.animation.ValueAnimator.areAnimatorsEnabled())
+        glass=prefs.getBoolean("glass",true)&&!isLowRam();syncMotion()
         val colors=if(dark)intArrayOf(0xff89c3ff.toInt(),0xff72e0c2.toInt(),0xffbcabff.toInt()) else intArrayOf(0xff0064d6.toInt(),0xff007457.toInt(),0xff6743c3.toInt());accent=colors[prefs.getInt("color",0).coerceIn(0,2)]
     }
     fun isLowRam()=(getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice==true
@@ -104,16 +122,15 @@ internal class MainActivity:Activity(){
         if(!dark)flags=flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or if(Build.VERSION.SDK_INT>=26)View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
         window.decorView.systemUiVisibility=flags
     }
-    fun redress(){val y=if(::scroll.isInitialized)scroll.scrollY else 0;modal?.dismiss();prepareTheme();chrome();setContentView(layout());render(false,y)}
+    fun redress(){val y=if(::scroll.isInitialized)scroll.position else 0;modal?.dismiss();prepareTheme();chrome();setContentView(layout());render(false,y)}
 
     private fun layout():View{
         container=FrameLayout(this).apply{background=pagePaper?.let{PaperSurface(it,bg)} ?: android.graphics.drawable.ColorDrawable(bg)}
-        scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;isFillViewport=true;clipToPadding=false;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
+        scroll=StableScroll(this)
         page=column().apply{setBackgroundColor(Color.TRANSPARENT);isFocusableInTouchMode=true}
         val width=resources.displayMetrics.widthPixels;val pad=max(dp(if(resources.configuration.screenWidthDp<360)14 else 18),(width-dp(620))/2)
         page.setPadding(pad,dp(12),pad,dp(128));scroll.addView(page,FrameLayout.LayoutParams(-1,-2));container.addView(scroll,FrameLayout.LayoutParams(-1,-1))
         dock=LiquidDock(this)
-        scroll.setOnScrollChangeListener { _,_,_,_,_->dock.changed() }
         val dockParams=FrameLayout.LayoutParams(min(width-dp(48),dp(408)),dp(72+((resources.configuration.fontScale-1).coerceIn(0f,1f)*20).roundToInt()),Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM);dockParams.bottomMargin=dp(12);container.addView(dock,dockParams)
         busyView=label("",14f,ink,true).apply{visibility=View.GONE;gravity=Gravity.CENTER;setPadding(dp(18),dp(10),dp(18),dp(10));background=round(surface,20);elevation=dp(8).toFloat()}
         container.addView(busyView,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(9)})
@@ -121,16 +138,66 @@ internal class MainActivity:Activity(){
         return container
     }
     private val offsets=IntArray(4)
-    fun tab(i:Int){if(i !in roots.indices)return;if(history.size==1&&index==i){dock.select(i,true);if(motion)scroll.smoothScrollTo(0,0) else scroll.scrollTo(0,0);return};if(history.size==1)offsets[index]=scroll.scrollY;index=i;history=mutableListOf(roots[i].copy());move(offsets[i])}
-    fun go(name:String,title:String,arg:String=""){val root=roots.indexOfFirst{it.name==name};if(root>=0){tab(root);return};history.last().y=scroll.scrollY;history.add(Screen(name,title,arg));move(0)}
+    private fun replaceScroller(keepContent:Boolean=false){
+        // Detach the old scroller with its fling. Never reattach old rows on navigation.
+        val old=scroll
+        val slot=container.indexOfChild(old)
+        val placement=old.layoutParams
+        container.removeViewAt(slot)
+        if(keepContent){
+            old.removeView(page)
+        }else{
+            page.animate().cancel()
+            val previous=page
+            page=column().apply {
+                setPadding(previous.paddingLeft,previous.paddingTop,previous.paddingRight,previous.paddingBottom)
+                isFocusableInTouchMode=true
+            }
+        }
+        scroll=StableScroll(this)
+        scroll.addView(page,FrameLayout.LayoutParams(-1,-2))
+        container.addView(scroll,slot,placement)
+    }
+    fun tab(i:Int){
+        if(i !in roots.indices)return
+        if(history.size==1 && index==i){
+            dock.select(i,true)
+            if(scroll.position>0){replaceScroller(keepContent=true);scroll.restoreAtLayout(0)}
+            return
+        }
+        if(history.size==1)offsets[index]=scroll.position
+        index=i;history=mutableListOf(roots[i].copy());move(offsets[i])
+    }
+    fun go(name:String,title:String,arg:String=""){
+        val root=roots.indexOfFirst{it.name==name}
+        if(root>=0){tab(root);return}
+        history.last().y=scroll.position;history.add(Screen(name,title,arg));move(0)
+    }
     fun back(){if(paper.interceptBack())return;when{history.size>1->{history.removeAt(history.lastIndex);move(history.last().y)};index!=0->tab(0);else->finish()}}
-    private fun move(y:Int){epoch++;modal?.dismiss();render(false,y,true);when(route){"apps","sleep","white"->if(ready)readBook();"logs"->if(ready)readLogs();"home","monitor"->poll();"quota","ai"->if(ready)queryGuestQuota()}}
+    private fun move(y:Int){epoch++;modal?.dismiss();replaceScroller();render(false,y,true);when(route){"apps","sleep","white"->if(ready)readBook();"logs"->if(ready)readLogs();"home","monitor"->poll();"quota","ai"->if(ready)queryGuestQuota()}}
 
     fun render(keep:Boolean=true,position:Int=0,animate:Boolean=false){
-        if(isFinishing||isDestroyed)return;val pass=++paintId;val y=if(keep)scroll.scrollY else position;refreshReadings=null;page.removeAllViews();page.requestFocus();val primary=history.size==1;dock.visibility=if(primary)View.VISIBLE else View.GONE;dock.select(index,animate);heading(history.last().title,primary)
+        if(isFinishing||isDestroyed)return
+        val y=if(keep)scroll.position else position
+        val primary=history.size==1
+        val dockWasVisible=dock.visibility==View.VISIBLE
+        if(animate || !motion){
+            page.animate().cancel()
+            page.alpha=CalmMotion.startAlpha(motion,animate,primary)
+        }
+        refreshReadings=null
+        page.removeAllViews()
+        if(animate)page.requestFocus()
+        dock.visibility=if(primary)View.VISIBLE else View.GONE
+        if(!primary || !dockWasVisible)dock.settle(index) else dock.select(index,animate)
+        heading(history.last().title,primary)
         if(route !in listOf("home","wallpaper","theme") && !ready)card{row(this,when{demo->"只读预览";connected->"模块已停用";else->"模块未连接"},if(demo)"示例数据，不写入设备" else currentError.take(72),if(!connected)"连接" else "",icon="info",action=if(!connected)({requestConnection()}) else null)}
         when(route){"home"->drawHome();"apps","sleep","white"->drawBook();"settings","access","theme","wallpaper","logs","about","manage","features","support"->drawSettings();"monitor","energy","readback"->drawMonitor();"ai","quota","fps"->drawStudio();else->if(route.startsWith("ai_"))drawStudio() else drawPolicy()}
-        if(animate&&motion){page.alpha=.45f;page.translationY=dp(8).toFloat();page.animate().alpha(1f).translationY(0f).setDuration(190).start()};page.post{if(pass==paintId&&!isDestroyed){scroll.scrollTo(0,y);dock.changed()}}
+        scroll.restoreAtLayout(y)
+        if(animate && page.alpha<1f){
+            page.animate().alpha(1f).setDuration(CalmMotion.PAGE_MS)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        }
     }
     private fun heading(title:String,primary:Boolean){
         val bar=horizontal().apply{setPadding(if(primary)dp(5) else 0,dp(3),0,dp(12))}

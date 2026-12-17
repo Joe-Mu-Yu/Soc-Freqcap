@@ -24,11 +24,13 @@ internal fun MainActivity.sheet(title:String,create:(LinearLayout,Dialog)->Unit)
     val win=d.window?:return
     win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));win.setGravity(Gravity.BOTTOM);win.setDimAmount(.32f)
     win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-    if(motion)win.setWindowAnimations(R.style.SheetAnim)
-    d.setOnDismissListener{if(modal===d)modal=null};modal=d;d.show()
+    scroll.overScrollMode=View.OVER_SCROLL_NEVER
+    win.setWindowAnimations(if(motion) R.style.SheetAnim else 0)
+    d.setOnDismissListener{if(modal===d)modal=null}
     val w=minOf(resources.displayMetrics.widthPixels,dp(600));val h=(resources.displayMetrics.heightPixels*.80f).toInt()
     root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.AT_MOST))
     win.setLayout(w,root.measuredHeight.coerceAtMost(h))
+    modal=d;d.show()
 }
 internal fun MainActivity.ask(title:String,detail:String,positive:String="确认",yes:()->Unit){
     sheet(title){box,d->

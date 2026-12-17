@@ -14,9 +14,9 @@ internal fun MainActivity.drawWallpaper(){
     val style=current?.style?:PaperStyle()
     val usesPage=style.target!=PaperTarget.HERO
     val usesHero=style.target!=PaperTarget.PAGES
-    if(!available)note(editor.busyLabel+"…")
     if(editor.problem.isNotEmpty())note(editor.problem)
     if(current==null){
+        if(!available)note(editor.busyLabel+"…")
         card {
             row(this,"选择本机图片","竖版图片更适合整页，横版更适合首页主卡",icon="photo",enabled=available){editor.pick()}
             bodyText(this,"仅在本机生成背景副本，无需 Root 或相册访问权限。不会改动原图、系统壁纸或调度策略。",14)
@@ -26,7 +26,11 @@ internal fun MainActivity.drawWallpaper(){
         }
         return
     }
-    section("效果预览",if(editor.changed)"尚未应用" else "已应用")
+    section("效果预览",when {
+        !available -> "处理中…"
+        editor.changed -> "尚未应用"
+        else -> "已应用"
+    })
     // Preserve the actual window and hero aspect ratios, without scaling the real UI or user text.
     val demo=horizontal().apply{gravity=Gravity.CENTER;setPadding(0,dp(2),0,dp(6))}
     val th=dp(212)

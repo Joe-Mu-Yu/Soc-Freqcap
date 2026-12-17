@@ -58,8 +58,8 @@ private fun MainActivity.appearance(){
         toggle(this,"液态玻璃",if(isLowRam())"低内存设备已使用实色底栏" else "滚动时折射底栏下方的内容",glass,!isLowRam()){
             prefs.edit().putBoolean("glass",it).apply();redress()
         }
-        toggle(this,"界面动效","跟随系统动画设置",prefs.getBoolean("motion",true)){
-            prefs.edit().putBoolean("motion",it).apply();redress()
+        toggle(this,"界面动效","仅保留轻淡入和选中反馈，关闭后直接切换",prefs.getBoolean("motion",true)){
+            applyMotion(it)
         }
     }
     note("关闭液态玻璃后，底栏不再采样背景。页面内容与文字始终保持清晰。")
