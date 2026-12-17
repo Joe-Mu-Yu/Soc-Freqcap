@@ -32,12 +32,24 @@ internal class MainActivity:Activity(){
     val prefs:SharedPreferences by lazy { getSharedPreferences("prism",MODE_PRIVATE) }
     var dark=false;var glass=true;var accent=0xff0065d8.toInt()
     private var animationsEnabled=true
-    val motion get()=CalmMotion.allowed(prefs.getBoolean("motion",true),animationsEnabled)
+    val motion get()=FlowMotion.allowed(prefs.getBoolean("motion",true),animationsEnabled)
+    var level=MotionLevel.BALANCED
+        private set
+    fun changeLevel(selected:MotionLevel){
+        level=selected
+        prefs.edit().putString("motionLevel",selected.key).apply()
+    }
+    private fun stopEntrance(){
+        page.animate().cancel()
+        page.alpha=1f
+        page.translationX=0f
+    }
     private fun syncMotion(){
+        level=MotionLevel.saved(prefs.getString("motionLevel",null))
         animationsEnabled=if(Build.VERSION.SDK_INT>=26)android.animation.ValueAnimator.areAnimatorsEnabled()
             else runCatching { Settings.Global.getFloat(contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f }.getOrDefault(true)
         if(!motion && ::page.isInitialized){
-            page.animate().cancel();page.alpha=1f
+            stopEntrance()
             if(::dock.isInitialized)dock.settle(index)
         }
     }
@@ -55,6 +67,8 @@ internal class MainActivity:Activity(){
     val route get()=history.last().name
     val args get()=history.last().param
     lateinit var container:FrameLayout;lateinit var scroll:StableScroll;lateinit var page:LinearLayout
+    // Stage reserves the stationary title. Only the body participates in navigation.
+    lateinit var stage:LinearLayout
     lateinit var dock:LiquidDock;lateinit var busyView:TextView
     var modal:Dialog?=null;var insetTop=0;var insetBottom=0
     var currentError="";var demo=false;var connected=false;var started=false
@@ -92,7 +106,7 @@ internal class MainActivity:Activity(){
     override fun onResume(){super.onResume();syncMotion();started=true;if(route=="access")render();GameWatchService.syncPanelRecents(this);main.removeCallbacks(tick);main.postDelayed(tick,900)}
     override fun onPause(){
         started=false;main.removeCallbacks(tick)
-        page.animate().cancel();page.alpha=1f;dock.settle(index)
+        stopEntrance();dock.settle(index)
         super.onPause()
     }
     override fun onDestroy(){epoch++;started=false;main.removeCallbacksAndMessages(null);modal?.dismiss();io.shutdownNow();super.onDestroy()}
@@ -122,19 +136,20 @@ internal class MainActivity:Activity(){
         if(!dark)flags=flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or if(Build.VERSION.SDK_INT>=26)View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
         window.decorView.systemUiVisibility=flags
     }
-    fun redress(){val y=if(::scroll.isInitialized)scroll.position else 0;modal?.dismiss();prepareTheme();chrome();setContentView(layout());render(false,y)}
+    fun redress(){stopEntrance();val y=if(::scroll.isInitialized)scroll.position else 0;modal?.dismiss();prepareTheme();chrome();setContentView(layout());render(false,y)}
 
     private fun layout():View{
         container=FrameLayout(this).apply{background=pagePaper?.let{PaperSurface(it,bg)} ?: android.graphics.drawable.ColorDrawable(bg)}
         scroll=StableScroll(this)
-        page=column().apply{setBackgroundColor(Color.TRANSPARENT);isFocusableInTouchMode=true}
+        stage=column().apply{isFocusableInTouchMode=true;clipToPadding=false}
+        page=column()
         val width=resources.displayMetrics.widthPixels;val pad=max(dp(if(resources.configuration.screenWidthDp<360)14 else 18),(width-dp(620))/2)
-        page.setPadding(pad,dp(12),pad,dp(128));scroll.addView(page,FrameLayout.LayoutParams(-1,-2));container.addView(scroll,FrameLayout.LayoutParams(-1,-1))
+        stage.setPadding(pad,dp(12),pad,dp(128));scroll.addView(stage,FrameLayout.LayoutParams(-1,-2));container.addView(scroll,FrameLayout.LayoutParams(-1,-1))
         dock=LiquidDock(this)
         val dockParams=FrameLayout.LayoutParams(min(width-dp(48),dp(408)),dp(72+((resources.configuration.fontScale-1).coerceIn(0f,1f)*20).roundToInt()),Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM);dockParams.bottomMargin=dp(12);container.addView(dock,dockParams)
         busyView=label("",14f,ink,true).apply{visibility=View.GONE;gravity=Gravity.CENTER;setPadding(dp(18),dp(10),dp(18),dp(10));background=round(surface,20);elevation=dp(8).toFloat()}
         container.addView(busyView,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(9)})
-        container.setOnApplyWindowInsetsListener{v,i->insetTop=i.systemWindowInsetTop;insetBottom=i.systemWindowInsetBottom;v.setPadding(i.systemWindowInsetLeft,insetTop,i.systemWindowInsetRight,0);dockParams.bottomMargin=dp(12)+insetBottom;dock.layoutParams=dockParams;page.setPadding(pad,dp(12),pad,insetBottom+dp(140));i}
+        container.setOnApplyWindowInsetsListener{v,i->insetTop=i.systemWindowInsetTop;insetBottom=i.systemWindowInsetBottom;v.setPadding(i.systemWindowInsetLeft,insetTop,i.systemWindowInsetRight,0);dockParams.bottomMargin=dp(12)+insetBottom;dock.layoutParams=dockParams;stage.setPadding(pad,dp(12),pad,insetBottom+dp(140));i}
         return container
     }
     private val offsets=IntArray(4)
@@ -144,18 +159,20 @@ internal class MainActivity:Activity(){
         val slot=container.indexOfChild(old)
         val placement=old.layoutParams
         container.removeViewAt(slot)
+        stopEntrance()
         if(keepContent){
-            old.removeView(page)
+            old.removeView(stage)
         }else{
-            page.animate().cancel()
-            val previous=page
-            page=column().apply {
+            val previous=stage
+            stage=column().apply {
                 setPadding(previous.paddingLeft,previous.paddingTop,previous.paddingRight,previous.paddingBottom)
                 isFocusableInTouchMode=true
+                clipToPadding=false
             }
+            page=column()
         }
         scroll=StableScroll(this)
-        scroll.addView(page,FrameLayout.LayoutParams(-1,-2))
+        scroll.addView(stage,FrameLayout.LayoutParams(-1,-2))
         container.addView(scroll,slot,placement)
     }
     fun tab(i:Int){
@@ -166,37 +183,56 @@ internal class MainActivity:Activity(){
             return
         }
         if(history.size==1)offsets[index]=scroll.position
-        index=i;history=mutableListOf(roots[i].copy());move(offsets[i])
+        val delta=i-index
+        index=i;history=mutableListOf(roots[i].copy());move(offsets[i],delta)
     }
     fun go(name:String,title:String,arg:String=""){
         val root=roots.indexOfFirst{it.name==name}
         if(root>=0){tab(root);return}
-        history.last().y=scroll.position;history.add(Screen(name,title,arg));move(0)
+        history.last().y=scroll.position;history.add(Screen(name,title,arg));move(0,1)
     }
-    fun back(){if(paper.interceptBack())return;when{history.size>1->{history.removeAt(history.lastIndex);move(history.last().y)};index!=0->tab(0);else->finish()}}
-    private fun move(y:Int){epoch++;modal?.dismiss();replaceScroller();render(false,y,true);when(route){"apps","sleep","white"->if(ready)readBook();"logs"->if(ready)readLogs();"home","monitor"->poll();"quota","ai"->if(ready)queryGuestQuota()}}
-
-    fun render(keep:Boolean=true,position:Int=0,animate:Boolean=false){
+    fun back(){
+        if(paper.interceptBack())return
+        when{
+            history.size>1->{history.removeAt(history.lastIndex);move(history.last().y,-1)}
+            index!=0->tab(0)
+            else->finish()
+        }
+    }
+    private fun move(y:Int,delta:Int){
+        epoch++;modal?.dismiss();replaceScroller()
+        val direction=FlowMotion.sign(delta,container.layoutDirection==View.LAYOUT_DIRECTION_RTL)
+        render(false,y,direction)
+        when(route){
+            "apps","sleep","white"->if(ready)readBook()
+            "logs"->if(ready)readLogs()
+            "home","monitor"->poll()
+            "quota","ai"->if(ready)queryGuestQuota()
+        }
+    }
+    fun render(keep:Boolean=true,position:Int=0,direction:Int=0){
         if(isFinishing||isDestroyed)return
+        val animate=direction!=0
         val y=if(keep)scroll.position else position
         val primary=history.size==1
         val dockWasVisible=dock.visibility==View.VISIBLE
-        if(animate || !motion){
-            page.animate().cancel()
-            page.alpha=CalmMotion.startAlpha(motion,animate,primary)
-        }
+        if(animate || !motion)stopEntrance()
         refreshReadings=null
         page.removeAllViews()
-        if(animate)page.requestFocus()
+        if(stage.childCount>0)stage.removeViewAt(0)
+        if(animate)stage.requestFocus()
         dock.visibility=if(primary)View.VISIBLE else View.GONE
         if(!primary || !dockWasVisible)dock.settle(index) else dock.select(index,animate)
         heading(history.last().title,primary)
+        if(page.parent==null)stage.addView(page,lp())
         if(route !in listOf("home","wallpaper","theme") && !ready)card{row(this,when{demo->"只读预览";connected->"模块已停用";else->"模块未连接"},if(demo)"示例数据，不写入设备" else currentError.take(72),if(!connected)"连接" else "",icon="info",action=if(!connected)({requestConnection()}) else null)}
         when(route){"home"->drawHome();"apps","sleep","white"->drawBook();"settings","access","theme","wallpaper","logs","about","manage","features","support"->drawSettings();"monitor","energy","readback"->drawMonitor();"ai","quota","fps"->drawStudio();else->if(route.startsWith("ai_"))drawStudio() else drawPolicy()}
         scroll.restoreAtLayout(y)
-        if(animate && page.alpha<1f){
-            page.animate().alpha(1f).setDuration(CalmMotion.PAGE_MS)
-                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        if(animate && motion){
+            page.translationX=level.entrance(primary,direction)*resources.displayMetrics.density
+            page.alpha=FlowMotion.startAlpha(level,motion,true)
+            page.animate().translationX(0f).alpha(1f).setDuration(level.bodyMs)
+                .setInterpolator(android.view.animation.PathInterpolator(.22f,.08f,.19f,1f)).start()
         }
     }
     private fun heading(title:String,primary:Boolean){
@@ -210,7 +246,7 @@ internal class MainActivity:Activity(){
             (t.layoutParams as LinearLayout.LayoutParams).marginEnd=dp(5)
         }
         if(route=="home")bar.addView(iconButton("spark","AI 调节"){go("ai","AI 调节")},lp(dp(48),dp(48)))
-        when(route){"settings"->bar.addView(iconButton("sun","外观"){go("theme","外观")},lp(dp(48),dp(48)));"apps","white"->bar.addView(iconButton("search","搜索应用"){searchBook()},lp(dp(48),dp(48)));"home","monitor","energy","logs","policy","readback"->bar.addView(iconButton("refresh",if(demo)"刷新：确认连接本机模块" else "刷新"){refreshPage()},lp(dp(48),dp(48)))};page.addView(bar,lp())
+        when(route){"settings"->bar.addView(iconButton("sun","外观"){go("theme","外观")},lp(dp(48),dp(48)));"apps","white"->bar.addView(iconButton("search","搜索应用"){searchBook()},lp(dp(48),dp(48)));"home","monitor","energy","logs","policy","readback"->bar.addView(iconButton("refresh",if(demo)"刷新：确认连接本机模块" else "刷新"){refreshPage()},lp(dp(48),dp(48)))};stage.addView(bar,0,lp())
     }
 
     private fun showBusy(label:String?){pending=label!=null;busyView.text=label.orEmpty();busyView.visibility=if(label==null)View.GONE else View.VISIBLE}

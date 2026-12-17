@@ -58,11 +58,22 @@ private fun MainActivity.appearance(){
         toggle(this,"液态玻璃",if(isLowRam())"低内存设备已使用实色底栏" else "滚动时折射底栏下方的内容",glass,!isLowRam()){
             prefs.edit().putBoolean("glass",it).apply();redress()
         }
-        toggle(this,"界面动效","仅保留轻淡入和选中反馈，关闭后直接切换",prefs.getBoolean("motion",true)){
+        toggle(this,"界面动效","底栏滑行、内容过渡与面板动画",prefs.getBoolean("motion",true)){
             applyMotion(it)
+            render()
+        }
+        row(this,"动效强度",when {
+            !prefs.getBoolean("motion",true)->"请先开启界面动效"
+            !motion->"系统已关闭动画"
+            else->"选中即可预览，无需重启"
+        },level.title,"sliders",enabled=motion){
+            choose("动效强度",MotionLevel.entries.map{it.title},level.ordinal){
+                changeLevel(MotionLevel.entries[it])
+                render(direction=1)
+            }
         }
     }
-    note("关闭液态玻璃后，底栏不再采样背景。页面内容与文字始终保持清晰。")
+    note("轻柔的移动距离最短，均衡适合日常切换，灵动的滑行更明显。液态玻璃可单独关闭。")
 }
 private fun MainActivity.accessPage(){
     val label=if(BuildConfig.SOC_PREVIEW)"预览版未启用" else when(GameWatchService.authorization(this)){

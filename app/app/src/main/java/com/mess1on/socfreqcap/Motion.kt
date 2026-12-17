@@ -3,26 +3,51 @@ package com.mess1on.socfreqcap
 
 import kotlin.math.abs
 
-/** The user's switch and the system animation scale are independent vetoes. */
-internal object CalmMotion {
-    const val PAGE_MS = 110L
-    const val DOCK_MS = 145L
-    const val REFRESH_MS = 115L
-    const val DETAIL_ALPHA = .94f
-    const val TAP_ALPHA = .74f
+/** Distances are in dp, never a percentage of a long page or of a tall sheet. */
+internal enum class MotionLevel(
+    val key:String,val title:String,val tabDp:Float,val detailDp:Float,val sheetDp:Float,
+    val bodyMs:Long,val dockMs:Long,val stretchDp:Float,val initialAlpha:Float
+){
+    SOFT("soft","轻柔", 3f, 6f, 9f, 175L, 205L, 2f, .88f),
+    BALANCED("balanced","均衡", 6f, 11f, 18f, 215L, 255L, 5f, .76f),
+    LIVELY("lively","灵动", 9f, 16f, 26f, 250L, 300L, 8f, .69f);
 
+    fun travelMs(slots:Float):Long = dockMs + ((abs(slots).coerceIn(1f,3f)-1f)*22).toLong()
+    fun entrance(primary:Boolean,sign:Int):Float = sign.coerceIn(-1,1)*(if(primary)tabDp else detailDp)
+    companion object {
+        fun saved(key:String?)=entries.firstOrNull{it.key==key} ?: BALANCED
+    }
+}
+
+/** Explicit app and system preferences both take priority over the chosen level. */
+internal object FlowMotion {
     fun allowed(preference: Boolean, systemEnabled: Boolean) = preference && systemEnabled
-    fun startAlpha(enabled: Boolean, navigating: Boolean, primary: Boolean): Float =
-        if (enabled && navigating && !primary) DETAIL_ALPHA else 1f
+    fun sign(delta:Int,rtl:Boolean) = delta.compareTo(0) * if(rtl) -1 else 1
+    fun startAlpha(level:MotionLevel,enabled:Boolean,navigating:Boolean) =
+        if(enabled && navigating)level.initialAlpha else 1f
 
     fun dragStarts(dx: Float, dy: Float, slop: Int) =
         abs(dx) > slop && abs(dx) > abs(dy) * 1.2f
 }
 
-/** Fixed-position highlights: tapping 0 -> 3 must never briefly light 1 or 2.
- * At most four weights are blended; retargeting samples the last rendered weights.
- * Tracking a finger is direct manipulation, never an inertial animation. */
+/** Text colour mixes only at the endpoints. The weighted position below drives one
+ * moving lens, not separate highlights. A redirect starts from the last rendered frame. */
 internal class DockBlend(val count: Int, initial: Int = 0) {
+    val position:Float get(){
+        var x=0f
+        for(i in current.indices)x+=current[i]*i
+        return x.coerceIn(0f,current.lastIndex.toFloat())
+    }
+    private var previousStretch=0f
+    private var distance=0f
+    var stretch=0f
+        private set
+    fun center(centres:FloatArray):Float {
+        require(centres.size==count)
+        val u=position
+        val a=u.toInt();val b=(a+1).coerceAtMost(count-1)
+        return centres[a]+(centres[b]-centres[a])*(u-a)
+    }
     init { require(count >= 2 && initial in 0 until count) }
     private val current = FloatArray(count).apply { this[initial] = 1f }
     private val origin = FloatArray(count)
@@ -41,6 +66,8 @@ internal class DockBlend(val count: Int, initial: Int = 0) {
             snap(index)
             return false
         }
+        previousStretch=stretch
+        distance=abs(position-index).coerceAtMost(1f)
         current.copyInto(origin)
         lastFraction = 0f
         return true
@@ -50,17 +77,22 @@ internal class DockBlend(val count: Int, initial: Int = 0) {
         target = index
         tracking = false
         lastFraction = 1f
+        stretch=0f
         current.fill(0f);current[index] = 1f
     }
     fun frame(progress: Float) {
         if (tracking || lastFraction >= 1f || !progress.isFinite()) return
         val f = progress.coerceIn(lastFraction, 1f)
         lastFraction = f
+        val pulse=4f*f*(1f-f)*distance
+        val carry=previousStretch*(1f-f)
+        stretch=carry+(1f-carry)*pulse
         for (i in current.indices) current[i] = origin[i] * (1f - f) + if (i == target) f else 0f
     }
     fun track(slot: Float) {
         if (!slot.isFinite()) return
         tracking = true
+        stretch=0f
         val position = slot.coerceIn(0f, current.lastIndex.toFloat())
         for (i in current.indices) current[i] = (1f - abs(position - i)).coerceAtLeast(0f)
     }

@@ -41,10 +41,10 @@ private class Refraction(val ui:MainActivity) {
                 capture.translate((extra-host.left).toFloat(),(extra-host.top).toFloat())
                 try{ui.container.background?.draw(capture)}finally{capture.restoreToCount(behind)}
             }
-            val x=ui.scroll.left+ui.page.left-host.left+extra
-            val y=ui.scroll.top+ui.page.top-ui.scroll.scrollY-host.top+extra
+            val x=ui.scroll.left+ui.stage.left-host.left+extra
+            val y=ui.scroll.top+ui.stage.top-ui.scroll.scrollY-host.top+extra
             capture.translate(x.toFloat(),y.toFloat())
-            try { ui.page.draw(capture) } finally { capture.restoreToCount(count) }
+            try { ui.stage.draw(capture) } finally { capture.restoreToCount(count) }
             image.getPixels(from,0,nx,0,0,nx,ny)
             repeat(2){blur(nx,ny,1,nx,from,scratch);blur(ny,nx,nx,1,scratch,from)}
             // Refract toward the centre along the capsule's local surface normal.
@@ -81,7 +81,7 @@ internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
     private val blur=Refraction(ui)
     private val items=listOf("概览" to "home","策略" to "sliders","应用" to "app","设置" to "gear")
     private val blend=DockBlend(items.size)
-    private val fadeCurve=PathInterpolator(.22f,.05f,.25f,1f)
+    private val glideCurve=PathInterpolator(.26f,.04f,.2f,1f)
     private val slop=ViewConfiguration.get(context).scaledTouchSlop
     private var highlighted=-1
     private val icons=mutableListOf<SymbolView>()
@@ -133,31 +133,37 @@ internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
         if(changed)blur.changed()
     }
     fun changed(){blur.changed();invalidate()}
-    private fun updateLabels(index:Int){
+    private fun selectSemantics(index:Int){
         if(highlighted==index)return
         highlighted=index
-        icons.indices.forEach { k ->
-            val c=if(index==k)ui.accent else ui.muted
-            getChildAt(k).isSelected=k==index;icons[k].tone=c;labels[k].setTextColor(c)
-        }
+        icons.indices.forEach { getChildAt(it).isSelected=it==index }
     }
-    private fun stopFade(){
+    private fun paintLabels(){
+        icons.indices.forEach { k ->
+            val c=mix(ui.muted,ui.accent,blend[k])
+            if(icons[k].tone!=c)icons[k].tone=c
+            if(labels[k].currentTextColor!=c)labels[k].setTextColor(c)
+        }
+        invalidate()
+    }
+    private fun stopGlide(){
         anim?.removeAllUpdateListeners();anim?.cancel();anim=null
     }
     fun settle(i:Int){
-        stopFade();dragged=false
-        blend.snap(i);updateLabels(i);invalidate()
+        stopGlide();dragged=false
+        blend.snap(i);selectSemantics(i);paintLabels()
     }
     fun select(i:Int,smooth:Boolean){
-        // A data refresh must not restart or snap an in-flight gesture or tab fade.
+        // A data refresh must not restart or snap an in-flight gesture or tab glide.
         if(!smooth && (dragged || highlighted==i))return
         if(!ui.motion || width==0 || !smooth){settle(i);return}
         if(!blend.tracking && highlighted==i && blend.target==i)return
-        stopFade();updateLabels(i)
-        if(!blend.begin(i,true)){invalidate();return}
+        stopGlide();selectSemantics(i)
+        val travel=i-blend.position
+        if(!blend.begin(i,true)){paintLabels();return}
         anim=ValueAnimator.ofFloat(0f,1f).apply {
-            duration=CalmMotion.DOCK_MS;interpolator=fadeCurve
-            addUpdateListener{blend.frame(it.animatedValue as Float);invalidate()}
+            duration=ui.level.travelMs(travel);interpolator=glideCurve
+            addUpdateListener{blend.frame(it.animatedValue as Float);paintLabels()}
             start()
         }
     }
@@ -176,26 +182,28 @@ internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
         p.style=Paint.Style.FILL;p.color=ui.surface
         if(ui.glass && blurOk)p.shader=tint
         c.drawRect(rect,p);p.shader=null
-        // Never slide through intermediate destinations. Only mix the source and target slots.
+        // Backdrop and text baselines stay fixed. Only the foreground lens travels.
         if(ui.glass){
             p.style=Paint.Style.STROKE;p.strokeWidth=resources.displayMetrics.density*.85f
             p.color=Color.WHITE;p.shader=shine;p.alpha=if(ui.dark)92 else 255
             c.drawRoundRect(rect,height*.5f,height*.5f,p)
             p.shader=null
         }
-        val selectedTint=mix(ui.surface,ui.accent,if(ui.dark).18f else .125f)
-        for(i in items.indices){
-            val weight=blend[i]
-            if(weight<=0f)continue
-            val slot=getChildAt(i)
-            lens.set(slot.left.toFloat(),edge.toFloat(),slot.right.toFloat(),(height-edge).toFloat())
+        if(centres.size>1 && width>2*edge){
+            val middle=blend.center(centres)
+            val half=(width-2*edge)*.5f/items.size
+            val extra=ui.level.stretchDp*resources.displayMetrics.density*blend.stretch
+            val inset=edge.toFloat()
+            lens.set(max(inset,middle-half-extra),inset,
+                min(width-inset,middle+half+extra),height-inset)
             val radius=lens.height()*.5f
-            p.style=Paint.Style.FILL;p.color=selectedTint
-            p.alpha=((if(ui.glass)216 else 255)*weight).roundToInt()
+            p.style=Paint.Style.FILL
+            p.color=mix(ui.surface,ui.accent,if(ui.dark).23f else .16f)
+            if(ui.glass)p.alpha=230
             c.drawRoundRect(lens,radius,radius,p)
             if(ui.glass){
                 p.style=Paint.Style.STROKE;p.color=Color.WHITE;p.shader=shine
-                p.alpha=((if(ui.dark)48 else 200)*weight).roundToInt()
+                p.alpha=if(ui.dark)64 else 208
                 c.drawRoundRect(lens,radius,radius,p);p.shader=null
             }
         }
@@ -204,13 +212,13 @@ internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
     private fun trackFinger(x:Float){
         val slot=dockPosition(x,centres)
         blend.track(if(ui.motion)slot else slot.roundToInt().toFloat())
-        invalidate()
+        paintLabels()
     }
     override fun onInterceptTouchEvent(ev:MotionEvent):Boolean {
         when(ev.actionMasked){
             MotionEvent.ACTION_DOWN->{start=ev.x;startY=ev.y;dragged=false}
-            MotionEvent.ACTION_MOVE->if(width>0 && ev.pointerCount==1 && CalmMotion.dragStarts(ev.x-start,ev.y-startY,slop)){
-                stopFade();dragged=true;trackFinger(ev.x);return true
+            MotionEvent.ACTION_MOVE->if(width>0 && ev.pointerCount==1 && FlowMotion.dragStarts(ev.x-start,ev.y-startY,slop)){
+                stopGlide();dragged=true;trackFinger(ev.x);return true
             }
         }
         return false
@@ -229,5 +237,5 @@ internal class LiquidDock(val ui:MainActivity):LinearLayout(ui){
         }
         return true
     }
-    override fun onDetachedFromWindow(){stopFade();super.onDetachedFromWindow()}
+    override fun onDetachedFromWindow(){stopGlide();super.onDetachedFromWindow()}
 }

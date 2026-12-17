@@ -31,9 +31,14 @@ internal fun MainActivity.iconButton(name:String,description:String,action:()->U
     setOnClickListener {
         if(name=="refresh" && motion && !busy){
             ic.animate().cancel()
-            ic.alpha=CalmMotion.TAP_ALPHA
-            ic.animate().alpha(1f).setDuration(CalmMotion.REFRESH_MS)
-                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            ic.rotation=when(level){
+                MotionLevel.SOFT -> -45f
+                MotionLevel.BALANCED -> -90f
+                MotionLevel.LIVELY -> -135f
+            }
+            ic.alpha=.72f
+            ic.animate().rotation(0f).alpha(1f).setDuration(level.bodyMs)
+                .setInterpolator(android.view.animation.PathInterpolator(.22f,.06f,.2f,1f)).start()
         }
         action()
     }

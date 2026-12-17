@@ -26,11 +26,14 @@ internal fun MainActivity.sheet(title:String,create:(LinearLayout,Dialog)->Unit)
     win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     scroll.overScrollMode=View.OVER_SCROLL_NEVER
     win.setWindowAnimations(if(motion) R.style.SheetAnim else 0)
-    d.setOnDismissListener{if(modal===d)modal=null}
+    d.setOnDismissListener{panel.animate().cancel();if(modal===d)modal=null}
     val w=minOf(resources.displayMetrics.widthPixels,dp(600));val h=(resources.displayMetrics.heightPixels*.80f).toInt()
     root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.AT_MOST))
     win.setLayout(w,root.measuredHeight.coerceAtMost(h))
+    if(motion)panel.translationY=dp(level.sheetDp).toFloat()
     modal=d;d.show()
+    if(motion)panel.animate().translationY(0f).setDuration(level.bodyMs)
+        .setInterpolator(android.view.animation.PathInterpolator(.22f,.06f,.2f,1f)).start()
 }
 internal fun MainActivity.ask(title:String,detail:String,positive:String="确认",yes:()->Unit){
     sheet(title){box,d->
