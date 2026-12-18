@@ -20,6 +20,7 @@ private class Refraction(val ui:MainActivity) {
     private val out=RectF()
     private var next=0L
     private var dirty=true
+    private val mapping=LensMap()
     fun changed(){dirty=true}
     fun render(c:Canvas,host:View){
         val w=host.width; val h=host.height
@@ -47,15 +48,8 @@ private class Refraction(val ui:MainActivity) {
             try { ui.stage.draw(capture) } finally { capture.restoreToCount(count) }
             image.getPixels(from,0,nx,0,0,nx,ny)
             repeat(2){blur(nx,ny,1,nx,from,scratch);blur(ny,nx,nx,1,scratch,from)}
-            // Refract toward the centre along the capsule's local surface normal.
-            val r=h*.5f*ratio;val cy=ny*.5f;val mid=nx*.5f;val half=(w-h).coerceAtLeast(0)*.5f*ratio
-            for(j in 0 until ny) for(i in 0 until nx){
-                val dx=i-(i.toFloat().coerceIn(mid-half,mid+half));val dy=j-cy
-                val d=sqrt(dx*dx+dy*dy);val t=((d-r+7f)/7f).coerceIn(0f,1f)
-                val k=t*t*4f/max(1f,d)
-                val u=(i-k*dx).roundToInt().coerceIn(0,nx-1);val v=(j-k*dy).roundToInt().coerceIn(0,ny-1)
-                scratch[j*nx+i]=from[v*nx+u]
-            }
+            mapping.update(w,h,nx,ny,ratio)
+            mapping.copy(from,scratch)
             image.setPixels(scratch,0,nx,0,0,nx,ny)
         } else if(dirty) host.postInvalidateDelayed(next-now+1)
         out.set(-extra.toFloat(),-extra.toFloat(),w+extra.toFloat(),h+extra.toFloat())

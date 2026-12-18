@@ -5,8 +5,9 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import java.util.WeakHashMap
 
-// No Activity, View or preview data is kept in the cache values.
-private class BookUi(val session: Any, val preview: Boolean) {
+// Main-thread state only. The index stores data, never an Activity, View or AppBook key.
+private class BookUi(val session: ModuleBackend.Connection, val preview: Boolean) {
+    val index = BookIndex(AppEntry::pkg, AppEntry::source, AppEntry::mode, if (preview) previewNames else null)
     var query = ""
     var whiteQuery = ""
     var multi = false
@@ -141,14 +142,6 @@ private fun MainActivity.sceneText(entry: AppEntry?): String {
     }
 }
 
-private fun MainActivity.appLabel(pkg: String): String = if(demo)previewNames[pkg] ?: pkg else bookUi().labels[pkg] ?: installed.firstOrNull { it.first == pkg }
-    ?.second?.takeIf { it.isNotBlank() } ?: pkg.substringAfterLast('.').ifBlank { pkg }
-
-private fun MainActivity.appMatches(pkg: String, label: String, query: String): Boolean {
-    val q = query.trim().lowercase()
-    return q.isEmpty() || pkg.lowercase().contains(q) || label.lowercase().contains(q)
-}
-
 /** A compact native-icon row.  PackageManager is only consulted while drawing
  * already-read local data; failures fall back to a deterministic glyph. */
 private fun MainActivity.bookAppRow(
@@ -209,7 +202,7 @@ private fun MainActivity.commitBookConfig(key: String, value: String) {
 private fun MainActivity.chooseScene(packages: List<String>) {
     val pkgs = packages.distinct().filter { it.isNotBlank() }
     if (pkgs.isEmpty()) return
-    val current = if (pkgs.size == 1) appsState.entries.firstOrNull { it.pkg == pkgs[0] } else null
+    val current = if (pkgs.size == 1) bookUi().index.entry(appsState.entries, pkgs[0]) else null
     val currentId = when {
         current?.source == "game" -> "game"
         current?.source == "category" -> current.mode
@@ -260,24 +253,18 @@ internal fun MainActivity.drawBook() {
     }
 }
 
+private val previewEntries = listOf(
+    AppEntry("example.messages", "social", "category"), AppEntry("example.audio", "audio", "category"),
+    AppEntry("example.book", "reading", "category"), AppEntry("example.news", "news", "category"),
+    AppEntry("example.video", "video", "category"), AppEntry("example.play", "full", "game")
+)
+
 private fun MainActivity.drawAppsBook() {
     val b = bookUi()
-    val entries = if(demo) listOf(AppEntry("example.messages","social","category"), AppEntry("example.audio","audio","category"), AppEntry("example.book","reading","category"), AppEntry("example.news","news","category"),AppEntry("example.video","video","category"),AppEntry("example.play","full","game")) else appsState.entries
-    val index=entries.associateBy{it.pkg}
-    val names = linkedMapOf<String, String>()
-    // Keep manually configured packages visible even after an uninstall; this
-    // makes the UI non-destructive and lets the user decide what to remove.
-    entries.forEach { names[it.pkg] = appLabel(it.pkg) }
-    installed.forEach { names[it.first] = it.second.ifBlank { appLabel(it.first) } }
+    val entries = if (demo) previewEntries else appsState.entries
     appsState.installed = installed
-    val filtered = names.entries
-        .filter { appMatches(it.key, it.value, b.query) }
-        .filter { (pkg,_) ->
-            val t=index[pkg]
-            when(b.group){"all"->true;"game"->t?.source=="game";"mode"->t?.source=="mode";"none"->t==null;else->t?.mode==b.group}
-        }
-        .sortedWith(compareBy({ if (it.key in index) 0 else 1 }, { it.value.lowercase() }, { it.key }))
-    val shown = filtered.take(b.limit)
+    val filtered = b.index.apps(entries, installed, b.labels, b.query, b.group)
+    val shown = filtered.bookPage(b.limit)
 
     section("应用场景", if (entries.isEmpty()) "未设置" else "${entries.size} 项")
     card {
@@ -329,16 +316,14 @@ private fun MainActivity.drawAppsBook() {
             bodyText(this,if (b.query.isEmpty()) "暂无已设置场景。读取应用后可选择单个或多个应用。" else "没有匹配的应用")
         } else {
             shown.forEach { item ->
-                val pkg = item.key
-                val entry = index[pkg]
-                val scene = sceneText(entry)
+                val pkg = item.pkg
                 val selected = b.selected.contains(pkg)
                 bookAppRow(
                     this,
                     pkg,
-                    item.value,
+                    item.label,
                     pkg,
-                    if (selected && b.multi) "已选" else scene,
+                    if (selected && b.multi) "已选" else sceneText(item.entry),
                     enabled = bookWriteEnabled() && b.fresh=="apps",
                     selected = selected,
                     onClick = {
@@ -483,9 +468,8 @@ private fun MainActivity.bookSlider(box: LinearLayout, key: String, title: Strin
 private fun MainActivity.drawWhiteBook() {
     val b = bookUi()
     val white = if (demo) previewWhite else appsState.whitelist
-    val filtered = white.filter { appMatches(it, appLabel(it), b.whiteQuery) }
-    val shown = filtered.take(b.whiteLimit)
-    val names = b.builtin
+    val filtered = b.index.white(white, installed, b.labels, b.builtin, b.whiteQuery)
+    val shown = filtered.bookPage(b.whiteLimit)
     section("深睡白名单", if (white.isEmpty()) "空" else "${white.size} 项")
     card {
         row(this, "深睡状态", sleepState(b.ds), icon = "moon", enabled = false)
@@ -499,8 +483,9 @@ private fun MainActivity.drawWhiteBook() {
     card {
         if (shown.isEmpty()) {
             bodyText(this,if (b.whiteQuery.isEmpty()) "暂无白名单项" else "没有匹配的应用")
-        } else shown.forEach { pkg ->
-            val name = b.labels[pkg] ?: names[pkg].orEmpty().ifBlank { appLabel(pkg) }
+        } else shown.forEach { item ->
+            val pkg = item.pkg
+            val name = item.label
             bookAppRow(this, pkg, name, pkg, "移除", enabled = bookWriteEnabled(), onClick = {
                 ask("移除白名单", "$name\n$pkg\n\n移除后，深睡可能限制该应用后台活动。", "移除") {
                     mutate("移除白名单", "ds_white_del", pkg)
@@ -515,34 +500,40 @@ private fun MainActivity.drawWhiteBook() {
 }
 
 private fun MainActivity.addWhiteBook() {
-    if (!canChange(bookUi(),"white")) return
+    val b = bookUi()
+    if (!canChange(b, "white")) return
     val current = appsState.whitelist.toSet()
-    var all = emptyList<Pair<String, String>>()
+    var all = emptyList<BookRow<Nothing>>()
     fetch("正在读取已安装应用", {
         val raw = api("apps_list")
-        all = lines(raw).filter(::validPackage).filter { it !in current }.map { pkg ->
-            val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-            pkg to label
-        }.sortedBy { it.second.lowercase() }
+        all = buildList<BookRow<Nothing>> {
+            for (pkg in lines(raw)) {
+                if (!validPackage(pkg) || pkg in current) continue
+                val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+                add(BookRow(pkg, label, null))
+            }
+            sortBy { it.labelKey }
+        }
         ""
     }) {
-        chooseWhiteBook(all)
+        if (!canChange(b, "white")) return@fetch
+        val key = b.whiteQuery.trim().lowercase()
+        val options = if (key.isEmpty()) all else all.filter { it.matches(key) }
+        if (options.isEmpty()) toast(if (key.isEmpty()) "没有可添加的应用" else "没有匹配的应用")
+        else chooseWhiteBook(options, 0)
     }
 }
 
-private fun MainActivity.chooseWhiteBook(all: List<Pair<String, String>>) {
-    val b = bookUi()
-    val query = b.whiteQuery
-    val options = all.filter { appMatches(it.first, it.second, query) }
-    if (options.isEmpty()) {
-        toast(if (query.isEmpty()) "没有可添加的应用" else "没有匹配的应用")
-        return
-    }
-    val page=options.take(40)
-    val choices=page.map { "${it.second}\n${it.first}" } + if(options.size>40)listOf("下一页")else emptyList()
+private fun MainActivity.chooseWhiteBook(options: List<BookRow<Nothing>>, offset: Int) {
+    val page = options.bookPage(40, offset)
+    val next = offset + page.size
+    val choices = page.map { "${it.label}\n${it.pkg}" } + if (next < options.size) listOf("下一页") else emptyList()
     choose("添加深睡白名单", choices) { index ->
-        if(index==page.size){chooseWhiteBook(options.drop(page.size));return@choose}
-        val pkg = options.getOrNull(index)?.first ?: return@choose
+        if (index == page.size && next < options.size) {
+            chooseWhiteBook(options, next)
+            return@choose
+        }
+        val pkg = page.getOrNull(index)?.pkg ?: return@choose
         ask("加入白名单", "将允许该应用在深睡时保持后台活动。", "加入") {
             mutate("加入白名单", "ds_white_add", pkg)
         }

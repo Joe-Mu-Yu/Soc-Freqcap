@@ -75,7 +75,7 @@ internal fun MainActivity.drawMonitor(){
     val names=listOf("空闲","低负载","中负载","重负载","持续高负载","高 GPU 负载")
     section("调度状态",s.summary())
     card{
-        row(this,"实时最高频率",value=if(s.running()&&cores.peak()!="—")cores.peak()+" GHz" else "—",icon="gauge")
+        row(this,"实时最高频率",value=if(s.running()&&corePeak!="—")corePeak+" GHz" else "—",icon="gauge")
         row(this,"前台应用",s["fg"]?.takeUnless{it=="-"}?:"暂无识别结果",icon="app")
         row(this,"六态判定",value=if(live)names.getOrNull(s.number("fsm").toInt())?:"待确认" else "未生效",icon="layers")
         row(this,"上限明细",icon="sliders"){go("readback","上限明细")}

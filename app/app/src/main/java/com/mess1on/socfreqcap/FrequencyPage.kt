@@ -11,7 +11,8 @@ private val FrequencyDomain.routeName get() = if(kind==FrequencyKind.CPU) "polic
 internal fun MainActivity.frequencyPage(){
     val st=status
     val smart=conf["STRATEGY"]=="smart"
-    val domains=st.frequencyDomains().sortedByDescending { it.routeName==args }
+    val options=frequencyCatalog.get(st)
+    val domains=options.map{it.domain}.sortedByDescending { it.routeName==args }
     val supported=domains.map{it.configKey}.toSet()
     val linked=policyData.drafts["cap"]?.isNotEmpty()==true
     val matching=st["strat"]==(if(smart)"1" else "0")
@@ -28,7 +29,7 @@ internal fun MainActivity.frequencyPage(){
         val key=d.configKey
         val isGpu=d.kind==FrequencyKind.GPU
         val pct=f.n(key,100).coerceIn(1,100)
-        val picks=mappableFrequencyChoices(d.maxNative,d.points,d.kind)
+        val picks=options.first { it.domain === d }.choices
         val current=d.project(pct)
         val canEdit=f.canEdit && key in conf
         val meta=if(isGpu) st["gpu_kind"].orEmpty() else d.routeName+if(d.sharedCores.isEmpty())"" else " · 核心 "+d.sharedCores.joinToString(", ")

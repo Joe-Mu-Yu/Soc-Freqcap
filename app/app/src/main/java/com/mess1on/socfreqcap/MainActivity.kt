@@ -78,11 +78,23 @@ internal class MainActivity:Activity(){
     val ready get()=connected && !demo && status["disabled"]!="1" && link.apiPath!=null
     val active get()=connected && !demo && status.running()
     val busy get()=pending
-    var conf:Fields=emptyMap();var status:Fields=emptyMap()
+    val frequencyCatalog=FrequencyCatalog()
+    var conf:Fields=emptyMap()
+    var readings:List<Domain> = emptyList()
+        private set
+    var status:Fields=emptyMap()
+        set(next){
+            field=next
+            frequencyCatalog.clear()
+            readings=next.domains()
+        }
     var installed:List<Pair<String,String>> = emptyList()
     val appsState=AppBook();var logs="";var source="all"
     lateinit var paper:BackgroundEditor
+    var corePeak="—"
+        private set
     var cores:Fields=emptyMap()
+        set(value){field=value;corePeak=value.peak()}
     val historyHz=ArrayDeque<Float>()
     var refreshReadings:(()->Unit)?=null
     var undo:Pair<Fields,Fields>?=null
@@ -291,7 +303,7 @@ internal class MainActivity:Activity(){
             val r=runCatching{
                 val target=ModuleBackend.connect()
                 if(target.error!=null)error(target.error)
-                val path=target.apiPath?:error("没有在当前槽位找到模块")
+                val path=target.apiPath?:error("未找到可用模块，请先在管理器中确认安装状态。")
                 val cfg=fields(callApi(path,listOf("conf_get")));val st=fields(callApi(path,listOf("status")))
                 check(cfg["STRATEGY"] in listOf("cap","smart") && st["alive"] in listOf("0","1")){"模块响应不完整，请检查版本"}
                 Triple(target,cfg,st)
@@ -301,10 +313,11 @@ internal class MainActivity:Activity(){
                 showBusy(null);demo=false;appsState.loaded=false;installed=emptyList()
                 appsState.entries=emptyList();appsState.whitelist=emptyList();appsState.installed=emptyList();logs="";undo=null
                 r.fold(onSuccess={link=it.first;conf=it.second;status=it.third;connected=true;currentError="";prefs.edit().putBoolean("connect",true).apply()},onFailure={connected=false;link=ModuleBackend.Connection();conf=emptyMap();status=emptyMap();currentError=it.message?:"未连接"})
+                if(ready && status.running() && status.hasCompleteCoreSample())recordCores(status)
                 render()
                 if(ready)when(route){
                     "apps","sleep","white"->readBook()
-                    "home","monitor"->poll()
+                    "home","monitor"->if(status.running() && !status.hasCompleteCoreSample())poll()
                     "logs"->readLogs()
                     "ai","quota"->queryGuestQuota()
                 }
@@ -322,12 +335,13 @@ internal class MainActivity:Activity(){
             RefreshAction.RELOAD -> refreshConnected()
         }
     }
-    private fun readCores(st:Fields):Fields = if(!st.running()) emptyMap() else
+    private fun readCores(st:Fields):Fields = st.liveCores {
         runCatching{fields(api("cores"))}.getOrDefault(emptyMap())
+    }
 
     private fun recordCores(cs:Fields){
         cores=cs
-        val ghz=cs.peak().toFloatOrNull()
+        val ghz=corePeak.toFloatOrNull()
         if(ghz==null){historyHz.clear();return}
         historyHz.addLast(ghz)
         if(historyHz.size>40)historyHz.removeFirst()
@@ -374,11 +388,16 @@ internal class MainActivity:Activity(){
                 polling=false
                 if(isDestroyed||isFinishing||!started||e!=epoch||pending)return@runOnUiThread
                 result.fold(onSuccess={(st,cs)->
-                    val sameLayout=st.summary()==status.summary() && st.domains().map{it.source}==status.domains().map{it.source}
-                    if(status["pid"]!=st["pid"])historyHz.clear()
+                    val old=status
+                    val rows=readings
+                    if(old["pid"]!=st["pid"])historyHz.clear()
                     status=st;currentError=""
                     if(live || !st.running())recordCores(cs)
-                    if(sameLayout && refreshReadings!=null){refreshReadings?.invoke();dock.changed()} else if(modal==null)render()
+                    val bind=refreshReadings
+                    if (bind!=null && old["soc"]==st["soc"] && old["disabled"]==st["disabled"] &&
+                        rows.sameShape(readings)) {
+                        bind();dock.changed()
+                    } else if(modal==null)render()
                 },onFailure={currentError="读取失败，点击刷新重新连接";connected=false;status=emptyMap();conf=emptyMap();cores=emptyMap();historyHz.clear();render()})
             }
         }

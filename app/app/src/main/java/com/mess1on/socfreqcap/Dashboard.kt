@@ -42,22 +42,32 @@ private class Tide(private val ui:MainActivity):View(ui){
     }
 }
 private class Trace(val ui:MainActivity):View(ui){
+    private val values=FloatArray(40)
+    private var n=0
+    fun update(valuesIn:Collection<Float>,peak:Float){
+        n=0
+        if(peak>0f)for(v in valuesIn){
+            if(!v.isFinite()||v<=0f){n=0;break}
+            if(n<40)values[n++]=(v/peak).coerceIn(0f,1f)
+        }
+        invalidate()
+    }
     val path=Path();val area=Path();val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply{strokeJoin=Paint.Join.ROUND;strokeCap=Paint.Cap.ROUND}
     var fill:Shader?=null
     override fun onSizeChanged(w:Int,h:Int,ow:Int,oh:Int){fill=LinearGradient(0f,0f,0f,h.toFloat(),alphaOf(ui.accent,.23f),alphaOf(ui.accent,0f),Shader.TileMode.CLAMP)}
     override fun onDraw(c:Canvas){
-        val samples=curve(ui.historyHz.toList(),(ui.status.domains().firstOrNull {it.source!="GPU"}?.maxKHz ?:0L)/1e6f)
         val pad=ui.dp(5).toFloat();val h=height-2*pad;val w=width-2*pad;val right=w+pad
         pen.shader=null;pen.style=Paint.Style.STROKE;pen.color=alphaOf(ui.ink,.09f);pen.strokeWidth=1f
         for(i in 0..2)c.drawLine(pad,pad+h*i/2,right,pad+h*i/2,pen)
-        if(samples.isEmpty())return
+        if(n==0)return
         path.reset();var end=0f;var last=pad
-        for((i,v) in samples.withIndex()){
-            val x=right-(samples.lastIndex-i)*w/39f;val y=pad+h*(1-v)
+        for(i in 0 until n){
+            val v=values[i]
+            val x=right-((n-1)-i)*w/39f;val y=pad+h*(1-v)
             if(i==0)path.moveTo(x,y)else path.cubicTo((last+x)*.5f,end,(last+x)*.5f,y,x,y)
             end=y;last=x
         }
-        area.set(path);area.lineTo(right,height.toFloat());area.lineTo(right-samples.lastIndex*w/39f,height.toFloat());area.close()
+        area.set(path);area.lineTo(right,height.toFloat());area.lineTo(right-(n-1)*w/39f,height.toFloat());area.close()
         pen.style=Paint.Style.FILL;pen.shader=fill;c.drawPath(area,pen)
         pen.shader=null;pen.style=Paint.Style.STROKE;pen.color=ui.accent;pen.strokeWidth=ui.dp(2).toFloat();c.drawPath(path,pen)
         pen.style=Paint.Style.FILL;c.drawCircle(right,end,ui.dp(3.5f).toFloat(),pen)
@@ -110,7 +120,7 @@ internal fun MainActivity.drawHome(){
         button("查看示例界面",!busy,true){resetPreview()}
         return
     }
-    val notes=mutableListOf<()->Unit>()
+    val notes=mutableListOf<(List<Domain>)->Unit>()
     val chart=Trace(this)
     val sampleInfo=label("",13,muted)
     card {
@@ -119,26 +129,25 @@ internal fun MainActivity.drawHome(){
         addView(strip,lp());addView(chart,lp(-1,dp(59)).apply{marginStart=dp(13);marginEnd=dp(13);bottomMargin=dp(10)})
         isFocusable=true;setOnClickListener{go("monitor","实时监控")};foreground=pressed()
     }
+    val domains=readings
     section("当前上限","读回值 / 硬件峰值")
     card {
-        status.domains().forEachIndexed {i,dom->
+        domains.forEachIndexed {i,dom->
             val bar=horizontal().apply{setPadding(dp(18),dp(12),dp(18),dp(7))}
             bar.addView(label(dom.name,15,ink,true),lp(0,-2,1f))
             val amount=label("",14,muted,true);bar.addView(amount);addView(bar,lp())
             bar.minimumHeight=dp(48);bar.isFocusable=true;bar.background=pressed(radius=14)
             bar.setOnClickListener{go("cfg_freq","CPU / GPU 上限",dom.source)}
-            if(dom.source=="GPU")notes.add {
-                val g=status.gpuReadback()
-                amount.setTextColor(if(g.mismatch || g.result in setOf("locked","rejected")) danger else muted)
-            }
+
             val tint=if(dom.source=="GPU")if(dark)0xff60dcc5.toInt() else 0xff159d88.toInt() else accent
             val trackBar=FrameLayout(this@drawHome).apply{background=round(mix(surface,ink,.085f),5);clipToOutline=true}
             val filled=View(this@drawHome).apply{background=round(tint,5);pivotX=0f}
             trackBar.addView(filled,FrameLayout.LayoutParams(-1,-1));addView(trackBar,lp(-1,dp(7)).apply{marginStart=dp(18);marginEnd=dp(18);bottomMargin=dp(8)})
-            notes.add {
-                val d=status.domains().getOrNull(i)
-                val mismatch=dom.source=="GPU" && status.gpuReadback().mismatch && d?.khz!=null && d.khz>0
-                amount.text=(if(mismatch)"未匹配  " else "")+"${d?.amount?:"—"} / ${(dom.maxKHz/1000.0).roundToInt()} MHz"
+            notes.add {rows->
+                val d=rows.getOrNull(i)
+                val mismatch=dom.source=="GPU" && d!=null && d.targetKHz>0 && d.khz>0 && d.targetKHz!=d.khz
+                if(dom.source=="GPU")amount.setTextColor(if(mismatch||d?.result=="locked"||d?.result=="rejected")danger else muted)
+                amount.text=(if(mismatch)"未匹配  " else "")+"${d?.amount?:"—"} / ${((d?.maxKHz?:0L)/1000.0).roundToInt()} MHz"
                 filled.scaleX=d?.pct?:0f
             }
         }
@@ -151,10 +160,16 @@ internal fun MainActivity.drawHome(){
         row(this,"守护管理",icon="power"){go("manage","守护管理")}
     }
     refreshReadings={
-        state.text=status.summary();peak.text=if(status.running())cores.peak() else "—"
+        val title=status.summary()
+        if(state.text!=title)state.text=title
+        val now=if(status.running())corePeak else "—"
+        if(peak.text!=now)peak.text=now
         detail.text="SoC  ${status.unitValue("temp","°C")}    ·    电量  ${status.unitValue("batt","%")}" 
         sampleInfo.text=when{demo->"示例曲线";historyHz.isEmpty()->"等待有效采样";else->"${historyHz.size} 个采样点"}
-        chart.contentDescription="CPU 最高频率，${sampleInfo.text}，当前 ${peak.text} GHz";chart.invalidate();notes.forEach {it()}
+        chart.contentDescription="CPU 最高频率，${sampleInfo.text}，当前 ${peak.text} GHz"
+        val updated=readings
+        chart.update(historyHz,(updated.firstOrNull{it.source!="GPU"}?.maxKHz?:0L)/1e6f)
+        notes.forEach {it(updated)}
     };refreshReadings?.invoke()
 }
 

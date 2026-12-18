@@ -11,7 +11,31 @@ internal fun fields(raw:String):Fields = buildMap {
 }
 internal fun Fields.number(key:String) = get(key)?.toLongOrNull() ?: -1L
 internal fun Fields.unitValue(key:String,unit:String) = get(key)?.takeIf { (it.toDoubleOrNull() ?: -1.0)>=0 }?.plus(unit) ?: "—"
-internal fun Fields.running() = get("alive")=="1" && listOf("disabled","safemode","paused").none{get(it)=="1"}
+internal fun Fields.running() = get("alive")=="1" && get("disabled")!="1" && get("safemode")!="1" && get("paused")!="1"
+
+/** Native export already runs dump_cores(0). Require the full ID set, not just one core. */
+internal fun Fields.hasCompleteCoreSample():Boolean {
+    val count=get("ncores")?.toIntOrNull() ?: return false
+    if(count !in 1..64) return false
+    val ids=get("coredet")?.split(',') ?: return false
+    if(ids.size!=count) return false
+    var seen=0L
+    for(raw in ids){
+        val id=raw.toIntOrNull() ?: return false
+        if(id !in 0..63 || id.toString()!=raw) return false
+        val bit=1L shl id
+        if(seen and bit != 0L) return false
+        seen=seen or bit
+        val hz=number("corehz_$raw")
+        if(hz !in 0L..10_000_000L || (hz==0L && get("coreonline_$raw")!="0")) return false
+    }
+    return keys.count { it.numbered("corehz_") } == count
+}
+internal inline fun Fields.liveCores(legacy:()->Fields):Fields = when {
+    !running() -> emptyMap()
+    hasCompleteCoreSample() -> this
+    else -> legacy()
+}
 internal fun Fields.inFas():Boolean {
     if (!running() || get("state")!="game" || get("reason")!="game" || get("screen")!="on" || get("strat")!="0" ||
         get("fas_api")!="2" || get("fas_mode")!="1" || get("fas_effective")!="1" || get("fas_pending")!="0" ||
@@ -64,7 +88,7 @@ internal data class Domain(
 }
 internal fun Fields.domains():List<Domain> {
     val names=mapOf("BIG" to "超大核", "MID2" to "次大核", "MID" to "中核", "LITTLE" to "小核")
-    val cpu=keys.filter{it.matches(Regex("cpu_[0-9]+"))}.map { k ->
+    val cpu=keys.filter{it.numbered("cpu_")}.map { k ->
         val i=k.drop(4); val n=get("cpukey_$i")?.removePrefix("CPU_PCT_")
         Domain(names[n] ?: "CPU $i",number("cpucur_$i"),number(k),"policy$i")
     }.sortedByDescending{it.maxKHz}
@@ -80,4 +104,15 @@ internal fun Fields.domains():List<Domain> {
         competitor = readback.competitor
     ) else cpu
 }
-internal fun Fields.peak() = filterKeys{it.matches(Regex("corehz_[0-9]+"))}.values.mapNotNull{it.toLongOrNull()}.maxOrNull()?.takeIf{it>0}?.let{String.format(Locale.ROOT,"%.2f",it/1e6)} ?: "—"
+internal fun Fields.peak():String {
+    var top=0L
+    for((k,v) in this) if(k.numbered("corehz_")) v.toLongOrNull()?.let { if(it>top)top=it }
+    return if(top>0) String.format(Locale.ROOT,"%.2f",top/1e6) else "—"
+}
+
+internal fun List<Domain>.sameShape(other:List<Domain>):Boolean {
+    if (size!=other.size) return false
+    for(i in indices) if(this[i].source!=other[i].source || this[i].name!=other[i].name ||
+        this[i].maxKHz!=other[i].maxKHz) return false
+    return true
+}

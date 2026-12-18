@@ -57,49 +57,69 @@ internal fun gpuResultLabel(result: String): String = when (result) {
     else -> "未确认"
 }
 
-private fun positiveLong(text: String?): Long? = text?.trim()?.takeIf {
-    it.matches(Regex("[1-9][0-9]{0,18}"))
-}?.toLongOrNull()?.takeIf { it > 0L }
+private fun positiveLong(text: String?): Long? {
+    val value = text?.trim() ?: return null
+    if (value.length !in 1..19 || value[0] !in '1'..'9' || value.any { it !in '0'..'9' }) return null
+    return value.toLongOrNull()
+}
 
 private fun parseGpuCap(raw: String?, maxHz: Long?): List<Long>? {
     val p = raw?.split(',') ?: return null
-    if (p.size != 5) return null
-    if (p[3] !in listOf("0", "1", "2", "3") || p[4] !in listOf("0", "1")) return null
-    val n = p.take(3).map { positiveLong(it) ?: return null } + listOf(p[3].toLong(),p[4].toLong())
-    if (maxHz != null && maxHz > 0L && n.take(3).any { it > maxHz }) return null
-    return n
+    if (p.size != 5 || p[3].length != 1 || p[3][0] !in '0'..'3' || p[4] != "0" && p[4] != "1") return null
+    val want=positiveLong(p[0]) ?: return null
+    val target=positiveLong(p[1]) ?: return null
+    val actual=positiveLong(p[2]) ?: return null
+    if (maxHz != null && maxOf(want,target,actual) > maxHz) return null
+    return listOf(want, target, actual, p[3].toLong(), p[4].toLong())
 }
 
-/**
- * Parse exactly the frequency values exported by the daemon. Invalid tokens are
- * rejected as a table rather than silently dropped: a partial table is not safe
- * evidence for a precise point selection.
- */
+/** The module emits ASCII decimal Hz/kHz. Validate the whole table before offering any choice. */
 internal fun frequencyTable(raw: String?, maxNative: Long, kind: FrequencyKind): List<Long> {
-    if (raw.isNullOrBlank() || maxNative <= 0L) return emptyList()
-    val tokens = raw.trim().split(Regex("\\s+"))
-    if (tokens.isEmpty() || tokens.size > 512) return emptyList()
-    val values = tokens.map {
-        positiveLong(it) ?: return emptyList()
+    if (raw == null || maxNative <= 0L) return emptyList()
+    val minimum=if(kind == FrequencyKind.CPU) 1_000L else 1_000_000L
+    val values=LongArray(minOf(512,raw.length/4+1))
+    var count=0
+    var idx=0
+    val tens=maxNative/10
+    val ones=(maxNative%10).toInt()
+    while(idx<raw.length) {
+        val c=raw[idx]
+        if(c==' ' || c in '\t'..'\r'){idx++;continue}
+        if(c !in '1'..'9' || count>=values.size) return emptyList()
+        var value=0L
+        while(idx < raw.length){
+            val digit=raw[idx]-'0'
+            if(digit !in 0..9)break
+            if(value>tens || (value==tens && digit>ones))return emptyList()
+            value=value*10+digit
+            idx++
+        }
+        if(value<minimum) return emptyList()
+        values[count++]=value
     }
-    if (values.any { it > maxNative }) return emptyList()
-    // A GPU table is normalized to Hz by the daemon; CPU is already kHz.
-    // Keeping the branch explicit prevents a future MHz export from being
-    // accidentally accepted as a CPU point.
-    val minimum=if (kind == FrequencyKind.CPU) 1_000L else 1_000_000L
-    if (values.any { it < minimum }) return emptyList()
-    return values.distinct().sorted()
+    if(count==0)return emptyList()
+    values.sort(0,count)
+    val points=ArrayList<Long>(count)
+    for(i in 0 until count)if(i==0 || values[i]!=values[i-1])points+=values[i]
+    return points
 }
 
-private fun nearestPoint(points: List<Long>, want: Long): Long? = points.minWithOrNull(
-    compareBy<Long>({ abs(it - want) }, { it })
-)
+private fun String.policyKey(): Boolean = when (this) {
+    "CPU_PCT_BIG", "CPU_PCT_MID2", "CPU_PCT_MID", "CPU_PCT_LITTLE" -> true
+    else -> false
+}
+
+internal fun String.numbered(prefix:String): Boolean {
+    if(length <= prefix.length || !startsWith(prefix)) return false
+    for (i in prefix.length until length) if (this[i] !in '0'..'9') return false
+    return true
+}
 
 /** Mirrors fixed_snap(..., kind=0): nearest available CPU point, lower on ties. */
 internal fun cpuFrequencyForPercent(maxKHz: Long, points: List<Long>, percent: Int): Long? {
     if (maxKHz <= 0L || percent !in 1..100 || points.isEmpty()) return null
     if (percent == 100) return maxKHz
-    val want = maxKHz * percent / 100L
+    val want = percentageOf(maxKHz, percent)
     val candidates = points.filter { it > 0L }
     if (candidates.isEmpty()) return null
     val nearest = candidates.minWithOrNull(compareBy<Long>({ abs(it - want) }, { it }))
@@ -109,54 +129,59 @@ internal fun cpuFrequencyForPercent(maxKHz: Long, points: List<Long>, percent: I
 /** Mirrors gpu_snap(): highest real GPU point not above the percentage request. */
 internal fun gpuFrequencyForPercent(maxHz: Long, points: List<Long>, percent: Int): Long? {
     if (maxHz <= 0L || percent !in 1..100 || points.isEmpty()) return null
-    val want = maxHz * percent / 100L
+    val want = percentageOf(maxHz, percent)
     return points.filter { it <= want }.maxOrNull() ?: points.minOrNull()
 }
 
-private fun representativePercent(
-    maxNative: Long,
-    point: Long,
-    kind: FrequencyKind,
-    points: List<Long>
-): Int? {
-    val matches = (1..100).filter { p ->
-        val got = if (kind == FrequencyKind.CPU) {
-            cpuFrequencyForPercent(maxNative, points, p)
-        } else {
-            gpuFrequencyForPercent(maxNative, points, p)
-        }
-        got == point
-    }
-    if (matches.isEmpty()) return null
-    // Prefer the percentage nearest to the point's normalized position. This
-    // keeps a selected OPP intuitive while remaining an exact daemon mapping.
-    val ideal = point.toDouble() * 100.0 / maxNative.toDouble()
-    return matches.minWithOrNull(compareBy<Int>({ abs(it - ideal) }, { it }))
-}
+/** Exact floor(max * p / 100), without overflowing at the upper end of Long. */
+private fun percentageOf(max: Long, p: Int): Long =
+    max / 100 * p + max % 100 * p / 100
 
 /**
- * Only returns points that an integer 1..100 percentage can really reach.
- * An unrepresentable OPP is deliberately omitted instead of being presented as
- * an exact promise. CPU 100% is a daemon special case and may be a hardware
- * maximum outside the exported table, so it is marked separately.
+ * 100 monotonically increasing requests produce at most 100 ordered plateaux.
+ * Traverse the sorted OPP table once. On each plateau keep the percentage
+ * nearest to that OPP; iteration order breaks ties in favour of the lower p.
+ * No table or result is shared between different policies.
  */
 internal fun mappableFrequencyChoices(
     maxNative: Long,
     points: List<Long>,
     kind: FrequencyKind
 ): List<FrequencyChoice> {
-    if (maxNative <= 0L) return emptyList()
-    val clean = points.filter { it in 1..maxNative }.distinct().sorted()
-    if (clean.isEmpty()) return emptyList()
-    val choices = clean.mapNotNull { point ->
-        representativePercent(maxNative, point, kind, clean)?.let {
-            FrequencyChoice(point, it, fromTable = true)
-        }
-    }.toMutableList()
-    if (kind == FrequencyKind.CPU && maxNative !in clean && cpuFrequencyForPercent(maxNative, clean, 100) == maxNative) {
-        choices += FrequencyChoice(maxNative, 100, fromTable = false)
+    if (maxNative <= 0L || points.isEmpty()) return emptyList()
+    val table = LongArray(points.size)
+    var n = 0
+    var sorted = true
+    for (v in points) if (v in 1..maxNative) {
+        if (n > 0 && table[n - 1] > v) sorted = false
+        table[n++] = v
     }
-    return choices.distinctBy { it.native }.sortedBy { it.native }
+    if (n == 0) return emptyList()
+    if (!sorted) table.sort(0, n)
+    var len = 1
+    for (i in 1 until n) if (table[i] != table[len - 1]) table[len++] = table[i]
+    val cpu = kind == FrequencyKind.CPU
+    val highest = table[len - 1]
+    val result = ArrayList<FrequencyChoice>(minOf(len + 1, 100))
+    var i = 0
+    var active = 0L
+    var best = 0
+    var ideal = 0.0
+    for (pct in 1..100) {
+        val want = percentageOf(maxNative, pct)
+        // closest (CPU), or greatest <= request with a hardware floor (GPU).
+        while (i + 1 < len && table[i + 1] <= want) i++
+        if (cpu && i + 1 < len && want - table[i] > table[i + 1] - want) i++
+        val selected = if (cpu && pct == 100) maxNative else table[i]
+        if (selected != active) {
+            if (best != 0) result += FrequencyChoice(active, best)
+            active = selected
+            ideal = selected.toDouble() * 100.0 / maxNative.toDouble()
+            best = pct
+        } else if (abs(pct - ideal) < abs(best - ideal)) best = pct
+    }
+    result += FrequencyChoice(active, best, active == highest)
+    return result
 }
 
 internal fun adjacentChoices(
@@ -217,10 +242,10 @@ private fun cpuTitle(key: String): String = when (key) {
 
 /** Build only from cpukey_<number>; no synthetic MID or guessed cluster. */
 internal fun Fields.frequencyDomains(): List<FrequencyDomain> {
-    val cpu = keys.filter { it.matches(Regex("cpukey_[0-9]+")) }
+    val cpu = keys.filter { it.numbered("cpukey_") }
         .mapNotNull { key ->
             val id = key.substringAfter('_')
-            val configKey = get(key)?.takeIf { it.matches(Regex("CPU_PCT_(BIG|MID2|MID|LITTLE)")) }
+            val configKey = get(key)?.takeIf { it.policyKey() }
                 ?: return@mapNotNull null
             val max = number("cpu_$id")
             if (max <= 0L) return@mapNotNull null
