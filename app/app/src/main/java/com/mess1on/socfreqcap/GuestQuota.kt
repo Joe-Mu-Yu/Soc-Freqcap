@@ -13,6 +13,7 @@ internal fun guestError(code:String) = when(code){
     "GUEST_UNAVAILABLE", "UNAUTHORIZED" -> "免登录接口暂不可用，仍可使用本机问答。"
     "AI_DAILY_BUDGET" -> "今日服务总额度已用完，北京时间零点重置。"
     "QUOTA_EXHAUSTED" -> "今日 3 次额度已用完，北京时间零点重置。"
+    "STRATEGY_UNAVAILABLE" -> "服务未接受 v3 策略，请核对服务版本和调节目标。仍可本机调节。"
     "INVALID_TUNE_REQUEST", "APP_SAMPLE_REQUIRED" -> "样本不完整，请重新采样。"
     "AI_INVALID_RESPONSE", "BAD_RESPONSE" -> "建议未通过校验，没有写入设备。"
     "CONTEXT_TOO_LARGE", "INVALID_TUNING_GOAL" -> "请缩短调节目标并重新采样。"
@@ -21,9 +22,9 @@ internal fun guestError(code:String) = when(code){
     "RATE_LIMITED", "AI_RATE_LIMITED" -> "请求频率过高，请稍后重试。"
     else -> "服务暂时无法完成请求。"
 }
-internal fun MainActivity.updateUsage(result:JSONObject,stamp:Long?){
+internal fun MainActivity.updateUsage(result:JSONObject,stamp:Long?,meter:GuestUsage=guestUsage){
     val q=result.optJSONObject("quota")
-    guestUsage.update(stamp,q?.optString("day"),q?.optInt("remaining",-1)?:-1,q?.optInt("limit",-1)?:-1,
+    meter.update(stamp,q?.optString("day"),q?.optInt("remaining",-1)?:-1,q?.optInt("limit",-1)?:-1,
         if(result.optBoolean("ok"))"" else guestError(result.optString("error")))
 }
 
@@ -47,7 +48,7 @@ internal fun MainActivity.drawGuestQuota(){
         row(this,"刷新额度","只查询剩余次数，不请求模型",icon="refresh",enabled=!busy && !guestUsage.loading){queryGuestQuota()}
     }
     if(guestUsage.message.isNotEmpty())note(guestUsage.message)
-    note("智能调度、固定限频和单应用共用每天 3 次有效建议。按本机安装时生成的随机标识计次，不需要账号，也不读取硬件序列号。")
+    note("整机、单应用的可用次数以本页为准。智能目标及画像采用 Kin 接口，额度以对应回执为准。按本机安装时生成的随机标识计次，不需要账号，也不读取硬件序列号。")
     note("本机问答不占次数。连接模块后才能读取真实配置并调节。")
     button("进入 AI 调节",!busy){
         if(history.getOrNull(history.lastIndex-1)?.name=="ai")back() else go("ai","AI 调节")

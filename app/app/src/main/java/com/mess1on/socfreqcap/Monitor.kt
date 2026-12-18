@@ -59,7 +59,10 @@ internal fun MainActivity.drawMonitor(){
             if(gpu.size>=5&&s["state"]=="normal"&&s["handoff_pending"]!="1"){
                 fun mhz(i:Int)=gpu[i].toLongOrNull()?.takeIf{it>0}?.let{String.format(Locale.ROOT,"%.1f MHz",it/1e6)}?:"—"
                 card{
-                    row(this,"GPU",if(gpu[4]=="1")"等待确认" else "节点读回",mhz(2),"gpu")
+                    val read=s.gpuReadback()
+                    row(this,"GPU",gpuResultLabel(read.result),mhz(2),"gpu")
+                    if(read.mismatch)bodyText(this,"目标与实际读回不同，不能视为已按指定频率生效。",13,danger)
+                    if(read.competitor)bodyText(this,"检测到 powerd_freqcap 正在运行，请检查是否同时接管 GPU。",13,muted)
                     row(this,"请求 → 目标",value=mhz(0)+" → "+mhz(1))
                 }
             }

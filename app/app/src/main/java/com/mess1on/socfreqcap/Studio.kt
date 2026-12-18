@@ -6,6 +6,7 @@ import java.util.WeakHashMap
 
 // Only UI data, never a View, callback or Activity. Nothing from a sample is persisted.
 internal class StudioState(val root: String?, val linked: Boolean, val strategy: String?) {
+    val kin = KinSession()
     var aiEntry: Any? = null
     var fpsEntry: Any? = null
     var pkg = ""
@@ -62,6 +63,16 @@ internal fun MainActivity.drawStudio() {
             studioFrames(s)
         }
         "quota" -> drawGuestQuota()
+        "ai_kin" -> {
+            if (s.kin.entry !== history.last()) {
+                s.kin.entry = history.last()
+                kinTarget(args)?.let { s.kin.select(it) }
+            }
+            kinHome(s.kin)
+        }
+        "ai_profiles" -> profilePage()
+        "ai_kin_review" -> kinReview(s.kin)
+        "ai_kin_preview" -> kinPreview(s.kin)
         "ai_pick" -> studioPicker(s, args == "fps")
         "ai_prompts" -> studioPrompts(s)
         "ai_survey" -> studioSurvey(s)
@@ -75,6 +86,11 @@ private fun MainActivity.studioHome(s: StudioState) {
     val base = s.current
     val app = s.pkg.isNotEmpty()
     val mode = base?.title ?: when (conf["STRATEGY"]) { "smart" -> "智能调度"; "cap" -> "固定限频"; else -> "未确认模式" }
+    if (!app) card {
+        row(this, "智能目标", if (pSmart) "按负载状态或应用分类调节 CPU / GPU" else "状态与分类需智能模式，固定上限请用下方整机调节",
+            icon = "layers", enabled = !busy) { go("ai_kin", "智能目标") }
+        row(this, "性能画像", "八组独立预设 · 真实频点与 AI 方向建议", icon="sliders", enabled=!busy) { go("ai_profiles", "性能画像") }
+    }
     section("调节范围", mode)
     card {
         row(this, if (app) studioName(s.pkg) else "整台设备", if (app) s.pkg else "也可只调节一个应用", icon = if (app) "app" else "cpu", enabled = !busy) {

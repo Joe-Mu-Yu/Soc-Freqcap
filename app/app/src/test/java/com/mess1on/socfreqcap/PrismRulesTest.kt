@@ -36,7 +36,7 @@ class PrismRulesTest {
         assertEquals(RefreshAction.WAIT,refreshAction("home",false,true,true))
     }
     @Test fun onlyGuestRoutesExist(){
-        assertEquals(setOf("/ai/guest/quota","/ai/guest/tune"),GuestOp.values().map{it.path}.toSet())
+        assertEquals(setOf("/ai/guest/quota","/ai/guest/tune","/ai/kin-tune"),GuestOp.values().map{it.path}.toSet())
     }
     @Test fun midnightBeijingExpiresTheOldBalance(){
         val g=GuestUsage();val midnight=16*3600000L

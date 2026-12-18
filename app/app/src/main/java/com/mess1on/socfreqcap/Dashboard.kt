@@ -125,16 +125,24 @@ internal fun MainActivity.drawHome(){
             val bar=horizontal().apply{setPadding(dp(18),dp(12),dp(18),dp(7))}
             bar.addView(label(dom.name,15,ink,true),lp(0,-2,1f))
             val amount=label("",14,muted,true);bar.addView(amount);addView(bar,lp())
+            bar.minimumHeight=dp(48);bar.isFocusable=true;bar.background=pressed(radius=14)
+            bar.setOnClickListener{go("cfg_freq","CPU / GPU 上限",dom.source)}
+            if(dom.source=="GPU")notes.add {
+                val g=status.gpuReadback()
+                amount.setTextColor(if(g.mismatch || g.result in setOf("locked","rejected")) danger else muted)
+            }
             val tint=if(dom.source=="GPU")if(dark)0xff60dcc5.toInt() else 0xff159d88.toInt() else accent
             val trackBar=FrameLayout(this@drawHome).apply{background=round(mix(surface,ink,.085f),5);clipToOutline=true}
             val filled=View(this@drawHome).apply{background=round(tint,5);pivotX=0f}
             trackBar.addView(filled,FrameLayout.LayoutParams(-1,-1));addView(trackBar,lp(-1,dp(7)).apply{marginStart=dp(18);marginEnd=dp(18);bottomMargin=dp(8)})
             notes.add {
                 val d=status.domains().getOrNull(i)
-                amount.text="${d?.amount?:"—"} / ${(dom.maxKHz/1000.0).roundToInt()} MHz"
+                val mismatch=dom.source=="GPU" && status.gpuReadback().mismatch && d?.khz!=null && d.khz>0
+                amount.text=(if(mismatch)"未匹配  " else "")+"${d?.amount?:"—"} / ${(dom.maxKHz/1000.0).roundToInt()} MHz"
                 filled.scaleX=d?.pct?:0f
             }
         }
+        row(this,"CPU / GPU 上限","选择硬件档位或百分比",icon="cpu"){go("cfg_freq","CPU / GPU 上限")}
         row(this,"策略与读回明细",icon="sliders"){go("readback","上限明细")}
     }
     card {

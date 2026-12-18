@@ -49,7 +49,16 @@ internal fun Fields.summary():String = when {
     else -> "等待守护上报"
 }
 internal fun Fields.strategy() = when(get("strat")){"0"->"固定限频";"1"->"智能调度";else->"—"}
-internal data class Domain(val name:String,val khz:Long,val maxKHz:Long,val source:String) {
+internal data class Domain(
+    val name:String,
+    val khz:Long,
+    val maxKHz:Long,
+    val source:String,
+    val targetKHz:Long = 0L,
+    val actualKnown:Boolean = true,
+    val result:String = "",
+    val competitor:Boolean = false
+) {
     val pct get()= if(khz<=0 || maxKHz<=0) 0f else (khz.toFloat()/maxKHz).coerceIn(0f,1f)
     val amount get()= if(khz<=0) "—" else String.format(Locale.ROOT,"%.0f",khz/1000.0)
 }
@@ -59,7 +68,16 @@ internal fun Fields.domains():List<Domain> {
         val i=k.drop(4); val n=get("cpukey_$i")?.removePrefix("CPU_PCT_")
         Domain(names[n] ?: "CPU $i",number("cpucur_$i"),number(k),"policy$i")
     }.sortedByDescending{it.maxKHz}
-    val gpu=get("gpu_cap")?.split(',')?.getOrNull(2)?.toLongOrNull()
-    return if(number("gpu_max")>0) cpu+Domain("GPU",if(running() && get("state")=="normal" && get("handoff_pending")!="1") (gpu?:0)/1000 else 0,number("gpu_max")/1000,"GPU") else cpu
+    val readback = gpuReadback()
+    val gpu=readback.actualHz
+    val live = running() && get("state")=="normal" && get("handoff_pending")!="1"
+    val actual = if(live) (gpu?:0)/1000 else 0L
+    val target = (readback.targetHz ?: 0L)/1000
+    return if(number("gpu_max")>0) cpu+Domain(
+        "GPU", actual, number("gpu_max")/1000, "GPU", target,
+        actualKnown = live && readback.confirmed,
+        result = readback.result,
+        competitor = readback.competitor
+    ) else cpu
 }
 internal fun Fields.peak() = filterKeys{it.matches(Regex("corehz_[0-9]+"))}.values.mapNotNull{it.toLongOrNull()}.maxOrNull()?.takeIf{it>0}?.let{String.format(Locale.ROOT,"%.2f",it/1e6)} ?: "—"

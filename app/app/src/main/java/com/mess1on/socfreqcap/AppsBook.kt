@@ -39,14 +39,24 @@ private fun validPackage(s: String) = s.length in 3..255 && packagePattern.match
 private data class SceneSnapshot(
     val entries: List<AppEntry> = emptyList(),
     val manual: Fields = emptyMap(),
-    val raw: List<String> = emptyList()
+    val raw: List<String> = emptyList(),
+    val extended: Boolean = false
 )
+
+private const val extendedCategoryMarker = "cat_extended=1"
+private val extendedBookCategoryIds = setOf("news", "audio")
+
+private fun hasExtendedCategories(raw: String): Boolean = raw.lineSequence()
+    .map { it.trim().removeSuffix("\r") }
+    .any { it == extendedCategoryMarker }
+
 private fun MainActivity.sceneSnapshot(): SceneSnapshot {
     val games = api("games_list")
     val modes = api("modes_list")
     val groups = api("cat_get")
+    val extended = status["kin_protocol"] == "3" && hasExtendedCategories(groups)
     val manual = fields(modes).filterKeys(::validPackage)
-    return SceneSnapshot(parseSceneEntries(games, modes, groups), manual, listOf(games, modes, groups))
+    return SceneSnapshot(parseSceneEntries(games, modes, groups, extended), manual, listOf(games, modes, groups), extended)
 }
 
 private val bookScenes = listOf(
@@ -54,8 +64,15 @@ private val bookScenes = listOf(
     "game" to "游戏",
     "video" to "视频",
     "social" to "社交",
-    "reading" to "阅读"
+    "reading" to "阅读",
+    "news" to "新闻",
+    "audio" to "音频"
 )
+
+private fun MainActivity.availableBookScenes(): List<Pair<String, String>> {
+    val extended = demo || bookUi().scenes.extended
+    return if (extended) bookScenes else bookScenes.filter { it.first !in extendedBookCategoryIds }
+}
 
 private fun lines(raw: String): List<String> = raw.lineSequence()
     .map { it.trim().removeSuffix("\r") }
@@ -64,7 +81,7 @@ private fun lines(raw: String): List<String> = raw.lineSequence()
 
 private fun packageValue(value: String): String = value.substringAfter('=', "").trim()
 
-private fun parseSceneEntries(gamesRaw: String, modesRaw: String, categoryRaw: String): List<AppEntry> {
+private fun parseSceneEntries(gamesRaw: String, modesRaw: String, categoryRaw: String, extended: Boolean = false): List<AppEntry> {
     val result = linkedMapOf<String, AppEntry>()
     // The module's precedence is game list > explicit mode > category profile.
     lines(gamesRaw).forEach { pkg ->
@@ -85,7 +102,8 @@ private fun parseSceneEntries(gamesRaw: String, modesRaw: String, categoryRaw: S
         if (i <= 0) return@forEach
         val category = line.substring(0, i).trim().lowercase()
         val pkg = line.substring(i + 1).trim()
-        if (category in setOf("video", "social", "reading") && pkg.isNotEmpty() && !result.containsKey(pkg)) {
+        val known = category in setOf("video", "social", "reading") || (extended && category in extendedBookCategoryIds)
+        if (known && pkg.isNotEmpty() && !result.containsKey(pkg)) {
             result[pkg] = AppEntry(pkg, category, "category")
         }
     }
@@ -109,6 +127,8 @@ private fun MainActivity.sceneText(entry: AppEntry?): String {
             "video" -> "视频"
             "social" -> "社交"
             "reading" -> "阅读"
+            "news" -> "新闻"
+            "audio" -> "音频"
             else -> entry.mode
         }
         "mode" -> when (entry.mode) {
@@ -195,10 +215,11 @@ private fun MainActivity.chooseScene(packages: List<String>) {
         current?.source == "category" -> current.mode
         else -> ""
     }
-    val selected = bookScenes.indexOfFirst { it.first == currentId }.takeIf { it >= 0 } ?: -1
-    choose("应用场景", bookScenes.map { it.second }, selected) { index ->
-        if (index !in bookScenes.indices) return@choose
-        commitBookScene(bookScenes[index].first, pkgs)
+    val choices = availableBookScenes()
+    val selected = choices.indexOfFirst { it.first == currentId }.takeIf { it >= 0 } ?: -1
+    choose("应用场景", choices.map { it.second }, selected) { index ->
+        if (index !in choices.indices) return@choose
+        commitBookScene(choices[index].first, pkgs)
     }
 }
 
@@ -210,6 +231,10 @@ private fun MainActivity.commitBookScene(scene: String, packages: List<String>) 
         return
     }
     val state = bookUi()
+    if (scene in extendedBookCategoryIds && !state.scenes.extended) {
+        toast("当前模块不支持新闻或音频分类")
+        return
+    }
     if(!canChange(state,"apps") || pkgs.any{!validPackage(it)}) return toast("请刷新应用列表后重试")
     val manual = pkgs.filter { it in state.scenes.manual }
     val warning = if (manual.isEmpty()) "" else "\n\n${manual.size} 个应用已有手工档位；切换场景会清除这些档位。"
@@ -237,7 +262,7 @@ internal fun MainActivity.drawBook() {
 
 private fun MainActivity.drawAppsBook() {
     val b = bookUi()
-    val entries = if(demo) listOf(AppEntry("example.messages","social","category"), AppEntry("example.audio","keep","mode"),AppEntry("example.video","video","category"),AppEntry("example.play","full","game")) else appsState.entries
+    val entries = if(demo) listOf(AppEntry("example.messages","social","category"), AppEntry("example.audio","audio","category"), AppEntry("example.book","reading","category"), AppEntry("example.news","news","category"),AppEntry("example.video","video","category"),AppEntry("example.play","full","game")) else appsState.entries
     val index=entries.associateBy{it.pkg}
     val names = linkedMapOf<String, String>()
     // Keep manually configured packages visible even after an uninstall; this
@@ -270,7 +295,7 @@ private fun MainActivity.drawAppsBook() {
         row(this, "深度睡眠", "息屏空闲与通知白名单", icon = "moon", action = { go("sleep", "深度睡眠") })
     }
 
-    val groups=listOf("all" to "全部应用","mode" to "手动档位")+bookScenes
+    val groups=listOf("all" to "全部应用","mode" to "手动档位")+availableBookScenes()
     section("应用", if(demo)"示例" else if (installed.isEmpty()) "按需读取" else "${installed.size} 个已读取")
     card {
         row(this,"按场景筛选",b.query.ifBlank { "按右上角搜索应用名或包名" },groups.firstOrNull{it.first==b.group}?.second.orEmpty(),"layers"){

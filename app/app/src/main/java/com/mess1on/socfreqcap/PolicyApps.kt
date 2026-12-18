@@ -51,9 +51,13 @@ internal fun MainActivity.fasGames() {
     if (data.count < games.size) button("显示更多", !busy, true) { data.count += 32; render() }
 }
 
-private val categories = mapOf("video" to "视频", "social" to "社交", "reading" to "阅读")
+private val legacyCategories = linkedMapOf("video" to "视频", "social" to "社交", "reading" to "阅读")
+private val extendedCategories = linkedMapOf("news" to "新闻", "audio" to "音频")
+private val categories get() = legacyCategories + extendedCategories
 private val categoryKeys = listOf("cpu_little", "cpu_big", "gpu")
 private val MainActivity.categoryBasis get() = "${conf["STRATEGY"]}:${conf["PERF_STRENGTH"]}"
+private fun MainActivity.supportedCategories(): Map<String, String> =
+    if (status["kin_protocol"] == "3") legacyCategories + extendedCategories else legacyCategories
 private fun Fields.categoryValues(id: String): Fields? {
     val values = categoryKeys.associateWith { key ->
         val v = get("${id}_$key") ?: if (key != "gpu") get("${id}_cpu") else null
@@ -68,7 +72,8 @@ private fun MainActivity.readCategories(id: String = "", expected: Fields = empt
     data.category = null
     val basis = categoryBasis
     fetch("读取分类上限", { api("cat_get") }) { raw ->
-        val caps = fields(raw).filterKeys { it.substringBefore('_') in categories && '_' in it }
+        val allowed = supportedCategories()
+        val caps = fields(raw).filterKeys { it.substringBefore('_') in allowed && '_' in it }
         data.category = caps
         data.categoryBasis = basis
         if (expected.isNotEmpty()) {
@@ -85,7 +90,8 @@ internal fun MainActivity.categoryPage() {
     val caps = data.category
     val edit = route == "cfg_category"
     val id = args
-    if (edit && id !in categories) return note("未知分类")
+    val allowed = supportedCategories()
+    if (edit && id !in allowed) return note("未知分类")
     if (caps == null || !edit) {
         card {
             row(this, if (caps == null) "读取分类上限" else "刷新分类上限", "使用当前策略对应的分类基线", icon = "refresh", enabled = pWritable) { readCategories() }
@@ -95,7 +101,7 @@ internal fun MainActivity.categoryPage() {
     if (!edit) {
         section("应用分类", "小核 / 超大核 / GPU")
         card {
-            categories.forEach { (cat, name) ->
+            allowed.forEach { (cat, name) ->
                 val values = caps.categoryValues(cat)
                 val line = values?.values?.joinToString(" / ") { if (it == "0") "不限" else "$it%" }
                 row(this, name, line ?: "未读到完整上限，请刷新", data.hint("cat:$cat"), "app", enabled = values != null) {

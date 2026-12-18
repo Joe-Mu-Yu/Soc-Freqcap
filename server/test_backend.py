@@ -291,6 +291,320 @@ class ServiceTest(unittest.TestCase):
                     'current': {'APP_CPU_BIG_PCT': 0, 'APP_CPU_OTHER_PCT': 0, 'APP_GPU_PCT': 0}},
         }
 
+    def strategy_request(self, kind='state', target='moderate', current=None, mode='smart', **extra):
+        context = self.app_context()
+        del context['app']
+        context['config']['strategy'] = mode
+        if kind == 'profile':
+            context['config']['profile'] = target
+        if current is None:
+            current = {'little': 60, 'big': 70, 'gpu': 0}
+        request = dict(requestId='kin-test-001', preference='balanced', telemetry={'cpuLoadPct': 12.5},
+                       context=context, strategy=dict(version=3, kind=kind, target=target, current=current))
+        return dict(request, **extra)
+
+    def strategy_reply(self, steps, summary='建议保持当前上限。', **extra):
+        result = dict(summary=summary, steps=steps, **extra)
+        self.model.raw_content = json.dumps(result)
+        return result
+
+    def test_v3_bearer_direction_only_and_private_prompt(self):
+        request = self.strategy_request(goal='保持日用流畅，降低功耗。')
+        expected = self.strategy_reply({'big': 1, 'little': -1, 'gpu': 0})
+        status, data = self.http('/ai/tune', request, self.token)
+        self.assertEqual((status, data.get('recommendation')), (200, expected), data)
+        self.assertEqual(data['quota']['used'], 1)
+        system, user = self.model.calls[0][2]['messages']
+        wire = json.loads(user['content'])
+        self.assertEqual(wire['strategy'], request['strategy'])
+        self.assertEqual(wire['goal'], request['goal'])
+        self.assertIn('steps', system['content'])
+        self.assertNotIn('changes', system['content'])
+        self.assertNotIn(request['goal'], system['content'])
+        for private in (self.token, request['requestId'], self.credentials['username']):
+            self.assertNotIn(private, str(self.model.calls))
+
+    def test_v3_guest_category_does_not_require_learning_parameters(self):
+        request = self.strategy_request('category', 'reading', {'gpu': 0}, installation='ab' * 16)
+        expected = self.strategy_reply({'gpu': 0})
+        status, data = self.http('/ai/guest/tune', request)
+        self.assertEqual((status, data.get('recommendation')), (200, expected), data)
+        self.assertEqual(data['quota']['remaining'], 2)
+        self.assertEqual(json.loads(self.model.calls[0][2]['messages'][1]['content'])['strategy']['target'], 'reading')
+        self.assertNotIn(request['installation'], str(self.model.calls))
+
+    def reject_strategy(self, request):
+        with patch.object(self.store, 'reserve', wraps=self.store.reserve) as reserve:
+            status, data = self.http('/ai/tune', request, self.token)
+            self.assertEqual((status, data.get('error', {}).get('code')), (400, 'INVALID_TUNE_REQUEST'), data)
+            self.assertNotIn('quota', data)
+            reserve.assert_not_called()
+        self.assertEqual((self.debit(), len(self.model.calls)), (0, 0))
+
+    def test_v3_all_non_game_targets_and_modes(self):
+        from ai import tune_input
+        for kind, targets in (
+            ('state', ('deep_idle', 'light_idle', 'moderate', 'heavy', 'sustained')),
+            ('category', ('video', 'social', 'reading', 'news', 'audio')),
+            ('profile', ('balance', 'performance', 'powersave', 'fast', 'video', 'social', 'reading', 'music')),
+        ):
+            for target in targets:
+                for mode in (('smart', 'cap') if kind == 'profile' else ('smart',)):
+                    with self.subTest(kind=kind, target=target, mode=mode):
+                        current = {'big': 3600000} if kind == 'profile' else {'little': 10, 'big': 100, 'gpu': 0}
+                        request = self.strategy_request(kind, target, current, mode)
+                        _, payload, _ = tune_input(request)
+                        self.assertEqual(payload['strategy'], request['strategy'])
+                        self.assertEqual(payload['context'], request['context'])
+
+    def test_v3_requires_a_closed_strategy_object(self):
+        request = self.strategy_request()
+        strategy = request['strategy']
+        for bad in (None, True, 3, 'state', [], {}, dict(strategy, path='cpu'), dict(strategy, answers={})):
+            with self.subTest(bad=bad):
+                self.reject_strategy(dict(request, strategy=bad))
+        for key in strategy:
+            with self.subTest(missing=key):
+                self.reject_strategy(dict(request, strategy={k: v for k, v in strategy.items() if k != key}))
+
+    def test_v3_only_accepts_integer_version_three(self):
+        request = self.strategy_request()
+        for version in (1, 2, 4, 3.0, '3', True, None, []):
+            with self.subTest(version=version):
+                self.reject_strategy(dict(request, strategy=dict(request['strategy'], version=version)))
+
+    def test_v3_rejects_unknown_and_cross_kind_targets(self):
+        for kind, target in (('state', 'gaming'), ('state', 'video'), ('state', 'HEAVY'), ('state', ['heavy']),
+                             ('category', 'game'), ('category', 'music'), ('category', 'tool'), ('category', None),
+                             ('profile', 'news'), ('profile', 'audio'), ('profile', 'balanced'), ('profile', {}),
+                             ('profile', 'game'), ('app', 'reading'), ('', ''), (None, 'video'), ([], 'video')):
+            with self.subTest(kind=kind, target=target):
+                current = {'gpu': 700} if kind == 'profile' else {'gpu': 80}
+                self.reject_strategy(self.strategy_request(kind, target, current))
+
+    def test_v3_requires_separate_context_not_an_app_or_answers(self):
+        request = self.strategy_request()
+        for bad in (dict(request, context=None), dict(request, context={}), dict(request, context=self.app_context()),
+                    dict(request, answers={}), dict(request, answers=None), dict(request, answers={'heat': 'low'}),
+                    dict(request, context=dict(request['context'], strategy=request['strategy'])),
+                    {k: v for k, v in request.items() if k != 'context'}):
+            with self.subTest(keys=list(bad)):
+                self.reject_strategy(bad)
+
+    def test_v3_telemetry_only_allows_device_load_heat_and_battery(self):
+        request = self.strategy_request()
+        for sample in ({'current': {}}, {'current': {'FSM_ALPHA': 450}}, {'appCpuPct': 20}, {'frameSubmitHz': 90},
+                       {'batteryPct': False}, {'temperatureC': 126}, {'gpuLoadPct': -1}, {'cpuLoadPct': 100.1}):
+            with self.subTest(sample=sample):
+                self.reject_strategy(dict(request, telemetry=sample))
+        request['telemetry'] = {'cpuLoadPct': 0, 'gpuLoadPct': 100, 'temperatureC': -10, 'batteryPct': 50.5}
+        self.strategy_reply({'little': 0, 'big': 0, 'gpu': 0})
+        self.assertEqual(self.http('/ai/tune', request, self.token)[0], 200)
+        self.assertEqual(json.loads(self.model.calls[0][2]['messages'][1]['content'])['telemetry'], request['telemetry'])
+
+    def test_v3_current_requires_a_nonempty_axes_subset_of_integers(self):
+        request = self.strategy_request()
+        for current in (None, [], {}, {'mid': 60}, {'big': 60, 'little': 30, 'gpu': 20, 'other': 45},
+                        {'GPU': 50}, {'gpu': True}, {'gpu': 0.0}, {'little': '50'}, {'big': [70]}):
+            with self.subTest(current=current):
+                self.reject_strategy(dict(request, strategy=dict(request['strategy'], current=current)))
+
+    def test_v3_state_category_percent_limits(self):
+        from ai import tune_input
+        for kind, target in (('state', 'sustained'), ('category', 'news')):
+            for axis, lo in (('little', 10), ('big', 10), ('gpu', 0)):
+                with self.subTest(kind=kind, axis=axis):
+                    for value in (lo - 1, 101):
+                        self.reject_strategy(self.strategy_request(kind, target, {axis: value}))
+                    for value in (lo, 100):
+                        request = self.strategy_request(kind, target, {axis: value})
+                        self.assertEqual(tune_input(request)[1]['strategy']['current'], {axis: value})
+
+    def test_v3_state_category_require_smart_mode(self):
+        for kind, target in (('state', 'deep_idle'), ('category', 'audio')):
+            self.reject_strategy(self.strategy_request(kind, target, mode='cap'))
+
+    def test_v3_profile_requires_exact_config_proof(self):
+        request = self.strategy_request('profile', 'video', {'gpu': 800})
+        config = request['context']['config']
+        del config['profile']
+        config['appProfile'] = True
+        self.reject_strategy(request)
+        for bad in ('social', 'Video', False, ['video'], {}, None):
+            with self.subTest(bad=bad):
+                config['profile'] = bad
+                self.reject_strategy(request)
+
+    def test_v3_profile_proof_not_accepted_for_state_or_v2(self):
+        request = self.strategy_request()
+        request['context']['config']['profile'] = 'performance'
+        self.reject_strategy(request)
+        del request['strategy']
+        self.reject_strategy(request)
+
+    def test_v3_profile_ranges_cannot_be_widened_by_device_limits(self):
+        from ai import tune_input
+        for key, low, high in (('big', 100000, 8000000), ('little', 100000, 2400000), ('gpu', 1, 4000)):
+            request = self.strategy_request('profile', 'fast', {key: low})
+            device = request['context']['device']
+            device['cpu'][0]['maxKHz'] = 8000000
+            device['gpu']['maxMHz'] = 5000
+            for value in (low, high):
+                request['strategy']['current'][key] = value
+                self.assertEqual(tune_input(request)[1]['strategy']['current'], {key: value})
+            for value in (low - 1, high + 1, str(low), float(low), True):
+                with self.subTest(axis=key, value=value):
+                    request['strategy']['current'][key] = value
+                    self.reject_strategy(request)
+
+    def test_v3_profile_needs_matching_hardware_peaks_per_axis(self):
+        for axis, excess in (('little', 2400001), ('big', 3600001), ('gpu', 1001)):
+            with self.subTest(axis=axis):
+                self.reject_strategy(self.strategy_request('profile', 'reading', {axis: excess}))
+                request = self.strategy_request('profile', 'reading', {axis: excess - 1})
+                device = request['context']['device']
+                del device['gpu' if axis == 'gpu' else 'cpu']
+                self.reject_strategy(request)
+        request = self.strategy_request('profile', 'fast', {'little': 1200000})
+        request['context']['device']['cpu'].pop()
+        self.reject_strategy(request)
+
+    def test_v3_profile_cap_and_smart_no_opp_upload_required(self):
+        for mode in ('cap', 'smart'):
+            current = {'little': 2400000, 'big': 3600000, 'gpu': 1000}
+            request = self.strategy_request('profile', 'music', current, mode, requestId='profile-' + mode)
+            request['context']['device']['cpu'].reverse()
+            expected = self.strategy_reply({'little': -1, 'big': 0, 'gpu': 1})
+            status, result = self.http('/ai/tune', request, self.token)
+            self.assertEqual((status, result.get('recommendation')), (200, expected), result)
+            wire = json.loads(self.model.calls[-1][2]['messages'][1]['content'])
+            self.assertEqual(wire['strategy']['current'], current)
+            self.assertEqual(wire['context']['config']['profile'], 'music')
+
+    def reject_strategy_reply(self, request):
+        status, result = self.http('/ai/tune', request, self.token)
+        self.assertEqual((status, result.get('error', {}).get('code')), (502, 'AI_INVALID_RESPONSE'), result)
+        self.assertEqual(result['quota']['used'], 0)
+        self.assertEqual(self.debit(), 150 * len(self.model.calls))
+
+    def test_v3_steps_cover_exactly_current_axes_even_for_zero(self):
+        request = self.strategy_request(current={'little': 60, 'gpu': 20})
+        for steps in (None, [], {}, {'little': 0}, {'little': 1, 'big': 0}, {'little': 0, 'gpu': 0, 'big': 1}):
+            with self.subTest(steps=steps):
+                self.strategy_reply(steps)
+                self.reject_strategy_reply(request)
+        expected = self.strategy_reply({'gpu': 0, 'little': 0})
+        code, data = self.http('/ai/tune', request, self.token)
+        self.assertEqual((code, data['recommendation'], data['quota']['used']), (200, expected, 1))
+        self.assertEqual(self.debit(), 7 * 150)
+
+    def test_v3_rejects_absolute_values_and_non_integer_steps(self):
+        request = self.strategy_request(current={'big': 40})
+        for step in (-2, 2, 60, 2400000, 1.0, False, True, '0', '-1', [], None):
+            with self.subTest(step=step):
+                self.strategy_reply({'big': step})
+                self.reject_strategy_reply(request)
+
+    def test_v3_rejects_model_added_metadata_and_legacy_changes(self):
+        request = self.strategy_request(current={'little': 60})
+        self.reject_strategy_reply(request)  # Default provider fixture returns v1 changes.
+        for extra in ({'changes': {}}, {'scope': 'device'}, {'strategy': 'smart'}, {'target': 'moderate'},
+                      {'current': {'little': 55}}):
+            with self.subTest(extra=extra):
+                self.strategy_reply({'little': -1}, **extra)
+                self.reject_strategy_reply(request)
+
+    def test_v3_rejects_duplicate_keys_wrappers_and_missing_fields(self):
+        request = self.strategy_request(current={'gpu': 35})
+        for raw in ('{"summary":"保持。","steps":{"gpu":1,"gpu":0}}', '{"steps":{"gpu":0}}', '{"summary":"保持。"}',
+                    '```json\n{"summary":"保持。","steps":{"gpu":0}}\n```', '[]', 'null'):
+            with self.subTest(raw=raw):
+                self.model.raw_content = raw
+                self.reject_strategy_reply(request)
+
+    def test_v3_summary_matches_kin_utf16_display_contract(self):
+        request = self.strategy_request(current={'gpu': 80})
+        for summary in (None, 1, '', ' ', ' 降温', '降温。\u3000', '减少\n发热。', '\u202e降低。', '\ud800',
+                        '稳' * 241, '😀' * 121):
+            with self.subTest(summary=summary):
+                self.strategy_reply({'gpu': 0}, summary)
+                self.reject_strategy_reply(request)
+        expected = self.strategy_reply({'gpu': 0}, '稳' * 240)
+        self.assertEqual(self.http('/ai/tune', request, self.token)[1]['recommendation'], expected)
+
+    def test_v3_guest_invalid_reply_releases_slot_for_identical_retry(self):
+        request = self.strategy_request('profile', 'balance', {'gpu': 800}, 'cap', installation='ca' * 16)
+        self.strategy_reply({'gpu': 700})
+        code, data = self.http('/ai/guest/tune', request)
+        self.assertEqual((code, data['error']['code'], data['quota']['remaining']), (502, 'AI_INVALID_RESPONSE', 3))
+        self.assertEqual(self.debit(), 150)
+        expected = self.strategy_reply({'gpu': -1})
+        code, data = self.http('/ai/guest/tune', request)
+        self.assertEqual((code, data['recommendation'], data['quota']['remaining']), (200, expected, 2))
+        self.assertEqual(self.debit(), 300)
+
+    def test_v3_replay_after_restart_and_full_digest_conflicts(self):
+        request = self.strategy_request(goal='  续航优先。 ')
+        self.strategy_reply({'little': -1, 'big': 0, 'gpu': 0})
+        first = self.http('/ai/tune', request, self.token)
+        self.assertEqual(first[0], 200, first)
+        self.app.store = Store(self.path, lambda: self.now)
+        self.app.provider = None
+        strategy = request['strategy']
+        context = request['context']
+        replay = dict(request, goal='续航优先。', strategy=dict(strategy, current={'gpu': 0, 'big': 70, 'little': 60}))
+        self.assertEqual(self.http('/ai/tune', replay, self.token), first)
+        for changed in (dict(request, strategy=dict(strategy, target='heavy')),
+                        dict(request, strategy=dict(strategy, current=dict(strategy['current'], big=71))),
+                        dict(request, context=dict(context, device=dict(context['device'], model='Other Phone'))),
+                        dict(request, context=dict(context, config=dict(context['config'], cpuBigPct=84))),
+                        dict(request, goal='滑动优先。'), dict(request, telemetry={'batteryPct': 83}),
+                        {k: v for k, v in request.items() if k != 'strategy'}):
+            code, data = self.http('/ai/tune', changed, self.token)
+            self.assertEqual((code, data['error']['code']), (409, 'REQUEST_ID_CONFLICT'))
+        self.assertEqual((len(self.model.calls), self.debit()), (1, 150))
+
+    def test_v3_guest_and_v2_share_quota_and_retry_identity(self):
+        installation = '43' * 16
+        request = self.strategy_request(installation=installation)
+        self.strategy_reply({'little': 0, 'big': 1, 'gpu': 0})
+        first = self.http('/ai/guest/tune', request)
+        self.assertEqual(first[0], 200, first)
+        self.assertEqual(self.http('/ai/guest/tune', request), first)
+        changed = dict(request, strategy=dict(request['strategy'], target='deep_idle'))
+        code, data = self.http('/ai/guest/tune', changed)
+        self.assertEqual((code, data['error']['code']), (409, 'REQUEST_ID_CONFLICT'))
+        self.assertEqual((len(self.model.calls), self.debit()), (1, 150))
+        del self.model.raw_content
+        self.model.changes = {'FSM_BATTERY_BIAS': 200}
+        current = {'FSM_BATTERY_BIAS': 100, 'FSM_LEARN_PROGRESS': -1, 'FSM_LEARN_RATE': 80}
+        legacy = dict(request, requestId='legacy-002', telemetry={'current': current})
+        del legacy['strategy']
+        code, data = self.http('/ai/guest/tune', legacy)
+        self.assertEqual((code, data['recommendation']['scope'], data['quota']['used']), (200, 'device', 2))
+        self.assertEqual(self.http('/ai/guest/quota', {'installation': installation})[1]['quota']['remaining'], 1)
+
+    def test_v3_invalid_guest_never_creates_account_or_reserves(self):
+        request = self.strategy_request(installation='ba' * 16)
+        with patch.object(self.store, 'reserve', wraps=self.store.reserve) as reserve:
+            for bad in (dict(request, answers={}), dict(request, installation='0' * 32),
+                        dict(request, telemetry={'current': {}}), dict(request, strategy=None)):
+                self.assertEqual(self.http('/ai/guest/tune', bad)[0], 400)
+            reserve.assert_not_called()
+        self.assertIsNone(self.store.guest(request['installation']))
+        self.assertEqual((len(self.model.calls), self.debit()), (0, 0))
+
+    def test_v3_steps_are_not_accepted_by_v1_or_v2(self):
+        self.strategy_reply({'big': -1})
+        context = self.strategy_request()['context']
+        for code, data in (self.tune(1), self.contextual_tune(context, {}, index=2)):
+            self.assertEqual((code, data['error']['code'], data['quota']['used']), (502, 'AI_INVALID_RESPONSE', 0))
+        del self.model.raw_content
+        self.assertEqual(set(self.tune(1)[1]['recommendation']), {'summary', 'changes'})
+        self.model.changes = {'FSM_ALPHA': 600}
+        self.assertEqual(self.contextual_tune(context, {}, index=2)[1]['recommendation'],
+                         {'summary': '降低调度频率。', 'changes': self.model.changes, 'scope': 'device', 'strategy': 'smart'})
+
     def test_context_app_target_is_bound_to_request_not_upstream(self):
         context = self.app_context()
         telemetry = {'cpuLoadPct': 23.5, 'appCpuPct': 8.5, 'gpuLoadPct': 17,

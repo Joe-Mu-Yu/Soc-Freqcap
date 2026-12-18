@@ -246,7 +246,7 @@ internal class MainActivity:Activity(){
             (t.layoutParams as LinearLayout.LayoutParams).marginEnd=dp(5)
         }
         if(route=="home")bar.addView(iconButton("spark","AI 调节"){go("ai","AI 调节")},lp(dp(48),dp(48)))
-        when(route){"settings"->bar.addView(iconButton("sun","外观"){go("theme","外观")},lp(dp(48),dp(48)));"apps","white"->bar.addView(iconButton("search","搜索应用"){searchBook()},lp(dp(48),dp(48)));"home","monitor","energy","logs","policy","readback"->bar.addView(iconButton("refresh",if(demo)"刷新：确认连接本机模块" else "刷新"){refreshPage()},lp(dp(48),dp(48)))};stage.addView(bar,0,lp())
+        when(route){"settings"->bar.addView(iconButton("sun","外观"){go("theme","外观")},lp(dp(48),dp(48)));"apps","white"->bar.addView(iconButton("search","搜索应用"){searchBook()},lp(dp(48),dp(48)));"home","monitor","energy","logs","policy","readback","cfg_freq"->bar.addView(iconButton("refresh",if(demo)"刷新：确认连接本机模块" else "刷新"){refreshPage()},lp(dp(48),dp(48)))};stage.addView(bar,0,lp())
     }
 
     private fun showBusy(label:String?){pending=label!=null;busyView.text=label.orEmpty();busyView.visibility=if(label==null)View.GONE else View.VISIBLE}
@@ -269,7 +269,14 @@ internal class MainActivity:Activity(){
         if(words.any{it.length>4096||it.contains('\u0000')||it.contains('\n')||it.contains('\r')})error("参数无效")
         fun q(s:String)="'"+s.replace("'","'\\''")+"'"
         val r=RootShell.execSync("exec /system/bin/sh ${q(path)} "+words.joinToString(" "){q(it)},15000)
-        if(!r.ok())error(if(r.timeout)"操作超时，请重新读取" else r.why().take(140))
+        if(!r.ok()) {
+            val why = r.why().take(140)
+            error(when {
+                r.timeout -> "操作超时，结果未确认，请重新读取"
+                words.first() in setOf(KinApi.CONTEXT, KinApi.PREPARE, KinApi.APPLY, "ai_mode", "ai_cap_apply", "ai_apply", "ai_app_apply") -> kinError(why)
+                else -> why
+            })
+        }
         return r.out.orEmpty().trimEnd()
     }
     fun api(vararg words:String):String{
@@ -418,15 +425,18 @@ internal class MainActivity:Activity(){
         }){installed=items;appsState.installed=items;if(items.isEmpty())toast("没有可选应用");render()}
     }
     val guestUsage=GuestUsage()
+    val kinUsage=GuestUsage()
     fun guestTune(payload:JSONObject,done:(JSONObject)->Unit){
         if(busy || !ready || !started || isFinishing || isDestroyed)return
         val e=epoch;showBusy("正在请求调节建议")
-        guestUsage.consume()
-        SocCloud.submit(this,GuestOp.TUNE,payload.toString()) { result ->
+        val op = if (payload.has("strategy")) GuestOp.KIN else GuestOp.TUNE
+        val meter=if(op==GuestOp.KIN)kinUsage else guestUsage
+        meter.consume()
+        SocCloud.submit(this,op,payload.toString()) { result ->
             main.post{
                 if(!isDestroyed&&!isFinishing){
                     showBusy(null)
-                    updateUsage(result,null)
+                    updateUsage(result,null,meter)
                     if(e==epoch)runCatching{done(result)}.onFailure{toast("服务回包无法解析");render()} else render()
                 }
             }
@@ -454,5 +464,6 @@ internal class MainActivity:Activity(){
         "games_list","games_suggest","modes_list","cat_get","app_scene_set","apps_list","builtin_white","labels","modes_set","modes_del",
         "ds_get","ds_state","ds_set","ds_white_add","ds_white_del","ds_seed_builtin","fas_game","fas_games","cat_set_many",
         "preset_get","preset_apply","ktune_info","log_export","logs","ovr_show","ovr_clear","reset_all","pause","resume","restart","safemode_off",
-        "ai_context","ai_mode","ai_snapshot","ai_apply","ai_cap_apply","ai_app_apply")
+        "ai_context","ai_mode","ai_snapshot","ai_apply","ai_cap_apply","ai_app_apply",
+        KinApi.CONTEXT,KinApi.PREPARE,KinApi.APPLY)
 }

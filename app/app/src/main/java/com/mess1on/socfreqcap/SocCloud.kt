@@ -79,6 +79,13 @@ internal object SocCloud {
 
     private fun suggestion(data: JSONObject, input: JSONObject): JSONObject {
         val result = data.getJSONObject("recommendation")
+        if (input.has("strategy")) {
+            val request = input.getJSONObject("strategy")
+            require(request.get("version") == KinApi.VERSION && !input.has("answers"))
+            val axes = request.getJSONObject("current").keys().asSequence().toSet()
+            val valid = kinAdvice(data, axes)
+            return JSONObject().put("summary",valid.summary).put("steps",JSONObject(valid.steps))
+        }
         val text = result.getString("summary")
         require(text.isNotBlank() && text.length <= 640)
         val changeSet = result.getJSONObject("changes")
@@ -124,7 +131,11 @@ internal object SocCloud {
         val id = prefs.getString("installation", null) ?: java.util.UUID.randomUUID().toString().replace("-", "").also {
             check(prefs.edit().putString("installation", it).commit())
         }
-        return JSONObject(raw).put("installation", id).toString()
+        val obj=JSONObject(raw)
+        require(!obj.has("installation") && !obj.has("installationId"))
+        val kin=obj.has("strategy")
+        if(kin)require(!obj.has("answers") && !obj.has("context") && obj.getJSONObject("telemetry").has("current"))
+        return obj.put(if(kin) "installationId" else "installation",id).toString()
     }
 
     private fun operate(context:Context, op:GuestOp, raw:String):JSONObject {
@@ -135,7 +146,7 @@ internal object SocCloud {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
             connection.connectTimeout = 7000
-            connection.readTimeout = if(op==GuestOp.TUNE)42000 else 10000
+            connection.readTimeout = if(op==GuestOp.TUNE || op==GuestOp.KIN)42000 else 10000
             connection.requestMethod = "POST"
             connection.setRequestProperty("Accept", "application/json")
             connection.doOutput = true
@@ -158,10 +169,11 @@ internal object SocCloud {
             if (status !in 200..299) {
                 val code = data.optJSONObject("error")?.optString("code").orEmpty()
                 val left = data.optJSONObject("quota")?.let(::quota)
+                if (code == "INVALID_TUNE_REQUEST" && JSONObject(raw).has("strategy")) return failure("STRATEGY_UNAVAILABLE",left)
                 return failure(if (errorPattern.matches(code)) code else "SERVICE_UNAVAILABLE", left)
             }
             val response=JSONObject().put("ok", true).put("quota",quota(data.getJSONObject("quota")))
-            if(op==GuestOp.TUNE)response.put("recommendation", suggestion(data,JSONObject(raw)))
+            if(op==GuestOp.TUNE || op==GuestOp.KIN)response.put("recommendation", suggestion(data,JSONObject(raw)))
             return response
         } finally { connection.disconnect() }
     }

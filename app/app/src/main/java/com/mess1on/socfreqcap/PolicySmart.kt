@@ -11,13 +11,18 @@ internal fun MainActivity.smartPage() {
     modeHint(true)
     val data = policyData
     val bounds = conf["FSM_BOUNDS"] != "0"
+    val override = bounds && status["kin_protocol"]=="3"
     val current = if (active && status["strat"] == "1" && status["state"] == "normal")
         status.number("fsm").toInt() else -1
-    section("六态上限", if (bounds) "CPU 跟随曲线" else "按百分比")
+    card {
+        row(this, "智能目标", "状态、应用分类与性能画像", icon = "spark", enabled = !busy) { go("ai_kin", "智能目标") }
+    }
+    kinHardwareCard()
+    section("六态上限", if (bounds) "CPU 频阶包络" else "按百分比")
     card {
         stages.entries.forEachIndexed { index, (id, name) ->
             fun percent(k: String) = conf[k]?.toIntOrNull()?.takeIf { it in 0..100 }?.let { "$it%" } ?: "内置"
-            val cpu = if (bounds) "CPU 自动" else "CPU ${percent("FSM_CPU_${id}_BIG")} / ${percent("FSM_CPU_${id}_OTHER")}"
+            val cpu = if (bounds && !override) "CPU 自动" else "CPU ${percent("FSM_CPU_${id}_BIG")} / ${percent("FSM_CPU_${id}_OTHER")}"
             val gpu = percent("FSM_GPU_$id").let { if (it == "0%") "内置" else it }
             val tag = data.hint("state:$id").ifEmpty { if (index == current) "当前" else "" }
             row(this, name, "$cpu · GPU $gpu", tag, tint = if (index == current) accent else ink) {
@@ -44,19 +49,30 @@ internal fun MainActivity.statePage() {
     val big = "FSM_CPU_${id}_BIG"
     val other = "FSM_CPU_${id}_OTHER"
     val gpu = "FSM_GPU_$id"
-    section("CPU 上限", if (bounds) "曲线控制" else "百分比档")
-    if (bounds) {
+    val target = kinTargets.firstOrNull { it.suffix == id }
+    if (target != null) card {
+        row(this, "调节${target.name}", "按真实频点核对 CPU 和 GPU 上限，预览后提交", icon = "spark", enabled = !busy && !f.pending) {
+            go("ai_kin", "智能目标", target.key)
+        }
+        if (f.pending) bodyText(this, "请先保存或撤销本页更改。")
+    }
+    val override=bounds && status["kin_protocol"]=="3" && id!="GAME"
+    section("CPU 上限", if(override)"0 跟随曲线" else if (bounds) "曲线控制" else "百分比档")
+    if (bounds && !override) {
         card { row(this, "跟随智能曲线", "关闭 CPU 频阶包络后，可编辑此档的百分比。", icon = "spark") { go("cfg_learn", "曲线与学习") } }
     } else {
         card {
             f.bar(this, big, "超大核", 0..100, 0, "%", if (f.value(big).isBlank()) "未单设，沿用内置值" else "")
-            f.bar(this, other, "其余核心", 0..100, 0, "%", "次大核、中核与小核共用")
+            val dual = status.filterKeys { it.matches(Regex("cpukey_[0-9]+")) }.values.toSet() == setOf("CPU_PCT_LITTLE", "CPU_PCT_BIG")
+            f.bar(this, other, if (dual) "LITTLE · 小核" else "其余核心", 0..100, 0, "%", if (dual) "" else "超大核以外各簇共用")
         }
     }
     section("图形")
     card { f.bar(this, gpu, "GPU 上限", 0..100, 0, "%", "0 跟随内置档") }
-    val conflict = bounds && f.patch.keys.any { it == big || it == other }
-    f.finish(if (conflict) "CPU 包络已开启。请先撤销原百分比草稿，或关闭包络。" else null)
+    val conflict = bounds && !override && f.patch.keys.any { it == big || it == other }
+    val invalid=override && listOf(big,other).any{f.n(it,0) in 1..9}
+    if(override)note("0 恢复自动。10–100% 按本档硬件峰值计算，仍受全局上限和温控约束。")
+    f.finish(when { conflict->"请先撤销原百分比草稿，或关闭包络。"; invalid->"CPU 请设为 0 或 10–100%。";else->null })
 }
 
 internal fun MainActivity.learnPage() {

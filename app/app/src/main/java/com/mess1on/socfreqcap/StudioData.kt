@@ -34,6 +34,63 @@ internal fun studioFields(raw: String): Map<String, String> {
     return fields
 }
 
+// Kin is a separate wire format. Do not widen v2's 12-OPP context or reuse its changes parser.
+internal object KinApi {
+    const val CONTEXT = "kin_context"
+    const val PREPARE = "kin_prepare"
+    const val APPLY = "kin_apply"
+    const val VERSION = 3
+}
+internal data class KinTarget(val kind: String, val id: String, val name: String, val suffix: String = "") {
+    val key get() = "$kind:$id"
+    val title get() = (if (kind == "state") "状态" else "分类") + " · $name"
+}
+internal val kinTargets = listOf(
+    KinTarget("state", "deep_idle", "深度空闲", "DEEP"), KinTarget("state", "light_idle", "轻度使用", "LIGHT"),
+    KinTarget("state", "moderate", "中度负载", "MOD"), KinTarget("state", "heavy", "高负载", "HEAVY"),
+    KinTarget("state", "sustained", "持续高载", "SUSTAIN"), KinTarget("category", "video", "视频"),
+    KinTarget("category", "social", "社交"), KinTarget("category", "reading", "阅读"),
+    KinTarget("category", "news", "新闻"), KinTarget("category", "audio", "音频")
+)
+internal fun kinTarget(key: String) = kinTargets.singleOrNull { it.key == key }
+internal val kinAxes = linkedMapOf("little" to "LITTLE · 小核", "big" to "BIG · 超大核", "gpu" to "GPU")
+
+// Android's getInt also accepts fractional numbers and strings. Never coerce a model value.
+internal fun kinSteps(axes: Set<String>, steps: Map<String, Any?>): Map<String, Int> {
+    require(axes.isNotEmpty() && kinAxes.keys.containsAll(axes) && axes == steps.keys) { "建议与可调频率域不符" }
+    return axes.associateWith { key ->
+        val step = steps[key]
+        require(step is Int && step in -1..1) { "仅接受 -1、0 或 1 的调节方向" }
+        step
+    }
+}
+internal data class KinAdvice(val summary: String, val steps: Map<String, Int>)
+internal fun kinAdvice(r: JSONObject, axes: Set<String>): KinAdvice {
+    val d = r.getJSONObject("recommendation")
+    require(d.keys().asSequence().toSet() == setOf("summary", "steps"))
+    val text = d.get("summary") as String
+    require(text.isNotBlank() && text == text.trim() && text.length <= 240 &&
+        text.none { it.isISOControl() || it.category == CharCategory.FORMAT })
+    val steps = d.getJSONObject("steps")
+    return KinAdvice(text, kinSteps(axes, steps.keys().asSequence().associateWith { steps.get(it) }))
+}
+
+// Kin wire: no device names, app package, OPP list or local compare token.
+internal fun kinTelemetry(cfg:Fields,sample:JSONObject):JSONObject {
+    val values=kinLearning(cfg)
+    return sample.put("current",JSONObject().put("battery_bias",values.first)
+        .put("learn_progress",values.second).put("learn_rate",values.third))
+}
+internal fun kinLearning(cfg:Fields):Triple<String,Int,Int> {
+    fun number(k:String,range:IntRange):Int {
+        val raw=cfg[k].orEmpty()
+        val n=raw.toIntOrNull()
+        require(n!=null && n in range && n.toString()==raw){"学习配置不完整，请刷新模块。"}
+        return n
+    }
+    return Triple(number(BIAS_KEY,0..1000).toString(),number(HISTORY_KEY,-1..1000),number(LEARN_KEY,0..1000))
+}
+
 internal const val BIAS_KEY = "FSM_BATTERY_BIAS"
 internal const val HISTORY_KEY = "FSM_LEARN_PROGRESS"
 internal const val LEARN_KEY = "FSM_LEARN_RATE"
@@ -89,7 +146,10 @@ internal class StudioBase(val mode: String, val pkg: String, val context: JSONOb
     }
 }
 
-internal fun studioContext(mode: String, pkg: String, cfg: Map<String,String>, f: Map<String,String>): StudioBase {
+// Device facts are shared by both protocols. The v2 learning gates below must not apply to
+// a category/state transaction (and conversely v3 must never bypass v2 write validation).
+internal data class StudioFacts(val context: JSONObject, val fixed: Map<String, Int>, val tiers: Int, val gpu: Boolean)
+internal fun studioFacts(mode: String, cfg: Fields, f: Fields): StudioFacts {
     check(f["context_version"] == "2") { "需要配套的 AI 模块" }
     check(mode in listOf("smart", "cap") && mode == cfg["STRATEGY"] && mode == f["strategy"]) { "当前模式未确认" }
     val d = JSONObject().putOpt("model", f["device_model"].model()).putOpt("soc", f["device_soc"].model())
@@ -124,7 +184,11 @@ internal fun studioContext(mode: String, pkg: String, cfg: Map<String,String>, f
     for ((k,name) in mapOf("FSM_BOUNDS" to "fsmBounds", "BIG_MIN" to "bigMin", "APP_PROFILE" to "appProfile")) {
         if (cfg[k] in listOf("0", "1")) actual.put(name, cfg[k] == "1")
     }
-    val context = JSONObject().put("device", d).put("config", actual)
+    return StudioFacts(JSONObject().put("device", d).put("config", actual), fixed, tiers, gpu)
+}
+
+internal fun studioContext(mode: String, pkg: String, cfg: Map<String,String>, f: Map<String,String>): StudioBase {
+    val (context, fixed, tiers, gpu) = studioFacts(mode, cfg, f)
     if (pkg.isEmpty() && mode == "smart") {
         val token = f["smart_token"].orEmpty()
         check(tokenFormat.matches(token) && f["smart_tuning_protocol"] == "2") { "守护尚未加载智能参数" }

@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
 
-from ai import TOKEN_RESERVATION, ProviderError, clean_json, compact, load_provider, tune_input
+from ai import TOKEN_RESERVATION, ProviderError, clean_json, compact, load_provider, tune_input, kin_input
 from store import ApiError, Store, unauthorized
 
 PREFIX = "/socfreq/v1"
@@ -20,6 +20,7 @@ ROUTES = {PREFIX + path: (method, name) for path, method, name in (
 ROUTES["/health"] = ("GET", "health")
 ROUTES[PREFIX + '/ai/guest/quota'] = ('POST', 'guest_quota')
 ROUTES[PREFIX + '/ai/guest/tune'] = ('POST', 'guest')
+ROUTES[PREFIX + '/ai/kin-tune'] = ('POST', 'kin_guest')
 MAX_BODY = 4096
 USERNAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{2,31}")
 BEARER = re.compile(r"Bearer ([A-Za-z0-9_-]{43})", re.IGNORECASE | re.ASCII)
@@ -65,7 +66,7 @@ class Application:
         total_tokens = None
         try:
             result, total_tokens = provider.suggest(payload)
-            if "context" in payload:
+            if "context" in payload and "strategy" not in payload:
                 context = payload["context"]
                 result = dict(result, strategy=context["config"]["strategy"], scope="device")
                 if "app" in context:
@@ -215,12 +216,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(201 if action == "register" else 200,
                        app.auth(action, self.peer(), self.json_body(length)))
             return
-        if action in ('guest', 'guest_quota'):
+        if action in ('guest', 'kin_guest', 'guest_quota'):
             body = self.json_body(length)
-            installation = body.pop('installation', None) if isinstance(body, dict) else None
+            identity = 'installationId' if action == 'kin_guest' else 'installation'
+            installation = body.pop(identity, None) if isinstance(body, dict) else None
             if not isinstance(installation, str) or not re.fullmatch('[a-f0-9]{32}', installation) or installation == '0' * 32:
                 raise ApiError(400, 'INVALID_TUNE_REQUEST', 'Invalid installation identifier.')
-            app.store.throttle(action, self.peer(), '')
+            app.store.throttle('guest' if action == 'kin_guest' else action, self.peer(), '')
             if action == 'guest_quota':
                 if body:
                     raise ApiError(400, 'INVALID_TUNE_REQUEST', 'Unexpected quota fields.')
@@ -228,18 +230,24 @@ class Handler(BaseHTTPRequestHandler):
                 account = app.store.guest(installation)
                 self.reply(200, {'quota': app.store.current_quota(account)})
                 return
-            # 三种入口共用同一安装额度。仍要求真实设备上下文，拒绝旧版无上下文的自由参数。
+            # All guest variants share the same installation quota. v3 validates its own
+            # target and current axes; the preference requirement is for smart v2 only.
+            if action == 'kin_guest':
+                parsed = kin_input(body)
+                self.reply(200, app.tune_validated(app.store.guest(installation, create=True), parsed))
+                return
             parsed = tune_input(body)
             payload = parsed[1]
             context = payload.get('context')
             if not context:
                 raise ApiError(400, 'INVALID_TUNE_REQUEST', 'Device context is required.')
-            current = payload['telemetry'].get('current', {})
-            if 'app' in context:
-                if current:
-                    raise ApiError(400, 'INVALID_TUNE_REQUEST', 'App tuning cannot set device preferences.')
-            elif context['config']['strategy'] == 'smart' and 'FSM_BATTERY_BIAS' not in current:
-                raise ApiError(400, 'INVALID_TUNE_REQUEST', 'Smart preferences are required.')
+            if 'strategy' not in payload:
+                current = payload['telemetry'].get('current', {})
+                if 'app' in context:
+                    if current:
+                        raise ApiError(400, 'INVALID_TUNE_REQUEST', 'App tuning cannot set device preferences.')
+                elif context['config']['strategy'] == 'smart' and 'FSM_BATTERY_BIAS' not in current:
+                    raise ApiError(400, 'INVALID_TUNE_REQUEST', 'Smart preferences are required.')
             self.reply(200, app.tune_validated(app.store.guest(installation, create=True), parsed))
             return
         values = self.headers.get_all("Authorization", [])

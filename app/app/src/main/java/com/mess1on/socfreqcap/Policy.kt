@@ -13,6 +13,7 @@ internal fun MainActivity.drawPolicy() {
         "cfg_temp" -> tempPage()
         "global" -> globalPage()
         "cap" -> capPage()
+        "cfg_freq" -> frequencyPage()
         "cfg_limits" -> limitsPage()
         "tuning" -> kernelPage()
         "threads" -> threadPage()
@@ -79,6 +80,11 @@ private fun MainActivity.policyHome() {
         }
         mode("cap", "固定限频", "自定各簇上限与游戏策略", "gauge")
         mode("smart", "智能调度", "根据负载与温度自动换档", "spark")
+    }
+    section("频率管理", status.strategy())
+    card {
+        row(this,"CPU / GPU 上限","按硬件频点或百分比选择",policyData.hint("cfg_freq"),"cpu"){go("cfg_freq","CPU / GPU 上限")}
+        row(this,"性能画像","单独编辑、预览和启用",icon="layers"){go("ai_profiles","性能画像")}
     }
     fun smartGroup() {
         section("智能调度", if (pSmart) "" else "只读")

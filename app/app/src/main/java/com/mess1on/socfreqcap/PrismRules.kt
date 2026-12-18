@@ -30,7 +30,7 @@ internal fun refreshAction(page:String,preview:Boolean,ready:Boolean,busy:Boolea
 }
 
 internal enum class GuestOp(val path:String) {
-    QUOTA("/ai/guest/quota"), TUNE("/ai/guest/tune")
+    QUOTA("/ai/guest/quota"), TUNE("/ai/guest/tune"), KIN("/ai/kin-tune")
 }
 
 /** Only a fresh, confirmed server quota can suppress a NEW suggestion. */
