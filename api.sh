@@ -60,7 +60,7 @@ DS_SH="$ROOT/scripts/deep_sleep.sh"
 # 搬而不是复制：模块目录里不留副本，升级时才不会拿旧默认值盖掉新数据。
 # 排除名单操作（包括已移除的旧命令）不能顺带搬走或初始化任何配置。
 _fas_cmd=0
-case "${1:-}" in fas_*) _fas_cmd=1 ;; esac
+case "${1:-}" in fas_*|kin_*) _fas_cmd=1 ;; esac
 if [ "$_fas_cmd" = 0 ] && { [ ! -d "$DATA" ] || [ ! -f "$CONF" ]; }; then
   mkdir -p "$DATA" 2>/dev/null
   # 恢复默认要用出厂那份；模块目录里的 socfreq.conf 随后会被搬走/删掉，
@@ -79,7 +79,7 @@ if [ "$_fas_cmd" = 0 ] && { [ ! -d "$DATA" ] || [ ! -f "$CONF" ]; }; then
 fi
 # run/ 由守护写（journal、status），list_installed 也要在此放临时文件，
 case "${1:-}" in
-  ai_snapshot|ai_context|ai_mode|ai_app_apply|ai_cap_apply|fas_*) ;;
+  ai_snapshot|ai_context|ai_mode|ai_app_apply|ai_cap_apply|fas_*|kin_*) ;;
   *)
     mkdir -p "$RUN" 2>/dev/null
     chmod 0700 "$RUN" 2>/dev/null ;;
@@ -375,7 +375,7 @@ st_status() {
     # export 已由核心查过锁与真实进程，旧 status 文件不能证明 daemon 仍在。
     if printf '%s\n' "$_hw" | grep -Fxq 'alive=0'; then break; fi
     [ -f "$_f" ] || continue
-    _st=$(grep -E '^(state|screen|soff|soff_keep|soff_game|game_pkg|reason|fg|fgsrc|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|lrn|lim|lmsrc|lmwhy|limt0|liml0|limt1|liml1|limt2|liml2|supup|supfall|supbusy|suprel|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming|kt_active|kt_writes|lmwant|ta_(tune_api|state|why|scene|active|pending|maint|io|render|work|candidates)|gbo|gbo_src|gbo_detail|handoff_pending|learn_gen|learn_note|energy_mj|energy_seconds|stat_(power|meter|on_ms|off_ms|off_uah|idle_ms|idle_uah|trials|releases|sleep_caps|gpu_yields|cpu_ms)|telemetry_ms|relief|smart_cpu|smart_gpu|smart_temp|cpu_cap[0-9]+|gpu_cap|fas_(api|tune_api|mode|state|reason|fps|frames|avg|low|policy|base|target|actual|effective|pending|exclusive|last_pkg|last_fps|last_avg|last_low|last_frames|last_reason|last_applied|at))=' "$_f" 2>/dev/null | tr '\000' '?')
+    _st=$(grep -E '^(state|screen|soff|soff_keep|soff_game|game_pkg|reason|fg|fgsrc|fgtype|alpha|acnf|abkt|app_mode|app_big|app_little|app_gpu|pid|capbe|dlt|batt|bcut|stall|psib|avg10|psiv|temp|skin|adpf|cur|pw|chg|psi|th|psifrz|strat|ntier|smart|fsm|prime|still|sup|cat|src|gsrc|fsmrs|fsmw|hr|hrv|hrs|hrh|catcpu|catgpu|lrn|lim|lmsrc|lmwhy|limt0|liml0|limt1|liml1|limt2|liml2|supup|supfall|supbusy|suprel|supstuck0|supstuck1|supstuck2|supstuck3|tick|fgprobe|gminw|cminw|cminf|cminpaused|cming|kt_active|kt_writes|lmwant|ta_(tune_api|state|why|scene|active|pending|maint|io|render|work|candidates)|gbo|gbo_src|gbo_detail|handoff_pending|learn_gen|learn_note|energy_mj|energy_seconds|stat_(power|meter|on_ms|off_ms|off_uah|idle_ms|idle_uah|trials|releases|sleep_caps|gpu_yields|cpu_ms)|telemetry_ms|relief|smart_cpu|smart_gpu|smart_temp|cpu_cap[0-9]+|gpu_cap|gpu_result|kin_protocol|kin_profile|fas_(api|tune_api|mode|state|reason|fps|frames|avg|low|policy|base|target|actual|effective|pending|exclusive|last_pkg|last_fps|last_avg|last_low|last_frames|last_reason|last_applied|at))=' "$_f" 2>/dev/null | tr '\000' '?')
     [ -n "$_st" ] && break
   done
   if [ -n "$_st" ]; then
@@ -387,7 +387,13 @@ st_status() {
     # 状态文件还没生成时也要给出可解析的字段。
     printf 'state=unknown\nscreen=on\nsoff=30\nsoff_keep=0\ngame_pkg=-\nreason=-\nfg=-\napp_mode=\napp_big=0\napp_little=0\napp_gpu=\npid=\ndlt=-1\nbatt=-1\nbcut=0\nstall=-1\npsib=-1\navg10=-1\ntemp=-1\nskin=-1\nadpf=-1\nchg=-1\npsi=-1\nth=-1\npsifrz=0\ncminw=0\ncminf=0\ncminpaused=0\nsmart=-1\nfsm=-1\nprime=-1\n'
   fi
-  printf 'safemode=%s\n' "$_safe"
+  competitor=0
+  if [ -z "${SOCFREQ_CONTEXT_ROOT:-}" ] && [ "$DATA" = /data/adb/soc_freqcap ];then
+    for p in $(pidof powerd 2>/dev/null);do
+      case "$(readlink /proc/$p/exe 2>/dev/null)" in /data/adb/modules/powerd_freqcap/bin/powerd) competitor=1;;esac
+    done
+  fi
+  printf 'gpu_competitor=%s\nsafemode=%s\n' "$competitor" "$_safe"
 }
 
 st_log() {
@@ -1426,7 +1432,7 @@ modes_del() {
 # 新基线只复制包名，避免恢复默认后把省电分类固化为用户覆盖。
 cat_copy_user() {
   if [ -f "$DATA/defaults/app_categories_bal.conf" ]; then
-    awk '!/^[ \t]*(video|social|reading)_(cpu|cpu_mid2|cpu_mid|cpu_big|cpu_little|gpu)[ \t]*=/' "$1" > "$2"
+    awk '!/^[ \t]*(video|social|reading|news|audio)_(cpu|cpu_mid2|cpu_mid|cpu_big|cpu_little|gpu)[ \t]*=/' "$1" > "$2"
   else
     cp -f "$1" "$2" 2>/dev/null
   fi
@@ -1445,7 +1451,7 @@ _cat_init() {
   fi
   {
     printf 'video_cpu=44\nvideo_gpu=0\nsocial_cpu=55\nsocial_gpu=0\n'
-    printf 'reading_cpu=50\nreading_gpu=0\n'
+    printf 'reading_cpu=50\nreading_gpu=0\nnews_cpu=100\nnews_gpu=0\naudio_cpu=100\naudio_gpu=0\n'
   } > "$CAT"
 }
 
@@ -1469,7 +1475,7 @@ cat_get() {
       if (k == "" || v == "") next
       print k "=" v
       seen[k] = 1
-      if (k ~ /^(video|social|reading)_cpu$/) {
+      if (k ~ /^(video|social|reading|news|audio)_cpu$/) {
         c = k; sub(/_cpu$/, "", c)
         seen[c "_cpu_big"] = 1; seen[c "_cpu_mid2"] = 1
         seen[c "_cpu_mid"] = 1; seen[c "_cpu_little"] = 1
@@ -1483,17 +1489,27 @@ cat_get() {
       k = substr($0, 1, i - 1); v = substr($0, i + 1)
       gsub(/^[ \t]+|[ \t]+$/, "", k); gsub(/^[ \t]+|[ \t]+$/, "", v)
       if (v == "") next
-      if (k !~ /^(video|social|reading)_(cpu|cpu_big|cpu_mid2|cpu_mid|cpu_little|gpu)$/) next
+      if (k !~ /^(video|social|reading|news|audio)_(cpu|cpu_big|cpu_mid2|cpu_mid|cpu_little|gpu)$/) next
       if (!(k in seen)) print k "=" v
     }
   ' "$CAT" "$_def"
+  # Defaults for an upgrade whose category file predates these two keys.
+  for cls in news audio; do
+    for field in cpu gpu;do
+      v=0;[ "$field" != cpu ] || v=100
+      if ! grep -Eq "^[[:space:]]*${cls}_${field}[[:space:]]*=" "$CAT" "$_def" 2>/dev/null;then
+        printf '%s_%s=%s\n' "$cls" "$field" "$v"
+      fi
+    done
+  done
+  printf '%s\n' 'cat_extended=1'
 }
 
 cat_set() {
   _c=${1:-}
   _k=${2:-}
   _v=${3:-}
-  case "$_c" in video|social|reading) ;; *) die "BAD_CAT" ;; esac
+  case "$_c" in video|social|reading|news|audio) ;; *) die "BAD_CAT" ;; esac
   case "$_k" in cpu|cpu_big|cpu_mid2|cpu_mid|cpu_little|gpu) ;; *) die "BAD_CAT_KEY" ;; esac
   case "$_v" in ''|*[!0-9]*) die "RANGE" ;; esac
   [ "$_v" -ge 0 ] && [ "$_v" -le 100 ] || die "RANGE"
@@ -1504,7 +1520,7 @@ cat_set() {
 cat_set_many() {
   [ "$#" -eq 4 ] || die "BAD_ARGS"
   _c=$1; shift
-  case "$_c" in video|social|reading) ;; *) die "BAD_CAT" ;; esac
+  case "$_c" in video|social|reading|news|audio) ;; *) die "BAD_CAT" ;; esac
   for _v in "$@"; do
     is_uint "$_v" && [ "$_v" -le 100 ] || die "RANGE"
   done
@@ -1544,14 +1560,14 @@ cat_move() {
   _p=${1:-}
   _c=${2:-}
   is_package "$_p" || die "BAD_PKG"
-  case "$_c" in video|social|reading|none) ;; *) die "BAD_CAT" ;; esac
+  case "$_c" in video|social|reading|news|audio|none) ;; *) die "BAD_CAT" ;; esac
   _cat_init
   tr -d '\r' < "$CAT" | awk -v p="$_p" '
     {
       i = index($0, "=")
       if (i > 1) {
         k = substr($0, 1, i - 1); v = substr($0, i + 1)
-        if ((k == "video" || k == "social" || k == "reading") && v == p) next
+        if ((k == "video" || k == "social" || k == "reading" || k == "news" || k == "audio") && v == p) next
       }
       print
     }' | write_atomic "$CAT" || die "WRITE" 5
@@ -1565,7 +1581,7 @@ cat_move() {
 # 应用场景由模块保存。分批 UI 请求也只改一次每份名单，避免逐包抢锁。
 app_scene_set() {
   _scene=${1:-}; shift
-  case "$_scene" in none|game|video|social|reading) ;; *) die "BAD_CAT" ;; esac
+  case "$_scene" in none|game|video|social|reading|news|audio) ;; *) die "BAD_CAT" ;; esac
   [ "$#" -ge 1 ] && [ "$#" -le 300 ] || die "BAD_ARGS"
   for _pkg in "$@"; do is_package "$_pkg" || die "BAD_PKG"; done
   _cat_init || die "WRITE" 5
@@ -1595,9 +1611,9 @@ app_scene_set() {
        {
          sub(/\r$/, ""); p=index($0,"="); k=substr($0,1,p-1); v=substr($0,p+1)
          gsub(/^[ \t]+|[ \t]+$/, "", k); gsub(/^[ \t]+|[ \t]+$/, "", v)
-         if (tolower(k) !~ /^(video|social|reading|tool)$/ || !(v in chosen)) print
+         if (tolower(k) !~ /^(video|social|reading|news|audio|tool)$/ || !(v in chosen)) print
        }
-       END { if (scene ~ /^(video|social|reading)$/) for(i=1;i<=n;i++) if (!seen[a[i]]++) print scene "=" a[i] }
+       END { if (scene ~ /^(video|social|reading|news|audio)$/) for(i=1;i<=n;i++) if (!seen[a[i]]++) print scene "=" a[i] }
      ' "$CAT" > "$_stage/categories" &&
      chmod 0644 "$_stage/games" "$_stage/modes" "$_stage/categories" &&
      mv -f "$_stage/modes" "$MODES" && mv -f "$_stage/categories" "$CAT" &&
@@ -2192,14 +2208,14 @@ cmd_ds_seed_builtin() {
       _add=$((_add + 1))
     fi
   done < "$_f"
-  # 视频 / 社交 / 小说 这三类应用一起放行：这类应用在前台时本来就要保持联网与解码，
-  # 深睡压住它们会表现为"锁屏后视频断、消息延迟"。
+  # 视频 / 社交 / 阅读 / 新闻 / 音频一起放行：这类应用在前台时本来就要保持联网、
+  # 解码或及时刷新，深睡压住它们会表现为锁屏后媒体中断或消息延迟。
   _cat="$DATA/defaults/app_categories.conf"
   [ -f "$_cat" ] || _cat="$ROOT/app_categories.conf"
   if [ -f "$_cat" ]; then
     while IFS= read -r _line; do
       case "$_line" in
-        video=*|social=*|reading=*) ;;
+        video=*|social=*|reading=*|news=*|audio=*) ;;
         *) continue ;;
       esac
       _p=${_line#*=}
@@ -2712,7 +2728,11 @@ ai_app_state() {
       ai_category=$(LC_ALL=C awk -v p="$ai_pkg" '
         function clean(s) {gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s}
         {i=index($0,"="); k=tolower(clean(substr($0,1,i-1)))
-          if (i && k ~ /^(video|social|reading|tool)$/ && clean(substr($0,i+1)) == p) {print k; exit}}' "$ai_cat")
+          if (i && k ~ /^(video|social|reading|news|audio|tool)$/ && clean(substr($0,i+1)) == p) {
+            # v2 app context deliberately exposes only its historical vocabulary;
+            # news/audio remain "other" until a future protocol owns new keys.
+            if (k == "news" || k == "audio") print "other"; else print k
+            exit}}' "$ai_cat")
       ai_category=${ai_category:-other}
     fi
   fi
@@ -2936,8 +2956,13 @@ cmd_ai_cap_apply() {
   printf 'OK %s\n' "$#"
 }
 
-# 分发
+# 分发。Kin 只在明确请求时加载；只读和失败路径都不能迁移/补建配置。
 case "${1:-}" in
+  kin_context|kin_prepare|kin_apply)
+    [ -f "$CONF" ] || die NO_CONF 4
+    [ ! -L "$DATA" ] && ai_plain_path "$CONF" && [ ! -L "$WRITE_LOCK" ] &&
+      [ ! -L "$WRITE_LOCK/pid" ] || die WRITE 5
+    . "$ROOT/scripts/kin_strategy.sh" || die KIN_UNAVAILABLE 4 ;;
   ai_apply|ai_app_apply|ai_cap_apply)
     [ ! -L "$DATA" ] && [ ! -L "$WRITE_LOCK" ] && ai_plain_path "$CONF" || die WRITE 5 ;;
   fas_games) [ ! -L "$DATA" ] || die BAD_EXCLUDED ;;
@@ -2947,7 +2972,7 @@ case "${1:-}" in
 esac
 # 所有会改配置/名单/系统状态的入口共用一把锁，覆盖整个读改写过程。
 case "${1:-}" in
-  conf_sync|conf_set|conf_set_many|conf_import_many|ai_apply|ai_app_apply|ai_cap_apply|preset_apply|games_add|games_del|fas_game|\
+  conf_sync|conf_set|conf_set_many|conf_import_many|ai_apply|ai_app_apply|ai_cap_apply|kin_apply|preset_apply|games_add|games_del|fas_game|\
   modes_set|modes_del|cat_set|cat_set_many|cat_move|app_scene_set|reset_all|pkg|ovr_clear|ds_set|\
   ds_white_add|ds_white_del|ds_seed_builtin|start|stop|restart|pause|resume|safemode_off)
     api_write_lock ;;
@@ -2972,6 +2997,9 @@ case "${1:-}" in
       *) cfg_set "${2:-}" "${3:-}" ;;
     esac ;;
   conf_set_many) shift; cmd_conf_set_many "$@" ;;
+  kin_context) shift; cmd_kin_context "$@" ;;
+  kin_prepare) shift; cmd_kin_prepare "$@" ;;
+  kin_apply) shift; cmd_kin_apply "$@" ;;
   ai_snapshot) shift; cmd_ai_snapshot "$@" ;;
   ai_apply) shift; cmd_ai_apply "$@" ;;
   ai_context) shift; cmd_ai_context "$@" ;;

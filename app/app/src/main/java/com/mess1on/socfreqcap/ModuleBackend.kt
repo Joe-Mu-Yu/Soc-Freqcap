@@ -5,8 +5,8 @@ object ModuleBackend {
     private const val ID = "soc_freqcap"
     private val roots = listOf("/data/adb/modules", "/data/adb/ap/modules", "/data/adb/ksu/modules")
     private val endpoints = setOf("api.sh", "app/api.sh", "webroot/api.sh")
-    /** Concrete install paths accepted by the JS bridge when it hands over a target app. */
-    internal val moduleRoots get() = roots.map { "${'$'}it/${'$'}ID" }
+    /** Samplers only run from verified, active installation roots. */
+    internal val moduleRoots get() = roots.map { "$it/$ID" }
 
     data class Connection(
         val module: String? = null, val apiPath: String? = null,
@@ -55,7 +55,7 @@ object ModuleBackend {
             return Connection(fields[1], "${fields[1]}/${fields[2]}")
         }
         return when (record) {
-            "__SF_MISSING__" -> Connection()
+            "__SF_MISSING__" -> Connection(error = "未找到 Soc 智能限频模块（soc_freqcap）。仅安装 App 不能调频，可先使用只读预览。", issue = "未安装模块")
             "__SF_INCOMPLETE__" -> Connection(error = "已找到模块，但缺少可读取的控制后端，请在管理器重新安装配套模块。", issue = "模块安装不完整")
             "__SF_PENDING__" -> Connection(error = "模块已安装到待生效目录。请按管理器提示重启后，回来点重新检查。", issue = "模块等待重启")
             else -> Connection(error = "未收到完整的模块检查结果，请重新检查。", issue = "模块检查未完成")
